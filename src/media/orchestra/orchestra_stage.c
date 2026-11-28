@@ -211,6 +211,66 @@ static int is_hot(const OrchView *v, int id)
     return 0;
 }
 
+static void paint_stat_cell(GDEV *dev, int cx, int y, int cw, int right_lim,
+                            const char *lbl, const char *val, COLOR val_col)
+{
+    if (cx + cw > right_lim) return;
+    if (cx > 12) orch_fill(dev, cx - 5, y + 3, 1, 16, ORCH_COL_BORDER_LO);
+    if (lbl && lbl[0]) orch_text(dev, cx, y + 4, lbl, ORCH_COL_DIM);
+    if (val && val[0]) orch_text(dev, cx + (lbl && lbl[0] ? 38 : 0), y + 4, val, val_col);
+}
+
+static void paint_status_bar(GDEV *dev, const OrchView *v, int x, int y, int w, int h)
+{
+    static const char *ST[4] = { "NULL", "READY", "PAUSED", "PLAYING" };
+    char b[20];
+    int lim = x + w - 4;
+    orch_fill(dev, x, y, w, h, ORCH_COL_INSET_BG);
+    if (v->status_hold && v->status[0]) {
+        orch_text(dev, x + 6, y + 4, v->status, ORCH_COL_AMBER);
+        return;
+    }
+    /* Fixed-X static placeholders so labels never shift when values change */
+    {
+        int n = orch_fmt_u(b, 12, v->sample_rate);
+        if (n > 0 && n + 3 < (int)sizeof(b)) {
+            b[n] = ' '; b[n + 1] = 'H'; b[n + 2] = 'z'; b[n + 3] = 0;
+        }
+        paint_stat_cell(dev, x + 6, y, 72, lim, "", b, ORCH_COL_SILVER);
+    }
+    {
+        int n = orch_fmt_u(b, 12, v->queued_ms);
+        if (n > 0 && n + 3 < (int)sizeof(b)) {
+            b[n] = ' '; b[n + 1] = 'm'; b[n + 2] = 's'; b[n + 3] = 0;
+        }
+        paint_stat_cell(dev, x + 86, y, 82, lim, "q", b, ORCH_COL_CYAN);
+    }
+    {
+        (void)orch_fmt_u(b, 12, v->drop_audio);
+        paint_stat_cell(dev, x + 176, y, 66, lim, "drop", b,
+                        v->drop_audio ? ORCH_COL_RED : ORCH_COL_SILVER);
+    }
+    {
+        (void)orch_fmt_u(b, 12, v->steal_voice);
+        paint_stat_cell(dev, x + 250, y, 70, lim, "stl", b, ORCH_COL_SILVER);
+    }
+    {
+        const char *st = (v->state <= ORCH_GST_PLAYING) ? ST[v->state] : ST[0];
+        COLOR scol = (v->state == ORCH_GST_PLAYING) ? ORCH_COL_GREEN : ORCH_COL_SILVER;
+        paint_stat_cell(dev, x + 328, y, 64, lim, "", st, scol);
+    }
+    if (x + 400 < lim && v->active_scene < 16u && v->scn[v->active_scene].name[0]) {
+        int avail = lim - (x + 400);
+        int max_ch = avail / 8;
+        char sn[32];
+        if (max_ch > 31) max_ch = 31;
+        if (max_ch >= 4) {
+            orch_copy(sn, max_ch + 1, v->scn[v->active_scene].name);
+            paint_stat_cell(dev, x + 400, y, avail, lim + 1, "", sn, ORCH_COL_WHITE);
+        }
+    }
+}
+
 static void paint_one(GDEV *dev, const OrchView *v, const int *g, int id)
 {
     int x, y, w, h;
@@ -220,8 +280,7 @@ static void paint_one(GDEV *dev, const OrchView *v, const int *g, int id)
     if (!g_on(g, id)) return;
     g_box(g, id, &x, &y, &w, &h);
     if (id == B_STAT) {
-        orch_fill(dev, x, y, w, h, ORCH_COL_INSET_BG);
-        orch_text(dev, x + 4, y + 4, v->status, ORCH_COL_SILVER);
+        paint_status_bar(dev, v, x, y, w, h);
         return;
     }
     if (id == B_ML) {

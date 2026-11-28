@@ -56,7 +56,8 @@ static int staff_step(int midi, int bass)
     int anchor;
     orch_check(midi >= 0 && midi < 128, __LINE__);
     orch_check(bass == 0 || bass == 1, __LINE__);
-    anchor = bass ? 62 : 71;
+    /* Treble middle line = B4 (71); Bass middle line = D3 (50) */
+    anchor = bass ? 50 : 71;
     return dia(midi) - dia(anchor);
 }
 
@@ -67,7 +68,7 @@ static int midi_of(int step, int bass)
     int anchor;
     orch_check(step > -40 && step < 40, __LINE__);
     orch_check(bass == 0 || bass == 1, __LINE__);
-    anchor = bass ? 62 : 71;
+    anchor = bass ? 50 : 71;
     want = dia(anchor) + step;
     for (m = 0; m < 128; m++) {
         int pc = m % 12;
@@ -395,9 +396,27 @@ static void draw_head(GDEV *dev, const Nd *n, int dy)
     step = n->step;
     tie = n->tie;
     orch_fill(dev, x0, y0 - hh / 2, hw, hh, ORCH_COL_WHITE);
+    /* Whole (3840) and Half (1920) noteheads are hollow */
+    if (n->val >= 1920 && hw >= 4 && hh >= 3) {
+        orch_fill(dev, x0 + 1, y0 - hh / 2 + 1, hw - 2, hh - 2, ORCH_COL_GRID_BG);
+    }
     if (n->sharp) orch_text(dev, x0 - 8, y0 - 6, "#", ORCH_COL_SILVER);
-    if (n->up) orch_fill(dev, x0 + hw - 1, y0 - dy * 7, 1, dy * 7, ORCH_COL_WHITE);
-    else orch_fill(dev, x0, y0, 1, dy * 7, ORCH_COL_WHITE);
+    /* Whole notes have no stem; 8th/16th draw crisp flags at stem tip */
+    if (n->val < 3840) {
+        if (n->up) {
+            int sx = x0 + hw - 1;
+            int sy = y0 - dy * 7;
+            orch_fill(dev, sx, sy, 1, dy * 7, ORCH_COL_WHITE);
+            if (n->val <= 480) orch_fill(dev, sx + 1, sy, 5, 2, ORCH_COL_WHITE);
+            if (n->val <= 240) orch_fill(dev, sx + 1, sy + 4, 5, 2, ORCH_COL_WHITE);
+        } else {
+            int sx = x0;
+            int sy = y0 + dy * 7;
+            orch_fill(dev, sx, y0, 1, dy * 7, ORCH_COL_WHITE);
+            if (n->val <= 480) orch_fill(dev, sx + 1, sy - 2, 5, 2, ORCH_COL_WHITE);
+            if (n->val <= 240) orch_fill(dev, sx + 1, sy - 6, 5, 2, ORCH_COL_WHITE);
+        }
+    }
     if (n->dot) orch_fill(dev, x0 + hw + 2, y0, 2, 2, ORCH_COL_WHITE);
     {
         int bl = n->bar_l;

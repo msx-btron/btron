@@ -27,6 +27,10 @@ __attribute__((weak)) int  gst_rt_set_state(int target) { (void)target; return 0
 __attribute__((weak)) uint32_t gst_tick_of_sample(uint64_t npos, uint32_t fs, uint32_t bpm, uint32_t den) {
     (void)npos; (void)fs; (void)bpm; (void)den; return 0u;
 }
+__attribute__((weak)) uint64_t gst_sample_of_tick(uint32_t tick, uint32_t fs, uint32_t bpm, uint32_t den) {
+    (void)tick; (void)fs; (void)bpm; (void)den; return 0ull;
+}
+__attribute__((weak)) int orch_active_bsf_track(void) { return -1; }
 __attribute__((weak)) uint32_t btron_render_perf_us(void) { return 0u; }
 
 /* Weak VirtIO / hardware audio driver hooks */
@@ -221,6 +225,24 @@ static void nexus_publish_telem(uint8_t engine, uint32_t queued_frames) {
             fix16_t xh = bt->x_pos - dx_q;
             if (xh < fix16_from_int(-8)) xh = fix16_from_int(-8);
             snap.bsf_x_heard = xh;
+            /* Mirror BSF playback position & VU meters into Orchestra when Orchestra hosts a BSF track */
+            OrchView *ov = gst_view();
+            if (ov && orch_active_bsf_track() >= 0 && ov->state == ORCH_GST_PLAYING) {
+                float p_prog = (fix16_to_float(xh) + 8.0f) / 16.0f;
+                if (p_prog < 0.0f) p_prog = 0.0f;
+                if (p_prog > 1.0f) p_prog = 1.0f;
+                uint32_t tk = (uint32_t)(((float)bt->part_idx + p_prog) * 15360.0f);
+                if (ov->loop_tick > 0u && tk >= ov->loop_tick) tk %= ov->loop_tick;
+                snap.orch_tick_heard = tk;
+                snap.orch_loop_tick  = ov->loop_tick;
+                int ml = (int)(bt->peak_l * 100.0f + 0.5f);
+                int mr = (int)(bt->peak_r * 100.0f + 0.5f);
+                if (ml > 100) ml = 100;
+                if (mr > 100) mr = 100;
+                ov->meter_l = (uint8_t)ml;
+                ov->meter_r = (uint8_t)mr;
+                ov->npos = gst_sample_of_tick(tk, ov->sample_rate, ov->tempo, ov->den);
+            }
         }
     } else if (engine == AUDIO_NEXUS_ENGINE_LILCU64) {
         int tr = lilcu64_synth_get_active_track();
@@ -299,6 +321,24 @@ int audio_nexus_core_step(void) {
             chunk.engine = engine;
             if (engine == AUDIO_NEXUS_ENGINE_BSF) {
                 bsf_render_frames(chunk.pcm, AUDIO_NEXUS_CHUNK_FRAMES);
+                /* Respect Orchestra Mix Master fader & Mute when Orchestra hosts a BSF track */
+                if (ov && orch_active_bsf_track() >= 0 && ov->state == ORCH_GST_PLAYING) {
+                    int any_on = (ov->track_count == 0u);
+                    for (uint32_t ti = 0u; ti < ov->track_count && ti < 64u; ti++) {
+                        if (!ov->trk[ti].muted) { any_on = 1; break; }
+                    }
+                    if (!any_on || ov->master_vol == 0u) {
+                        memset(chunk.pcm, 0, sizeof(chunk.pcm));
+                    } else if (ov->master_vol != 124u) {
+                        float g = (float)ov->master_vol / 124.0f;
+                        for (uint32_t si = 0u; si < AUDIO_NEXUS_CHUNK_FRAMES * 2u; si++) {
+                            float v = (float)chunk.pcm[si] * g;
+                            if (v > 32767.0f) v = 32767.0f;
+                            if (v < -32768.0f) v = -32768.0f;
+                            chunk.pcm[si] = (int16_t)v;
+                        }
+                    }
+                }
             } else if (engine == AUDIO_NEXUS_ENGINE_LILCU64) {
                 lilcu64_synth_render_frames(chunk.pcm, AUDIO_NEXUS_CHUNK_FRAMES);
             } else {

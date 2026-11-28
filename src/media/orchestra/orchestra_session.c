@@ -57,6 +57,10 @@ static UndoSlot s_undo[UNDO_CAP];
 static uint8_t s_undo_len;
 static uint8_t s_undo_at;
 static uint8_t s_in_undo;
+static int     s_orch_bsf_track = -1;
+
+int orch_active_bsf_track(void) { return s_orch_bsf_track; }
+void orch_clear_bsf_track(void) { s_orch_bsf_track = -1; }
 
 static const char DASH[] = "\xE2\x80\x94";
 
@@ -469,46 +473,69 @@ int orch_find_lead_track(const OrchView *v)
     int ntrk;
     size_t k;
     int best_trk = 0;
-    uint32_t best_count = 0;
+    int best_score = -1;
     uint32_t counts[64];
+    uint32_t dur_sum[64];
+    uint32_t key_sum[64];
+    uint32_t first_tk[64];
     uint32_t evn, e;
     static const char *kw[] = {
-        "lead", "chiptune", "solo", "melody", "synth",
-        "guitar", "piano", "triad", "harp", "sax", "violin"
+        "lead", "chiptune", "solo", "melody", "chime",
+        "guitar", "piano", "harp", "sax", "violin", "synth"
     };
     if (!v) return 0;
     ntrk = (int)v->track_count;
     if (ntrk <= 1) return 0;
     if (ntrk > 64) ntrk = 64;
 
-    /* 1. Keyword search on track names */
+    /* Compute per-track melodic statistics first */
+    memset(counts, 0, sizeof(counts));
+    memset(dur_sum, 0, sizeof(dur_sum));
+    memset(key_sum, 0, sizeof(key_sum));
+    for (i = 0; i < ntrk; i++) first_tk[i] = 0xFFFFFFFFu;
+
+    evn = v->event_count;
+    if (evn > ORCH_MAX_EVENTS) evn = ORCH_MAX_EVENTS;
+    for (e = 0; e < evn; e++) {
+        uint8_t trk = v->ev[e].track;
+        if (trk < (uint8_t)ntrk && v->ev[e].vel > 0u) {
+            counts[trk]++;
+            dur_sum[trk] += v->ev[e].dur_tick;
+            key_sum[trk] += v->ev[e].key;
+            if (v->ev[e].start_tick < first_tk[trk]) first_tk[trk] = v->ev[e].start_tick;
+        }
+    }
+
+    /* 1. Keyword search on track names (require >= 8 notes so sparse FX/drone tracks lose) */
     for (k = 0; k < sizeof(kw)/sizeof(kw[0]); k++) {
         for (i = 0; i < ntrk; i++) {
-            if (name_has((const char *)v->trk[i].name, kw[k])) {
+            if (counts[i] >= 8u && name_has((const char *)v->trk[i].name, kw[k])) {
                 return i;
             }
         }
     }
 
-    /* 2. Track with the most melodic non-drum events */
-    memset(counts, 0, sizeof(counts));
-    evn = v->event_count;
-    if (evn > ORCH_MAX_EVENTS) evn = ORCH_MAX_EVENTS;
-    for (e = 0; e < evn; e++) {
-        uint8_t trk = v->ev[e].track;
-        if (trk < (uint8_t)ntrk) {
-            uint8_t shim = v->trk[trk].shim;
-            int is_drum = (shim == LC_SHIM_KICK || shim == LC_SHIM_SNARE ||
-                           shim == LC_SHIM_HAT || shim == LC_SHIM_IND_KICK ||
-                           shim == LC_SHIM_IND_SNARE || shim == LC_SHIM_AMIGA_KICK ||
-                           shim == LC_SHIM_AMIGA_SNARE || shim == LC_SHIM_AMIGA_HAT ||
-                           shim == LC_SHIM_AMIGA_BELL);
-            if (!is_drum) counts[trk]++;
-        }
-    }
+    /* 2. Score melodic non-drum tracks: prefer early entry, real note durations (not 60-tick kick sweeps),
+     *    and treble/mid melodic register. */
     for (i = 0; i < ntrk; i++) {
-        if (counts[i] > best_count) {
-            best_count = counts[i];
+        uint8_t shim = v->trk[i].shim;
+        int is_drum = (shim == LC_SHIM_KICK || shim == LC_SHIM_SNARE ||
+                       shim == LC_SHIM_HAT || shim == LC_SHIM_IND_KICK ||
+                       shim == LC_SHIM_IND_SNARE || shim == LC_SHIM_AMIGA_KICK ||
+                       shim == LC_SHIM_AMIGA_SNARE || shim == LC_SHIM_AMIGA_HAT ||
+                       shim == LC_SHIM_AMIGA_BELL);
+        if (is_drum || counts[i] == 0u) continue;
+        uint32_t avg_dur = dur_sum[i] / counts[i];
+        uint32_t avg_key = key_sum[i] / counts[i];
+        int score = (int)counts[i];
+        if (score > 200) score = 200;
+        if (first_tk[i] < 3840u) score += 160;        /* enters in bar 1 */
+        else if (first_tk[i] < 15360u) score += 40;
+        if (avg_key >= 55u && avg_key <= 96u) score += 80; /* melodic register */
+        if (avg_dur < 120u) score -= 220;             /* penalize 64th-note kick/gliss sweeps */
+        if (i == 0) score += 40;                      /* slight tie-break for V1 / Track 1 */
+        if (score > best_score) {
+            best_score = score;
             best_trk = i;
         }
     }
@@ -568,6 +595,7 @@ static void commit_buf(const uint8_t *b)
     orch_check(b != 0, __LINE__);
     orch_check(v != 0, __LINE__);
     if (!v) return;
+    s_orch_bsf_track = -1;
     gst_seq_begin();
     apply_buf(b);
     gst_seq_end();
@@ -1812,6 +1840,11 @@ __attribute__((weak)) void audio_nexus_stop_all_except(AudioNexusEngine keep) { 
 __attribute__((weak)) void synth_set_orch_mode(const char *label) { (void)label; }
 __attribute__((weak)) int  bsf_init(uint32_t sr) { (void)sr; return -1; }
 __attribute__((weak)) int  bsf_select_track(int tr, int pt) { (void)tr; (void)pt; return -1; }
+__attribute__((weak)) void bsf_play(void) {}
+__attribute__((weak)) void bsf_pause(void) {}
+__attribute__((weak)) void bsf_stop(void) {}
+__attribute__((weak)) bool bsf_is_playing(void) { return false; }
+__attribute__((weak)) const BsfTelemetry *bsf_get_telemetry(void) { return NULL; }
 __attribute__((weak)) const BsfTrackInfo *bsf_get_track_info(int idx) { (void)idx; return NULL; }
 __attribute__((weak)) int  bsf_eval_preview(fix16_t x, int pt, fix16_t *y, uint8_t *m, int mv) {
     (void)x; (void)pt; (void)y; (void)m; (void)mv; return 0;
@@ -2051,6 +2084,19 @@ int orch_cmd_bsf_load_at(int bsf_idx)
             ot->p1[3] = 18;
         }
         orch_resolve_track(ot);
+        /* Auto-select Bass vs Treble clef from actual imported pitch range of this voice */
+        {
+            uint32_t sum_k = 0u, cnt_k = 0u;
+            for (uint32_t ei = 0u; ei < v->event_count; ei++) {
+                if ((int)v->ev[ei].track == i && v->ev[ei].vel > 0u) {
+                    sum_k += (uint32_t)v->ev[ei].key;
+                    cnt_k++;
+                }
+            }
+            if (cnt_k > 0u) {
+                ot->clef = ((sum_k / cnt_k) < 57u) ? 1u : 0u;
+            }
+        }
     }
 
     /* Sort events by start_tick for deterministic chase_on & SMF Type-1 export */
@@ -2066,6 +2112,7 @@ int orch_cmd_bsf_load_at(int bsf_idx)
 
     v->loop_tick = (uint32_t)nparts * PART_TICKS;
     v->selected = (int8_t)orch_find_lead_track(v);
+    if (v->home_gen < 4294967295u) v->home_gen++;
     gst_seq_end();
 
     wa_set_reverb(1, (float)v->room / 100.0f, (float)v->damping / 100.0f,
@@ -2074,6 +2121,9 @@ int orch_cmd_bsf_load_at(int bsf_idx)
     gst_rt_return_zero();
     gst_insert_touch();
     orch_status_ok();
+
+    s_orch_bsf_track = bsf_idx;
+    (void)bsf_select_track(bsf_idx, 0);
 
     char st[64];
     snprintf(st, sizeof(st), "BSF: %.48s", tr->title);
@@ -2088,6 +2138,17 @@ int orch_cmd_play(void)
     orch_check(v != 0, __LINE__);
     orch_check(v->state <= ORCH_GST_PLAYING, __LINE__);
     audio_nexus_ensure_started();
+    if (s_orch_bsf_track >= 0) {
+        audio_nexus_stop_all_except(AUDIO_NEXUS_ENGINE_BSF);
+        (void)bsf_init(BSF_SAMPLE_RATE);
+        const BsfTelemetry *bt = bsf_get_telemetry();
+        if (!bt || bt->track_idx != s_orch_bsf_track) {
+            (void)bsf_select_track(s_orch_bsf_track, 0);
+        }
+        bsf_play();
+        if (v) v->state = ORCH_GST_PLAYING;
+        return 1;
+    }
     audio_nexus_stop_all_except(AUDIO_NEXUS_ENGINE_ORCH);
     if (v && v->state == ORCH_GST_NULL) (void)gst_rt_boot(48000u);
     if (v && v->state == ORCH_GST_READY) (void)gst_rt_set_state(ORCH_GST_PAUSED);
@@ -2099,6 +2160,16 @@ int orch_cmd_stop(void)
     orch_check(v != 0, __LINE__);
     if (!v) return 0;
     orch_check(v->state <= ORCH_GST_PLAYING, __LINE__);
+    if (s_orch_bsf_track >= 0) {
+        if (v->state == ORCH_GST_PLAYING || bsf_is_playing()) {
+            bsf_pause();
+            v->state = ORCH_GST_PAUSED;
+            return 1;
+        }
+        bsf_stop();
+        v->npos = 0ull;
+        return 1;
+    }
     if (v->state == ORCH_GST_PLAYING) return gst_rt_set_state(ORCH_GST_PAUSED);
     gst_rt_return_zero();
     return 1;

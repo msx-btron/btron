@@ -3,11 +3,18 @@
 
 static WND *s_wnd;
 static int s_bank;
+static int s_seen_sel = -2;
 static int s_drag;
+static int s_drag_tr = -1;
+static int s_drag_fy;
+static int s_drag_fh;
 static int s_anchor;
 static int s_anchor_bank;
 
-enum { C_AUX = -2, C_MASTER = -1, SB = 16, DRAG_OFF = 0, DRAG_H = 1 };
+enum {
+    C_AUX = -2, C_MASTER = -1, SB = 16,
+    DRAG_OFF = 0, DRAG_H = 1, DRAG_VOL = 2, DRAG_AUX = 3, DRAG_MASTER = 4
+};
 
 static const char *ins_name(int id)
 {
@@ -45,16 +52,31 @@ static void nudge_u8(int field, int cur, int dir, int step, int lo, int hi)
     (void)orch_track_set_u8(field, v);
 }
 
-static void paint_fader(GDEV *dev, int x, int y, int w, int h, int val)
+static int fader_val_at(int y, int fy, int fh, int max_v)
 {
-    int fill;
+    int v;
+    if (fh < 4) return max_v;
+    v = ((fy + fh - y) * max_v + fh / 2) / fh;
+    if (v < 0) v = 0;
+    if (v > max_v) v = max_v;
+    return v;
+}
+
+static void paint_fader(GDEV *dev, int x, int y, int w, int h, int val, int max_v)
+{
+    int fill, cap_y;
     orch_check(dev != 0, __LINE__);
     orch_check(val >= 0 && val <= 127, __LINE__);
+    if (max_v < 1) max_v = 127;
     if (val < 0) val = 0;
-    if (val > 127) val = 127;
+    if (val > max_v) val = max_v;
     orch_fill(dev, x, y, w, h, ORCH_COL_INSET_BG);
-    fill = (h * val) / 127;
+    fill = (h * val) / max_v;
     if (fill > 0) orch_fill(dev, x + 2, y + h - fill, w - 4, fill, ORCH_COL_GREEN);
+    cap_y = y + h - fill - 2;
+    if (cap_y < y) cap_y = y;
+    if (cap_y > y + h - 4) cap_y = y + h - 4;
+    if (h >= 6) orch_fill(dev, x + 1, cap_y, w - 2, 4, ORCH_COL_WHITE);
 }
 
 static void paint_track(GDEV *dev, const OrchView *v, int x, int y, int w, int h, int tr, int mode)
@@ -88,7 +110,7 @@ static void paint_track(GDEV *dev, const OrchView *v, int x, int y, int w, int h
         orch_btn(dev, x + 4, yb, w - 10, 20, b, 0);
         yb += 22;
     }
-    if (h - (yb - y) > 16) paint_fader(dev, x + 8, yb, w - 18, h - (yb - y) - 6, (int)t->volume);
+    if (h - (yb - y) > 16) paint_fader(dev, x + 8, yb, w - 18, h - (yb - y) - 6, (int)t->volume, 127);
 }
 
 static void paint_aux(GDEV *dev, const OrchView *v, int x, int y, int w, int h, int mode)
@@ -100,14 +122,14 @@ static void paint_aux(GDEV *dev, const OrchView *v, int x, int y, int w, int h, 
     orch_fill(dev, x, y, w - 2, h, ORCH_COL_PANEL_BG);
     orch_text(dev, x + 4, y + 6, "Aux", ORCH_COL_CYAN);
     if (mode == ORCH_LAY_MIN) {
-        paint_fader(dev, x + 8, y + 28, w - 18, h - 36, (int)v->wet);
+        paint_fader(dev, x + 8, y + 28, w - 18, h - 36, (int)v->wet, 100);
         return;
     }
     (void)orch_fmt_u(b, 8, v->room);
-    orch_text(dev, x + 4, y + 28, b, ORCH_COL_DIM);
+    orch_btn(dev, x + 4, y + 24, w - 10, 20, b, 0);
     (void)orch_fmt_u(b, 8, v->wet);
-    orch_text(dev, x + 4, y + 44, b, ORCH_COL_SILVER);
-    paint_fader(dev, x + 8, y + 64, w - 18, h - 72, (int)v->wet);
+    orch_text(dev, x + 4, y + 48, b, ORCH_COL_SILVER);
+    paint_fader(dev, x + 8, y + 64, w - 18, h - 72, (int)v->wet, 100);
 }
 
 static void paint_master(GDEV *dev, const OrchView *v, int x, int y, int w, int h)
@@ -123,7 +145,11 @@ static void paint_master(GDEV *dev, const OrchView *v, int x, int y, int w, int 
              v->master_lim == ORCH_INS_LIMITER);
     (void)orch_fmt_u(b, 8, v->master_vol);
     orch_text(dev, x + 4, y + 48, b, ORCH_COL_WHITE);
-    paint_fader(dev, x + 8, y + 64, w - 18, h - 72, (int)v->master_vol);
+    paint_fader(dev, x + 6, y + 64, w - 34, h - 72, (int)v->master_vol, 127);
+    if (w >= 48 && h > 80) {
+        orch_meter(dev, x + w - 24, y + 64, 9, h - 72, (int)v->meter_l);
+        orch_meter(dev, x + w - 13, y + 64, 9, h - 72, (int)v->meter_r);
+    }
 }
 
 static int thumb_h(const OrchView *v, int gw, int n, int *tx, int *tw)
@@ -223,12 +249,16 @@ static void mix_paint(WND *wnd, GDEV *dev)
     gw = n * sw;
     th = ((int)v->track_count > n) ? h - 8 - SB : h - 8;
     int sel = (int)v->selected;
-    if (sel >= 0 && sel < (int)v->track_count && n > 0) {
-        if (sel < s_bank) s_bank = sel;
-        else if (sel >= s_bank + n) s_bank = sel - n + 1;
+    int max_bank = ((int)v->track_count > n) ? ((int)v->track_count - n) : 0;
+    if (sel != s_seen_sel) {
+        s_seen_sel = sel;
+        if (sel >= 0 && sel < (int)v->track_count && n > 0) {
+            if (sel < s_bank) s_bank = sel;
+            else if (sel >= s_bank + n) s_bank = sel - n + 1;
+        }
     }
     if (s_bank < 0) s_bank = 0;
-    if (s_bank > 63) s_bank = 63;
+    if (s_bank > max_bank) s_bank = max_bank;
     orch_btn(dev, 2, 4, 18, th, "<", 0);
     x = 22;
     for (i = 0; i < n && i < 12; i++) {
@@ -244,14 +274,6 @@ static void mix_paint(WND *wnd, GDEV *dev)
     }
     paint_hsb(dev, v, h, gw, n);
     (void)wnd;
-}
-
-static int fader_dir(int y, int fy, int fh)
-{
-    orch_check(fh > -10 && fh < 8000, __LINE__);
-    orch_check(y > -4000, __LINE__);
-    if (fh < 4) return 1;
-    return (y < fy + fh / 2) ? 1 : -1;
 }
 
 static void track_click(const OrchView *v, int tr, int x, int y, int rx, int h, int mode)
@@ -288,37 +310,72 @@ static void track_click(const OrchView *v, int tr, int x, int y, int rx, int h, 
         return;
     }
     if (show_ins) yb += 22;
-    dir = fader_dir(y, yb, h - yb - 6);
-    nudge_u8(ORCH_F_VOL, (int)v->trk[tr].volume, dir, 4, 0, 127);
+    {
+        int fh = h - yb - 6;
+        int vol = fader_val_at(y, yb, fh, 127);
+        s_drag = DRAG_VOL;
+        s_drag_tr = tr;
+        s_drag_fy = yb;
+        s_drag_fh = fh;
+        (void)orch_track_set_u8(ORCH_F_VOL, vol);
+    }
+}
+
+static void aux_click(OrchView *v, int x, int y, int ax, int h, int mode)
+{
+    int fy = (mode == ORCH_LAY_MIN) ? 32 : 68;
+    int fh = (mode == ORCH_LAY_MIN) ? (h - 36) : (h - 72);
+    if (!v) return;
+    if (mode != ORCH_LAY_MIN && y >= 24 && y < 48) {
+        int dir = (x < ax + 32) ? -8 : 8;
+        int rm = (int)v->room + dir;
+        if (rm < 0) rm = 0;
+        if (rm > 100) rm = 100;
+        gst_seq_begin();
+        v->room = (uint8_t)rm;
+        gst_seq_end();
+        return;
+    }
+    {
+        int wet = fader_val_at(y, fy, fh, 100);
+        s_drag = DRAG_AUX;
+        s_drag_fy = fy;
+        s_drag_fh = fh;
+        gst_seq_begin();
+        v->wet = (uint8_t)wet;
+        gst_seq_end();
+    }
 }
 
 static void master_click(const OrchView *v, int y, int h)
 {
     int vol;
-    int dir;
+    int fy = 68;
+    int fh = h - 72;
     orch_check(v != 0, __LINE__);
     orch_check(h > 0, __LINE__);
-    if (y >= 24 && y < 46) {
+    if (y >= 24 && y < 48) {
         (void)orch_master_cycle();
         return;
     }
-    dir = fader_dir(y, 64, h - 72);
-    vol = (int)v->master_vol + dir * 4;
-    if (vol < 0) vol = 0;
-    if (vol > 127) vol = 127;
+    vol = fader_val_at(y, fy, fh, 127);
+    s_drag = DRAG_MASTER;
+    s_drag_fy = fy;
+    s_drag_fh = fh;
     (void)orch_master_vol(vol);
 }
 
 static void mix_click(int x, int y, int w, int h)
 {
     OrchView *v = gst_view();
-    int mode, sw, n, i, cx, gw;
+    int mode, sw, n, i, cx, gw, max_bank;
     orch_check(v != 0, __LINE__);
     orch_check(w > 0 && h > 0, __LINE__);
     if (!v) return;
     mode = orch_lay_mode(w, h);
     n = col_n(w, mode, &sw);
     gw = n * sw;
+    max_bank = ((int)v->track_count > n) ? ((int)v->track_count - n) : 0;
     if ((int)v->track_count > n && y >= h - SB && x >= 22 && x < 22 + gw) {
         hsb_click(v, x, gw, n);
         return;
@@ -326,7 +383,7 @@ static void mix_click(int x, int y, int w, int h)
     if (x < 22) {
         if (y < h / 2) {
             if (s_bank > 0) s_bank--;
-        } else if (s_bank < 63) s_bank++;
+        } else if (s_bank < max_bank) s_bank++;
         return;
     }
     cx = 22;
@@ -337,7 +394,7 @@ static void mix_click(int x, int y, int w, int h)
         }
         cx += sw;
     }
-    if (x >= w - 136 && x < w - 70) orch_cmd_aux_show();
+    if (x >= w - 136 && x < w - 70) aux_click(v, x, y, w - 136, h, mode);
     else if (x >= w - 70) master_click(v, y, h);
 }
 
@@ -356,19 +413,31 @@ static void mix_event(WND *wnd, const EVT *evt)
     gw = n * sw;
     if (evt->type == EV_BUT_UP) {
         s_drag = DRAG_OFF;
-        (void)inval_wnd(wnd);
+        s_drag_tr = -1;
+        orch_inval_all();
         return;
     }
     if (evt->type == EV_MOUSE_MOVE) {
         if (s_drag == DRAG_OFF) return;
-        mix_drag(v, x, gw, n);
-        (void)inval_wnd(wnd);
+        if (s_drag == DRAG_H) {
+            mix_drag(v, x, gw, n);
+        } else if (s_drag == DRAG_VOL && s_drag_tr >= 0 && s_drag_tr < (int)v->track_count) {
+            orch_desk_sel(s_drag_tr);
+            (void)orch_track_set_u8(ORCH_F_VOL, fader_val_at(y, s_drag_fy, s_drag_fh, 127));
+        } else if (s_drag == DRAG_AUX) {
+            gst_seq_begin();
+            v->wet = (uint8_t)fader_val_at(y, s_drag_fy, s_drag_fh, 100);
+            gst_seq_end();
+        } else if (s_drag == DRAG_MASTER) {
+            (void)orch_master_vol(fader_val_at(y, s_drag_fy, s_drag_fh, 127));
+        }
+        orch_inval_all();
         return;
     }
     if (evt->type != EV_BUT_DOWN) return;
     s_drag = DRAG_OFF;
     mix_click(x, y, w, h);
-    (void)inval_wnd(wnd);
+    orch_inval_all();
 }
 
 static void on_destroy(WND *wnd)

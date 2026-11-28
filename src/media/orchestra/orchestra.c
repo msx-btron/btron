@@ -218,7 +218,8 @@ uint32_t orch_now_tick(const OrchView *v)
     orch_check(v->state <= ORCH_GST_PLAYING, __LINE__);
     if (v->num > 12u) return 0;
     if (v->state == ORCH_GST_PLAYING && audio_nexus_is_async() &&
-        audio_nexus_read_telem(&nt) && nt.active_engine == AUDIO_NEXUS_ENGINE_ORCH) {
+        audio_nexus_read_telem(&nt) &&
+        (nt.active_engine == AUDIO_NEXUS_ENGINE_ORCH || nt.active_engine == AUDIO_NEXUS_ENGINE_BSF)) {
         return nt.orch_tick_heard;
     }
     fs = v->sample_rate;
