@@ -308,6 +308,19 @@ static void synth_rebuild_plot_orch(int page) {
             uint8_t kind = (trk >= 0 && trk < ov->track_count && trk < ORCH_MAX_TRACKS)
                            ? ov->trk[trk].kind : ORCH_KIND_PHRASE;
             s_plot_modes[lane] = orch_kind_to_mode(kind);
+            if (trk >= 0 && trk < ov->track_count && trk < ORCH_MAX_TRACKS) {
+                const OrchTrack *ot = &ov->trk[trk];
+                const int16_t *dp = (ot->ins0 == ORCH_INS_DELAY) ? ot->p0
+                                  : ((ot->ins1 == ORCH_INS_DELAY) ? ot->p1 : NULL);
+                if (dp && dp[2] > 0) {
+                    static const float k_sub_beats[4] = { 0.25f, 0.50f, 0.75f, 1.00f };
+                    int sub = (dp[0] >= 0 && dp[0] < 4) ? (int)dp[0] : 2;
+                    float bpm = (ov->tempo > 20u) ? (float)ov->tempo : 120.0f;
+                    s_plot_echo_sec[lane] = k_sub_beats[sub] * (60.0f / bpm);
+                    s_plot_echo_fb[lane]  = (float)dp[1] * 0.01f;
+                    s_plot_echo_wet[lane] = (float)dp[2] * 0.01f;
+                }
+            }
         }
         double et = (double)e->start_tick;
         double ed = (double)(e->dur_tick > 30u ? e->dur_tick : 60u);
@@ -935,14 +948,24 @@ static void synth_paint(WND *wnd, GDEV *dev) {
             head_col = (int)(cur_xn * (float)(SYNTH_PLOT_COLS - 1));
         }
         float speed_f = tr ? fix16_to_float(tr->speed) : 2.0f;
+        float orch_win_sec = 0.0f;
+        if (orch_mode && ov) {
+            uint32_t tot = orch_total_ticks(ov);
+            int pg = (s_lc_pages >= 2) ? s_lc_pages : 8;
+            float bpm = (ov->tempo > 20u) ? (float)ov->tempo : 120.0f;
+            orch_win_sec = (((float)tot / (float)pg) / (float)ORCH_PPQ) * (60.0f / bpm);
+            if (orch_win_sec < 0.05f) orch_win_sec = 0.05f;
+        }
 
         /* Plot Pre-Evaluated Multi-Voice Vector Curves + Dotted Per-Voice ECHO Trails */
         int nv = s_plot_voices;
         if (nv > BSF_MAX_VOICES) nv = BSF_MAX_VOICES;
         for (int v = 0; v < nv; v++) {
-            /* 1) Shifted dotted/punctured ghost ECHO trails (k = 1..4 at +k * speed * echo_sec) */
+            /* 1) Shifted dotted/punctured ghost ECHO trails (k = 1..4 at +k * delay) */
             if (s_plot_echo_wet[v] > 0.005f && s_plot_echo_sec[v] > 0.005f) {
-                int echo_step = (int)((speed_f * s_plot_echo_sec[v] / 16.0f) * (float)(SYNTH_PLOT_COLS - 1) + 0.5f);
+                float frac = orch_mode ? (s_plot_echo_sec[v] / orch_win_sec)
+                                       : (speed_f * s_plot_echo_sec[v] / 16.0f);
+                int echo_step = (int)(frac * (float)(SYNTH_PLOT_COLS - 1) + 0.5f);
                 if (echo_step < 1) echo_step = 1;
                 for (int k = 1; k <= 4; k++) {
                     int sh = k * echo_step;
@@ -1028,7 +1051,9 @@ static void synth_paint(WND *wnd, GDEV *dev) {
                 }
                 /* Separate live ECHO head rings on playhead when taps k=1..4 are sounding */
                 if (s_plot_echo_wet[v] > 0.005f && s_plot_echo_sec[v] > 0.005f) {
-                    int echo_step = (int)((speed_f * s_plot_echo_sec[v] / 16.0f) * (float)(SYNTH_PLOT_COLS - 1) + 0.5f);
+                    float frac = orch_mode ? (s_plot_echo_sec[v] / orch_win_sec)
+                                           : (speed_f * s_plot_echo_sec[v] / 16.0f);
+                    int echo_step = (int)(frac * (float)(SYNTH_PLOT_COLS - 1) + 0.5f);
                     if (echo_step < 1) echo_step = 1;
                     for (int k = 1; k <= 4; k++) {
                         int src_c = head_col - k * echo_step;
@@ -1160,15 +1185,24 @@ static void synth_paint(WND *wnd, GDEV *dev) {
             cx = (H)(cx + m_w + 12);
 
             /* Separate dotted ECHO xxms badge when this voice has custom echo delay */
-            if (!win_mode && s_plot_echo_wet[v] > 0.005f && s_plot_echo_sec[v] > 0.005f) {
+            if (s_plot_echo_wet[v] > 0.005f && s_plot_echo_sec[v] > 0.005f) {
                 char elbl[20];
                 snprintf(elbl, sizeof(elbl), "ECHO %dms", (int)(s_plot_echo_sec[v] * 1000.0f + 0.5f));
                 int e_w = 14 + tc_calc_string_width(elbl, (int)strlen(elbl));
                 if (cx + e_w > max_cx) break;
 
-                bool e_on = t->voice_echo_active[v];
+                bool e_on = (!win_mode && t) ? t->voice_echo_active[v] : false;
                 if (!e_on) {
-                    int estep = (int)((spd * s_plot_echo_sec[v] / 16.0f) * (float)(SYNTH_PLOT_COLS - 1) + 0.5f);
+                    float efrac = (spd * s_plot_echo_sec[v] / 16.0f);
+                    if (orch_mode && ov) {
+                        uint32_t tot = orch_total_ticks(ov);
+                        int pg = (s_lc_pages >= 2) ? s_lc_pages : 8;
+                        float bpm = (ov->tempo > 20u) ? (float)ov->tempo : 120.0f;
+                        float ws = (((float)tot / (float)pg) / (float)ORCH_PPQ) * (60.0f / bpm);
+                        if (ws < 0.05f) ws = 0.05f;
+                        efrac = s_plot_echo_sec[v] / ws;
+                    }
+                    int estep = (int)(efrac * (float)(SYNTH_PLOT_COLS - 1) + 0.5f);
                     if (estep < 1) estep = 1;
                     for (int k = 1; k <= 4 && !e_on; k++) {
                         int sc = hc - k * estep;

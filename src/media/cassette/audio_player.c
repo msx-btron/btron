@@ -29,13 +29,18 @@
 #define DECK_WND_W      680
 #define DECK_WND_H      580
 #define DECK_MENU_H     21
-#define DECK_TOP_H      82
+#define DECK_TOP_H      86
 #define DECK_TRANS_H    38
-#define DECK_FOOT_H     32
+#define DECK_FOOT_H     26
 #define CASSETTE_PL_N   6
 #define TOC_ROW_H       18
 #define TOC_SB_W        12
 #define TOC_MAX_ROWS    320
+#define METER_MIN_DB    (-48.0f)
+#define METER_MAX_DB    (0.0f)
+#define METER_SEGS      16
+#define METER_PK_HOLD   45
+#define METER_LIM_HOLD  18
 
 /* Pro Audio Console Color Palette (Harmonized with Music.html / HAL-9000) */
 #define PRO_COL_BG       0xFF0B0E14u
@@ -61,12 +66,14 @@ typedef enum {
 typedef struct {
     DeckState state;
     int       seconds_elapsed;
-    int       vu_left;       /* 0..100 */
-    int       vu_right;      /* 0..100 */
-    int       vu_peak_l;
-    int       vu_peak_r;
-    float     rms_l;
-    float     rms_r;
+    float     db_l;          /* METER_MIN_DB .. METER_MAX_DB */
+    float     db_r;          /* METER_MIN_DB .. METER_MAX_DB */
+    float     pk_db_l;       /* decaying peak-hold sticker L (dBFS) */
+    float     pk_db_r;       /* decaying peak-hold sticker R (dBFS) */
+    int       pk_hold_l;     /* frames before L sticker decays */
+    int       pk_hold_r;     /* frames before R sticker decays */
+    float     rms_db;        /* max(L, R) RMS in dBFS */
+    int       lim_hold;      /* frames to keep LIM indicator lit */
     bool      limiter_hit;
     int       pl_sel;        /* 0..CASSETTE_PL_N-1 for legacy */
     int       pl_on;         /* -1 or legacy row sounding */
@@ -74,7 +81,11 @@ typedef struct {
     int       pl_shuffle;
 } ProDeck;
 
-static ProDeck      g_deck = { .pl_on = -1 };
+static ProDeck      g_deck = {
+    .db_l = METER_MIN_DB, .db_r = METER_MIN_DB,
+    .pk_db_l = METER_MIN_DB, .pk_db_r = METER_MIN_DB,
+    .rms_db = METER_MIN_DB, .pl_on = -1
+};
 static WND         *g_audio_wnd = NULL;
 static APP_MENU_BAR s_menu;
 static int          s_menu_ok = 0;
@@ -216,6 +227,74 @@ static void cassette_toc_rebuild(void) {
     if (s_toc_sel >= s_toc_count) s_toc_sel = (s_toc_count > 1) ? 1 : 0;
 }
 
+/* ── Fixed-Range dBFS Meter Helpers (-48..0 dBFS) ────────────────── */
+static float cassette_lin_to_dbfs(float lin) {
+    if (lin <= 0.00398107f) return METER_MIN_DB;
+    if (lin >= 1.0f) return METER_MAX_DB;
+    float db = 20.0f * log10f(lin);
+    if (db < METER_MIN_DB) db = METER_MIN_DB;
+    if (db > METER_MAX_DB) db = METER_MAX_DB;
+    return db;
+}
+
+static void cassette_meters_reset(void) {
+    g_deck.db_l = METER_MIN_DB;
+    g_deck.db_r = METER_MIN_DB;
+    g_deck.pk_db_l = METER_MIN_DB;
+    g_deck.pk_db_r = METER_MIN_DB;
+    g_deck.pk_hold_l = 0;
+    g_deck.pk_hold_r = 0;
+    g_deck.rms_db = METER_MIN_DB;
+    g_deck.lim_hold = 0;
+    g_deck.limiter_hit = false;
+}
+
+static void cassette_meters_update(float lin_l, float lin_r, float rms_l, float rms_r, bool lim) {
+    float dl = cassette_lin_to_dbfs(lin_l);
+    float dr = cassette_lin_to_dbfs(lin_r);
+
+    /* Instant attack, smooth release on bar level */
+    if (dl >= g_deck.db_l) {
+        g_deck.db_l = dl;
+    } else {
+        g_deck.db_l -= 1.6f;
+        if (g_deck.db_l < dl) g_deck.db_l = dl;
+        if (g_deck.db_l < METER_MIN_DB) g_deck.db_l = METER_MIN_DB;
+    }
+    if (dr >= g_deck.db_r) {
+        g_deck.db_r = dr;
+    } else {
+        g_deck.db_r -= 1.6f;
+        if (g_deck.db_r < dr) g_deck.db_r = dr;
+        if (g_deck.db_r < METER_MIN_DB) g_deck.db_r = METER_MIN_DB;
+    }
+
+    /* Peak-hold sticker with hold time + smooth decay */
+    if (dl >= g_deck.pk_db_l) {
+        g_deck.pk_db_l = dl;
+        g_deck.pk_hold_l = METER_PK_HOLD;
+    } else if (g_deck.pk_hold_l > 0) {
+        g_deck.pk_hold_l--;
+    } else if (g_deck.pk_db_l > METER_MIN_DB) {
+        g_deck.pk_db_l -= 0.75f;
+        if (g_deck.pk_db_l < METER_MIN_DB) g_deck.pk_db_l = METER_MIN_DB;
+    }
+    if (dr >= g_deck.pk_db_r) {
+        g_deck.pk_db_r = dr;
+        g_deck.pk_hold_r = METER_PK_HOLD;
+    } else if (g_deck.pk_hold_r > 0) {
+        g_deck.pk_hold_r--;
+    } else if (g_deck.pk_db_r > METER_MIN_DB) {
+        g_deck.pk_db_r -= 0.75f;
+        if (g_deck.pk_db_r < METER_MIN_DB) g_deck.pk_db_r = METER_MIN_DB;
+    }
+
+    g_deck.rms_db = cassette_lin_to_dbfs(fmaxf(rms_l, rms_r));
+    if (lim) g_deck.lim_hold = METER_LIM_HOLD;
+    else if (g_deck.lim_hold > 0) g_deck.lim_hold--;
+    g_deck.limiter_hit = (g_deck.lim_hold > 0);
+}
+
 /* ── Audio Engine Transport Control ──────────────────────────────── */
 static void cassette_halt(void) {
     if (s_owner == 1) lilcu64_synth_stop_track();
@@ -223,10 +302,7 @@ static void cassette_halt(void) {
     else if (s_owner == 3) bsf_stop();
     g_deck.pl_on = -1;
     g_deck.state = DECK_STOP;
-    g_deck.vu_left = g_deck.vu_right = 0;
-    g_deck.vu_peak_l = g_deck.vu_peak_r = 0;
-    g_deck.rms_l = g_deck.rms_r = 0.0f;
-    g_deck.limiter_hit = false;
+    cassette_meters_reset();
     s_seen = -1;
 }
 
@@ -295,8 +371,7 @@ static void cassette_begin_legacy(int row, int manual) {
     if (manual) s_run = 0;
     g_deck.pl_sel = row;
     g_deck.seconds_elapsed = 0;
-    g_deck.vu_left = g_deck.vu_right = 0;
-    g_deck.vu_peak_l = g_deck.vu_peak_r = 0;
+    cassette_meters_reset();
     s_seen = -1;
     if (row < 4) cassette_play_demo(row + 1);
     else cassette_play_file(row);
@@ -312,7 +387,7 @@ static void cassette_play_bsf(int track_idx, int part_idx) {
         g_deck.state = DECK_PLAY;
         g_deck.seconds_elapsed = 0;
         g_deck.pl_on = -1;
-        g_deck.vu_peak_l = g_deck.vu_peak_r = 0;
+        cassette_meters_reset();
         if (open_synth_window) {
             (void)open_synth_window();
             /* Keep keyboard focus on Cassette so cursor keys stay in the TOC */
@@ -569,16 +644,15 @@ typedef struct {
     RECT btn[8];
     RECT toc_box;
     RECT foot_box;
-    RECT fbtn[4];
 } ProLayout;
 
 static void calc_pro_layout(ProLayout *ly, H w, H h) {
     ly->top_box = (RECT){ 10, (H)(DECK_MENU_H + 6), (H)(w - 10), (H)(DECK_MENU_H + 6 + DECK_TOP_H) };
-    H meter_w = (w >= 540) ? 210 : ((w >= 420) ? 156 : 108);
+    H meter_w = (w >= 540) ? 228 : ((w >= 420) ? 168 : 116);
     H mx = (H)(ly->top_box.right - meter_w - 10);
     if (mx < ly->top_box.left + 120) mx = (H)(ly->top_box.left + 120);
-    ly->vu_l = (RECT){ mx, (H)(ly->top_box.top + 26), (H)(ly->top_box.right - 10), (H)(ly->top_box.top + 40) };
-    ly->vu_r = (RECT){ mx, (H)(ly->top_box.top + 46), (H)(ly->top_box.right - 10), (H)(ly->top_box.top + 60) };
+    ly->vu_l = (RECT){ mx, (H)(ly->top_box.top + 22), (H)(ly->top_box.right - 10), (H)(ly->top_box.top + 34) };
+    ly->vu_r = (RECT){ mx, (H)(ly->top_box.top + 38), (H)(ly->top_box.right - 10), (H)(ly->top_box.top + 50) };
 
     ly->trans_box = (RECT){ 10, (H)(ly->top_box.bottom + 6), (H)(w - 10), (H)(ly->top_box.bottom + 6 + DECK_TRANS_H) };
     H tw = (H)(ly->trans_box.right - ly->trans_box.left - 16);
@@ -593,13 +667,6 @@ static void calc_pro_layout(ProLayout *ly, H w, H h) {
 
     ly->foot_box = (RECT){ 0, (H)(h - DECK_FOOT_H), w, h };
     ly->toc_box = (RECT){ 10, (H)(ly->trans_box.bottom + 6), (H)(w - 10), (H)(ly->foot_box.top - 6) };
-
-    H fy = (H)(ly->foot_box.top + 5);
-    H rx = (H)(w - 10);
-    ly->fbtn[3] = (RECT){ (H)(rx - 64), fy, rx, (H)(fy + 22) }; rx = (H)(rx - 70); /* Close */
-    ly->fbtn[2] = (RECT){ (H)(rx - 80), fy, rx, (H)(fy + 22) }; rx = (H)(rx - 86); /* Reload */
-    ly->fbtn[1] = (RECT){ (H)(rx - 80), fy, rx, (H)(fy + 22) }; rx = (H)(rx - 86); /* Edit .bsf */
-    ly->fbtn[0] = (RECT){ (H)(rx - 90), fy, rx, (H)(fy + 22) };                    /* Visualizer */
 }
 
 static void deck_draw_clipped(GDEV *dev, H x, H y, H max_right, const char *s, COLOR fg, COLOR bg) {
@@ -621,23 +688,71 @@ static void deck_draw_clipped(GDEV *dev, H x, H y, H max_right, const char *s, C
     if (n > 0) drw_tc_string(dev, x, y, buf, fg, bg);
 }
 
-static void draw_vu_meter(GDEV *dev, const RECT *r, int val, int peak) {
+/* Fixed-range [-48..0] dBFS segmented bar (16 segs = 3 dB/seg).
+ * Zones: 0..10 (-48..-15 dB) green, 11..13 (-15..-6 dB) amber,
+ *        14..15 (-6..0 dB) red — red lights ONLY when signal reaches >= -6 dBFS.
+ * Peak sticker inherits its zone color (white in green, amber in amber, red ONLY in red). */
+static void draw_vu_meter(GDEV *dev, const RECT *r, float db, float pk_db) {
     fill_rec(dev, r, PRO_COL_INSET);
     set_col(dev, PRO_COL_BORDER, PRO_COL_INSET);
     drw_rec(dev, r);
-    int segs = 16;
+    const int segs = METER_SEGS;
     int tw = (int)(r->right - r->left) - 4;
+    if (tw < segs * 3) return;
     int sw = (tw / segs) - 2;
-    if (sw < 3) sw = 3;
-    int act = (val * segs) / 100;
-    int pk  = (peak * segs) / 100;
+    if (sw < 2) sw = 2;
+    int step = sw + 2;
+    int total_w = segs * step - 2;
+    H x0 = (H)(r->left + 2 + ((tw - total_w) / 2));
+
+    float norm = (db - METER_MIN_DB) / (METER_MAX_DB - METER_MIN_DB);
+    if (norm < 0.0f) norm = 0.0f;
+    if (norm > 1.0f) norm = 1.0f;
+    int act = (db > METER_MIN_DB + 0.25f) ? (int)(norm * (float)segs + 0.5f) : 0;
+    if (act > segs) act = segs;
+
+    int pk_idx = -1;
+    if (pk_db > METER_MIN_DB + 0.25f) {
+        float pnorm = (pk_db - METER_MIN_DB) / (METER_MAX_DB - METER_MIN_DB);
+        if (pnorm < 0.0f) pnorm = 0.0f;
+        if (pnorm > 1.0f) pnorm = 1.0f;
+        pk_idx = (int)(pnorm * (float)segs);
+        if (pk_idx >= segs) pk_idx = segs - 1;
+    }
+
     for (int i = 0; i < segs; i++) {
-        H sx = (H)(r->left + 2 + i * (sw + 2));
+        H sx = (H)(x0 + i * step);
         RECT sr = { sx, (H)(r->top + 2), (H)(sx + sw), (H)(r->bottom - 2) };
-        COLOR col = (i < 9) ? PRO_COL_GREEN : ((i < 12) ? PRO_COL_CYAN : ((i < 14) ? PRO_COL_AMBER : PRO_COL_RED));
-        if (i < act) fill_rec(dev, &sr, col);
-        else if (i == pk && pk > 0) fill_rec(dev, &sr, PRO_COL_RED);
-        else fill_rec(dev, &sr, 0xFF151922u);
+        COLOR zcol = (i < 11) ? PRO_COL_GREEN : ((i < 14) ? PRO_COL_AMBER : PRO_COL_RED);
+        if (i < act) {
+            fill_rec(dev, &sr, zcol);
+        } else if (i == pk_idx) {
+            COLOR pk_col = (i >= 14) ? PRO_COL_RED : ((i >= 11) ? PRO_COL_AMBER : PRO_COL_PAPER);
+            fill_rec(dev, &sr, pk_col);
+        } else {
+            fill_rec(dev, &sr, 0xFF151922u);
+        }
+    }
+}
+
+static void draw_vu_scale(GDEV *dev, const RECT *r, H y) {
+    static const struct { int seg; const char *lbl; } k_ticks[] = {
+        { 0, "-48" }, { 8, "-24" }, { 12, "-12" }, { 14, "-6" }, { 16, "0" }
+    };
+    int tw = (int)(r->right - r->left) - 4;
+    if (tw < 96) return;
+    int sw = (tw / METER_SEGS) - 2;
+    if (sw < 2) sw = 2;
+    int step = sw + 2;
+    int total_w = METER_SEGS * step - 2;
+    H x0 = (H)(r->left + 2 + ((tw - total_w) / 2));
+
+    for (size_t i = 0; i < sizeof(k_ticks) / sizeof(k_ticks[0]); i++) {
+        int lw = tc_calc_string_width(k_ticks[i].lbl, (int)strlen(k_ticks[i].lbl));
+        H tx = (H)(x0 + k_ticks[i].seg * step - (k_ticks[i].seg == 0 ? 0 : (k_ticks[i].seg == METER_SEGS ? lw : lw / 2)));
+        if (tx < r->left) tx = r->left;
+        if (tx + lw > r->right) tx = (H)(r->right - lw);
+        drw_tc_string(dev, tx, y, k_ticks[i].lbl, PRO_COL_DIM, PRO_COL_PANEL);
     }
 }
 
@@ -666,60 +781,77 @@ static void audio_deck_paint(WND *wnd, GDEV *dev) {
     const BsfTelemetry *bt = bsf_get_telemetry();
     const BsfTrackInfo *tr = bt ? bsf_get_track_info(bt->track_idx) : NULL;
 
-    /* 1. Top Pro Telemetry & Metering Console */
+    /* 1. Top Pro Console Header & Stereo dBFS Metering */
     fill_rec(dev, &ly.top_box, PRO_COL_PANEL);
     set_col(dev, PRO_COL_BORDER, PRO_COL_PANEL);
     drw_rec(dev, &ly.top_box);
 
     /* Status LED + Title */
-    RECT led = { (H)(ly.top_box.left + 10), (H)(ly.top_box.top + 10),
-                 (H)(ly.top_box.left + 20), (H)(ly.top_box.top + 20) };
-    fill_ovl(dev, &led, (g_deck.state == DECK_PLAY) ? PRO_COL_GREEN : PRO_COL_DIM);
+    RECT led = { (H)(ly.top_box.left + 10), (H)(ly.top_box.top + 11),
+                 (H)(ly.top_box.left + 20), (H)(ly.top_box.top + 21) };
+    COLOR led_col = (g_deck.state == DECK_PLAY) ? PRO_COL_GREEN
+                  : ((g_deck.state == DECK_PAUSE) ? PRO_COL_AMBER : PRO_COL_DIM);
+    fill_ovl(dev, &led, led_col);
 
-    char title_line[96], part_line[96], eng_line[96];
+    bool is_play = (g_deck.state == DECK_PLAY);
+    bool is_auto = bt ? bt->auto_advance : false;
+    bool is_mute = (s_owner == 3 && bt) ? bt->muted : (s_owner == 1 ? lilcu64_synth_is_muted() : false);
+    const OrchView *ov = (s_owner == 2) ? gst_view() : NULL;
+    unsigned sr_hz = (ov && ov->sample_rate > 0u) ? (unsigned)ov->sample_rate : (unsigned)BSF_SAMPLE_RATE;
+
+    char title_line[96], part_line[96], meta_line[96];
     if (s_owner == 3 && tr && bt) {
         snprintf(title_line, sizeof(title_line), "%02d/%02d  %s", tr->id, bsf_get_track_count(), tr->title);
         snprintf(part_line, sizeof(part_line), "PART %d/%d · %s", bt->part_idx + 1, tr->part_count,
                  tr->part_names[bt->part_idx]);
-        snprintf(eng_line, sizeof(eng_line), "BSF Q16.16 · 44.1kHz S16 · X=%+.2f · WCET %u us · %02d:%02d",
-                 fix16_to_float(bt->x_pos), (unsigned)bt->wcet_us,
-                 g_deck.seconds_elapsed / 60, g_deck.seconds_elapsed % 60);
     } else if ((s_owner == 1 || s_owner == 2) && g_deck.pl_on >= 0 && g_deck.pl_on < CASSETTE_PL_N) {
         snprintf(title_line, sizeof(title_line), "DECK  %s", k_leg_title[g_deck.pl_on]);
-        snprintf(part_line, sizeof(part_line), "%s", s_owner == 2 ? "ORCHESTRA ENGINE" : "LILCU64 SCORE");
-        snprintf(eng_line, sizeof(eng_line), "44.1kHz S16 · %02d:%02d",
-                 g_deck.seconds_elapsed / 60, g_deck.seconds_elapsed % 60);
+        snprintf(part_line, sizeof(part_line), "%s", s_owner == 2 ? "ORCHESTRA / SMF ENGINE" : "LILCU64 C99 SCORE");
     } else {
         snprintf(title_line, sizeof(title_line), "B-SYSTEM PRO AUDIO CONSOLE");
         snprintf(part_line, sizeof(part_line), "Select a BSF Composition, Sample, or Part below");
-        snprintf(eng_line, sizeof(eng_line), "BSF Q16.16 · 15 Primitives · 16 Shims · 26 Tracks · 44.1kHz");
     }
+    const char *st_str = (g_deck.state == DECK_PLAY) ? "PLAYING"
+                       : ((g_deck.state == DECK_PAUSE) ? "PAUSED" : "STOPPED");
+    snprintf(meta_line, sizeof(meta_line), "%s  ·  %02d:%02d  ·  %u.%u kHz S16%s",
+             st_str, g_deck.seconds_elapsed / 60, g_deck.seconds_elapsed % 60,
+             sr_hz / 1000u, (sr_hz % 1000u) / 100u,
+             is_mute ? "  ·  MUTED" : "");
+
     H left_max = (H)(ly.vu_l.left - 24);
     deck_draw_clipped(dev, (H)(ly.top_box.left + 28), (H)(ly.top_box.top + 8), left_max, title_line, PRO_COL_PAPER, PRO_COL_PANEL);
-    deck_draw_clipped(dev, (H)(ly.top_box.left + 28), (H)(ly.top_box.top + 28), left_max, part_line, PRO_COL_CYAN, PRO_COL_PANEL);
-    deck_draw_clipped(dev, (H)(ly.top_box.left + 12), (H)(ly.top_box.top + 56), left_max, eng_line, PRO_COL_AMBER, PRO_COL_PANEL);
+    deck_draw_clipped(dev, (H)(ly.top_box.left + 28), (H)(ly.top_box.top + 30), left_max, part_line, PRO_COL_CYAN, PRO_COL_PANEL);
+    deck_draw_clipped(dev, (H)(ly.top_box.left + 28), (H)(ly.top_box.top + 54), left_max, meta_line,
+                      is_mute ? PRO_COL_RED : ((g_deck.state == DECK_PLAY) ? PRO_COL_GREEN : PRO_COL_DIM), PRO_COL_PANEL);
 
-    /* Right: Pro Stereo Peak/RMS/LIM Meters */
-    deck_draw_clipped(dev, ly.vu_l.left, (H)(ly.top_box.top + 8), (H)(ly.top_box.right - 8), "OUTPUT L/R (dBFS)", PRO_COL_DIM, PRO_COL_PANEL);
-    drw_tc_string(dev, (H)(ly.vu_l.left - 16), (H)(ly.vu_l.top + 1), "L", PRO_COL_CYAN, PRO_COL_PANEL);
-    drw_tc_string(dev, (H)(ly.vu_r.left - 16), (H)(ly.vu_r.top + 1), "R", PRO_COL_AMBER, PRO_COL_PANEL);
-    draw_vu_meter(dev, &ly.vu_l, g_deck.vu_left, g_deck.vu_peak_l);
-    draw_vu_meter(dev, &ly.vu_r, g_deck.vu_right, g_deck.vu_peak_r);
-    char mline[64];
-    snprintf(mline, sizeof(mline), "PK %2d%%  RMS %2d%%  %s",
-             (g_deck.vu_left > g_deck.vu_right ? g_deck.vu_left : g_deck.vu_right),
-             (int)(fmaxf(g_deck.rms_l, g_deck.rms_r) * 100.0f),
-             g_deck.limiter_hit ? "[LIM]" : "LIM");
-    deck_draw_clipped(dev, ly.vu_l.left, (H)(ly.vu_r.bottom + 4), (H)(ly.top_box.right - 8), mline,
-                      g_deck.limiter_hit ? PRO_COL_RED : PRO_COL_SILVER, PRO_COL_PANEL);
+    /* Right: Fixed-Range (-48..0 dBFS) Stereo Peak/RMS/LIM Meters */
+    deck_draw_clipped(dev, ly.vu_l.left, (H)(ly.top_box.top + 6), (H)(ly.vu_l.right - 34), "OUTPUT L/R (dBFS)", PRO_COL_DIM, PRO_COL_PANEL);
+    const char *lim_txt = g_deck.limiter_hit ? "[LIM]" : "LIM";
+    int lim_w = tc_calc_string_width(lim_txt, (int)strlen(lim_txt));
+    drw_tc_string(dev, (H)(ly.vu_l.right - lim_w), (H)(ly.top_box.top + 6), lim_txt,
+                  g_deck.limiter_hit ? PRO_COL_RED : PRO_COL_DIM, PRO_COL_PANEL);
+
+    drw_tc_string(dev, (H)(ly.vu_l.left - 14), (H)(ly.vu_l.top - 1), "L", PRO_COL_CYAN, PRO_COL_PANEL);
+    drw_tc_string(dev, (H)(ly.vu_r.left - 14), (H)(ly.vu_r.top - 1), "R", PRO_COL_AMBER, PRO_COL_PANEL);
+    draw_vu_meter(dev, &ly.vu_l, g_deck.db_l, g_deck.pk_db_l);
+    draw_vu_meter(dev, &ly.vu_r, g_deck.db_r, g_deck.pk_db_r);
+    draw_vu_scale(dev, &ly.vu_r, (H)(ly.vu_r.bottom + 2));
+
+    float pk_max = fmaxf(g_deck.pk_db_l, g_deck.pk_db_r);
+    char pk_s[16], rms_s[16], mline[64];
+    if (pk_max <= METER_MIN_DB + 0.25f) snprintf(pk_s, sizeof(pk_s), " -inf");
+    else snprintf(pk_s, sizeof(pk_s), "%5.1f", pk_max);
+    if (g_deck.rms_db <= METER_MIN_DB + 0.25f) snprintf(rms_s, sizeof(rms_s), " -inf");
+    else snprintf(rms_s, sizeof(rms_s), "%5.1f", g_deck.rms_db);
+    snprintf(mline, sizeof(mline), "PK %s dB   RMS %s dB", pk_s, rms_s);
+    COLOR mcol = (pk_max >= -6.0f || g_deck.limiter_hit) ? PRO_COL_RED
+               : ((pk_max >= -15.0f) ? PRO_COL_AMBER : PRO_COL_SILVER);
+    deck_draw_clipped(dev, ly.vu_l.left, (H)(ly.top_box.bottom - 17), (H)(ly.top_box.right - 4), mline, mcol, PRO_COL_PANEL);
 
     /* 2. Pro Transport Strip */
     fill_rec(dev, &ly.trans_box, PRO_COL_PANEL);
     set_col(dev, PRO_COL_BORDER, PRO_COL_PANEL);
     drw_rec(dev, &ly.trans_box);
-    bool is_play = (g_deck.state == DECK_PLAY);
-    bool is_auto = bt ? bt->auto_advance : false;
-    bool is_mute = (s_owner == 3 && bt) ? bt->muted : (s_owner == 1 ? lilcu64_synth_is_muted() : false);
     draw_pro_btn(dev, &ly.btn[0], "|< PREV", false, PRO_COL_CYAN);
     draw_pro_btn(dev, &ly.btn[1], "<< PART", false, PRO_COL_CYAN);
     draw_pro_btn(dev, &ly.btn[2], is_play ? "PAUSE" : "PLAY >", is_play, PRO_COL_GREEN);
@@ -809,19 +941,66 @@ static void audio_deck_paint(WND *wnd, GDEV *dev) {
         fill_rec(dev, &th_r, s_toc_sb_drag ? PRO_COL_AMBER : 0xFF475569u);
     }
 
-    /* 4. Pro Footer Bar */
+    /* 4. Pro Footer Telemetry Bar (Fixed-X Static BSF X / WCET Status) */
     fill_rec(dev, &ly.foot_box, PRO_COL_PANEL);
     set_col(dev, PRO_COL_BORDER, PRO_COL_PANEL);
     drw_lin(dev, 0, ly.foot_box.top, dev->width, ly.foot_box.top);
 
-    const char *status_msg = (bt && bt->last_error[0]) ? bt->last_error : "B-Audio Ready · Space:Play  V:Visualizer  E:Edit  R:Reload";
-    drw_tc_string(dev, 12, (H)(ly.foot_box.top + 8), status_msg,
-                  (bt && bt->last_error[0]) ? PRO_COL_RED : PRO_COL_DIM, PRO_COL_PANEL);
+    H fy = (H)(ly.foot_box.top + 6);
+    if (bt && bt->last_error[0]) {
+        deck_draw_clipped(dev, 10, fy, (H)(dev->width - 10), bt->last_error, PRO_COL_RED, PRO_COL_PANEL);
+    } else {
+        const char *eng_tag = (s_owner == 3) ? "BSF Q16.16"
+                            : ((s_owner == 2) ? "ORCHESTRA"
+                            : ((s_owner == 1) ? "LILCU64 C99" : "B-AUDIO READY"));
+        COLOR eng_col = (s_owner > 0) ? PRO_COL_CYAN : PRO_COL_DIM;
+        char c_fmt[24], c_x[24], c_wcet[28], c_time[24];
+        snprintf(c_fmt, sizeof(c_fmt), "%u.%u kHz S16", sr_hz / 1000u, (sr_hz % 1000u) / 100u);
+        if (s_owner == 3 && bt) {
+            snprintf(c_x, sizeof(c_x), "X=%+6.2f", fix16_to_float(bt->x_pos));
+            snprintf(c_wcet, sizeof(c_wcet), "WCET %4u us", (unsigned)bt->wcet_us);
+        } else {
+            snprintf(c_x, sizeof(c_x), "X=   --");
+            snprintf(c_wcet, sizeof(c_wcet), "WCET   -- us");
+        }
+        snprintf(c_time, sizeof(c_time), "%02d:%02d",
+                 g_deck.seconds_elapsed / 60, g_deck.seconds_elapsed % 60);
 
-    draw_pro_btn(dev, &ly.fbtn[0], "Visualizer", false, PRO_COL_CYAN);
-    draw_pro_btn(dev, &ly.fbtn[1], "Edit .bsf", false, PRO_COL_AMBER);
-    draw_pro_btn(dev, &ly.fbtn[2], "Reload", false, PRO_COL_PAPER);
-    draw_pro_btn(dev, &ly.fbtn[3], "Close", false, PRO_COL_SILVER);
+        COLOR wcet_col = PRO_COL_DIM;
+        if (s_owner == 3 && bt) {
+            wcet_col = (bt->wcet_us >= 8000u) ? PRO_COL_RED
+                     : ((bt->wcet_us >= 4000u) ? PRO_COL_AMBER : PRO_COL_GREEN);
+        }
+
+        H rmax = (H)(dev->width - 8);
+        deck_draw_clipped(dev, 10, fy, (H)(rmax < 112 ? rmax : 112), eng_tag, eng_col, PRO_COL_PANEL);
+        if (dev->width >= 210) {
+            drw_lin(dev, 116, (H)(ly.foot_box.top + 4), 116, (H)(ly.foot_box.bottom - 4));
+            deck_draw_clipped(dev, 124, fy, (H)(rmax < 224 ? rmax : 224), c_fmt, PRO_COL_SILVER, PRO_COL_PANEL);
+        }
+        if (dev->width >= 310) {
+            drw_lin(dev, 228, (H)(ly.foot_box.top + 4), 228, (H)(ly.foot_box.bottom - 4));
+            deck_draw_clipped(dev, 236, fy, (H)(rmax < 326 ? rmax : 326), c_x,
+                              (s_owner == 3 && bt) ? PRO_COL_AMBER : PRO_COL_DIM, PRO_COL_PANEL);
+        }
+        if (dev->width >= 420) {
+            drw_lin(dev, 330, (H)(ly.foot_box.top + 4), 330, (H)(ly.foot_box.bottom - 4));
+            deck_draw_clipped(dev, 338, fy, (H)(rmax < 448 ? rmax : 448), c_wcet, wcet_col, PRO_COL_PANEL);
+        }
+        if (dev->width >= 500) {
+            drw_lin(dev, 452, (H)(ly.foot_box.top + 4), 452, (H)(ly.foot_box.bottom - 4));
+            deck_draw_clipped(dev, 460, fy, (H)(rmax < 520 ? rmax : 520), c_time, PRO_COL_PAPER, PRO_COL_PANEL);
+        }
+        if (dev->width >= 600) {
+            char lib_s[48];
+            snprintf(lib_s, sizeof(lib_s), "%d TRK · %d SHM · %d PRM",
+                     bsf_get_track_count(), bsf_get_shim_count(), bsf_get_prim_count());
+            int lw = tc_calc_string_width(lib_s, (int)strlen(lib_s));
+            if (rmax - lw > 524) {
+                drw_tc_string(dev, (H)(rmax - lw), fy, lib_s, PRO_COL_DIM, PRO_COL_PANEL);
+            }
+        }
+    }
 
     if (s_menu_ok) {
         app_menu_paint_bar(&s_menu, dev);
@@ -1018,15 +1197,6 @@ static void audio_deck_event_handler(WND *wnd, const EVT *evt) {
         }
     }
 
-    /* Footer Buttons */
-    static const int k_fcmds[4] = { C_SYNTH_VIS, C_EDIT_BSF, C_RELOAD_BSF, C_CLOSE };
-    for (int i = 0; i < 4; i++) {
-        if (hit_rect(rel_x, rel_y, &ly.fbtn[i])) {
-            cassette_cmd(k_fcmds[i]);
-            return;
-        }
-    }
-
     /* Hierarchical DJ/VJ TOC & Scrollbar */
     if (rel_x >= ly.toc_box.left && rel_x <= ly.toc_box.right &&
         rel_y >= ly.toc_box.top + 19 && rel_y <= ly.toc_box.bottom) {
@@ -1102,6 +1272,7 @@ WND *open_audio_player_window(void) {
     bool bsf_active = bsf_is_playing();
     memset(&g_deck, 0, sizeof(g_deck));
     g_deck.pl_on = -1;
+    cassette_meters_reset();
     if (bsf_active || s_owner == 3) {
         s_owner = 3;
         g_deck.state = bsf_active ? DECK_PLAY : DECK_PAUSE;
@@ -1159,13 +1330,10 @@ void cassette_service(void) {
             if (s_owner == 3) {
                 float pl = has_nt ? nt.peak_l : bt->peak_l;
                 float pr = has_nt ? nt.peak_r : bt->peak_r;
-                g_deck.vu_left  = (int)(pl * 100.0f);
-                g_deck.vu_right = (int)(pr * 100.0f);
-                if (g_deck.vu_left  > g_deck.vu_peak_l) g_deck.vu_peak_l = g_deck.vu_left;
-                if (g_deck.vu_right > g_deck.vu_peak_r) g_deck.vu_peak_r = g_deck.vu_right;
-                g_deck.rms_l = has_nt ? nt.rms_l : bt->rms_l;
-                g_deck.rms_r = has_nt ? nt.rms_r : bt->rms_r;
-                g_deck.limiter_hit = has_nt ? (nt.limiter_hit != 0u) : bt->limiter_hit;
+                float rl = has_nt ? nt.rms_l : bt->rms_l;
+                float rr = has_nt ? nt.rms_r : bt->rms_r;
+                bool lim = has_nt ? (nt.limiter_hit != 0u) : bt->limiter_hit;
+                cassette_meters_update(pl, pr, rl, rr, lim);
                 g_deck.seconds_elapsed = (int)(sc / BSF_SAMPLE_RATE);
                 if (g_audio_wnd) inval_wnd(g_audio_wnd);
             }
@@ -1194,13 +1362,7 @@ void cassette_service(void) {
             float pk_l = 0.0f, pk_r = 0.0f, rms_l = 0.0f, rms_r = 0.0f;
             bool lim = false;
             lilcu64_synth_get_meters(&pk_l, &pk_r, &rms_l, &rms_r, &lim);
-            g_deck.vu_left  = (int)(pk_l * 100.0f);
-            g_deck.vu_right = (int)(pk_r * 100.0f);
-            if (g_deck.vu_left  > g_deck.vu_peak_l) g_deck.vu_peak_l = g_deck.vu_left;
-            if (g_deck.vu_right > g_deck.vu_peak_r) g_deck.vu_peak_r = g_deck.vu_right;
-            g_deck.rms_l = rms_l;
-            g_deck.rms_r = rms_r;
-            g_deck.limiter_hit = lim;
+            cassette_meters_update(pk_l, pk_r, rms_l, rms_r, lim);
             synth_ui_tick();
             if (g_audio_wnd) inval_wnd(g_audio_wnd);
         }
@@ -1213,13 +1375,15 @@ void cassette_service(void) {
         }
         s_seen = sec;
     } else if (s_owner == 2 && g_deck.pl_on >= 4) {
+        static uint64_t s_orch_m_us = 0;
+        uint64_t now_us = btron_render_perf_us();
         v = gst_view();
         if (v && v->sample_rate != 0u) sec = (int)(v->npos / v->sample_rate);
-        if (v) {
-            g_deck.vu_left = (int)v->meter_l;
-            g_deck.vu_right = (int)v->meter_r;
-            if (g_deck.vu_left > g_deck.vu_peak_l) g_deck.vu_peak_l = g_deck.vu_left;
-            if (g_deck.vu_right > g_deck.vu_peak_r) g_deck.vu_peak_r = g_deck.vu_right;
+        if (v && (now_us < s_orch_m_us || now_us - s_orch_m_us >= 16000ull)) {
+            s_orch_m_us = now_us;
+            float fl = (float)v->meter_l * 0.01f;
+            float fr = (float)v->meter_r * 0.01f;
+            cassette_meters_update(fl, fr, fl * 0.707f, fr * 0.707f, (v->meter_l >= 98 || v->meter_r >= 98));
         }
     } else {
         return;

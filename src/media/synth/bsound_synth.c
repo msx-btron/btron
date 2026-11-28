@@ -453,6 +453,8 @@ static void timeline_tick(void) {
         } else {
             wa_stop_all();                     /* stopAllTracks(true) */
         }
+        wa_set_node_bus(0);
+        wa_set_note_key(0);
         int trk = s_active_track;
         s_tl_track = (lc_score_length(trk) > 0.0) ? trk : 0;
         if (s_tl_track) {

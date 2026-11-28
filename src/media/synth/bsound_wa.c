@@ -75,6 +75,9 @@ void wa_init(uint32_t sample_rate) {
     s_sr = sample_rate ? sample_rate : 44100;
     memset(s_nodes, 0, sizeof(s_nodes));
     s_clock = 0;
+    s_cur_bus = 0;
+    s_cur_key = 0;
+    s_list_mode = 0;
     uint32_t x = 0x2545F491u;
     for (int i = 0; i < WA_NOISE_LEN; i++) {
         x ^= x << 13; x ^= x >> 17; x ^= x << 5;

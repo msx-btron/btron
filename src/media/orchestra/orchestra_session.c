@@ -10,6 +10,7 @@
 #include <btron/bsf.h>
 #include <media/audio_nexus.h>
 extern void synth_set_orch_mode(const char *label);
+extern void synth_notify_track_changed(void);
 extern int  bsf_set_part(int part);
 #include <stdio.h>
 #include <string.h>
@@ -1855,6 +1856,7 @@ int orch_event_del(int index)
 __attribute__((weak)) void audio_nexus_ensure_started(void) {}
 __attribute__((weak)) void audio_nexus_stop_all_except(AudioNexusEngine keep) { (void)keep; }
 __attribute__((weak)) void synth_set_orch_mode(const char *label) { (void)label; }
+__attribute__((weak)) void synth_notify_track_changed(void) {}
 __attribute__((weak)) int  bsf_init(uint32_t sr) { (void)sr; return -1; }
 __attribute__((weak)) int  bsf_select_track(int tr, int pt) { (void)tr; (void)pt; return -1; }
 __attribute__((weak)) int  bsf_set_part(int pt) { (void)pt; return -1; }
@@ -2149,7 +2151,9 @@ int orch_cmd_bsf_load_at(int bsf_idx)
     char st[64];
     snprintf(st, sizeof(st), "BSF: %.48s", tr->title);
     orch_status_set(st);
-    synth_set_orch_mode(st);
+    /* Orchestra plays .bsf tracks via native BSF DSP: keep Synth Visualizer in native BSF mode
+     * so per-voice PNO + dotted ECHO trails, hollow ECHO rings, and DSP badges match 1:1. */
+    synth_notify_track_changed();
     return 1;
 }
 
@@ -2168,6 +2172,7 @@ int orch_cmd_play(void)
         }
         bsf_play();
         if (v) v->state = ORCH_GST_PLAYING;
+        synth_notify_track_changed();
         return 1;
     }
     audio_nexus_stop_all_except(AUDIO_NEXUS_ENGINE_ORCH);
