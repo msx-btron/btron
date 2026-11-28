@@ -55,7 +55,7 @@ extern void cassette_service(void);
 #define TIMER_BASE          0x3F003000UL
 
 /* Kernel Heap Boundaries */
-#define HEAP_BASE           ((uintptr_t)0x02000000)  /* 32 MB */
+#define HEAP_BASE           ((uintptr_t)0x02600000)  /* 38 MB */
 #define HEAP_LIMIT          ((uintptr_t)0x38000000)  /* 896 MB */
 extern uintptr_t heap_ptr;
 
