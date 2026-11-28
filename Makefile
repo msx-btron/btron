@@ -32,7 +32,7 @@
 
 COMMON_INCLUDES = -Iinclude -Iinclude/rt -Iinclude/graphics -Iinclude/drivers -Iinclude/drivers/broadcom -Isrc/kernel -Isrc/cores \
                   -Isrc/desktop -Isrc/desktop/display -Isrc/desktop/graphics -Isrc/desktop/graphics/gles \
-                  -Isrc/desktop/graphics/virgl -Isrc/desktop/graphics/v3d \
+                  -Isrc/desktop/graphics/virgl -Isrc/desktop/graphics/v3d -Isrc/desktop/display/ \
                   -Isrc/desktop/graphics/eegs -Isrc/desktop/graphics/tinygl \
                   -Isrc/desktop/window -Isrc/desktop/font -Isrc/desktop/tip \
                   -Isrc/desktop/tip/japanese -Isrc/desktop/tip/tibetan \

@@ -40,7 +40,7 @@ VERIFY_SRCS = suite/btron_verify.c \
               ../src/kernel/sys_mgmt.c \
               ../src/kernel/tcpip.c \
               ../src/desktop/window/event.c \
-              ../src/desktop/graphics/dp_core.c \
+              ../src/desktop/display/dp_core.c \
               ../src/desktop/window/wnd.c \
               ../src/apps/chokanji/pmc.c \
               ../src/apps/cabinet/vobj.c \
