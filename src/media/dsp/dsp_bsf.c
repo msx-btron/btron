@@ -6,12 +6,15 @@
  */
 
 #include <btron/bsf.h>
+#include <btron/forth_vm.h>
 #include <btron/libc_shim.h>
 #include "dsp_synth.h"
 #include <math.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+
+extern int vfs_read_file(const char *path, char *buf, size_t cap, size_t *out_len);
 
 #if BTRON_HOSTED
 #include <time.h>
@@ -30,13 +33,6 @@ __attribute__((weak)) uint32_t virtio_sound_get_queued_bytes(void) { return 0; }
 __attribute__((weak)) void     virtio_sound_flush(void) {}
 __attribute__((weak)) void     audio_nexus_vm_lock(void) {}
 __attribute__((weak)) void     audio_nexus_vm_unlock(void) {}
-
-/* Internal VM bridge (bsf_vm.c) */
-extern void bsf_vm_reset_all(void);
-extern void bsf_vm_save_watermark(void);
-extern void bsf_vm_restore_watermark(void);
-extern int  bsf_vm_resolve_track_entry(void);
-extern int  bsf_vm_run_track_eval(fix16_t x_pos, int32_t part_idx);
 
 /* ── Static Engine State ─────────────────────────────────────────── */
 static uint32_t     s_rate = BSF_SAMPLE_RATE;
@@ -219,17 +215,17 @@ const char *bsf_mode_name(uint8_t mode) {
 }
 
 /* ── VM-to-DSP Hook Implementations ──────────────────────────────── */
-void bsf_dsp_set_error(const char *msg) {
+static void bsf_dsp_set_error(const char *msg) {
     if (!msg) return;
     strncpy(s_telem.last_error, msg, sizeof(s_telem.last_error) - 1);
     s_telem.last_error[sizeof(s_telem.last_error) - 1] = '\0';
 }
 
-fix16_t bsf_dsp_get_x(void)       { return s_telem.x_pos; }
-int32_t bsf_dsp_get_part(void)    { return s_telem.part_idx; }
-int32_t bsf_dsp_get_samples(void) { return (int32_t)(s_telem.sample_counter & 0x7FFFFFFFu); }
+static fix16_t bsf_dsp_get_x(void)       { return s_telem.x_pos; }
+static int32_t bsf_dsp_get_part(void)    { return s_telem.part_idx; }
+static int32_t bsf_dsp_get_samples(void) { return (int32_t)(s_telem.sample_counter & 0x7FFFFFFFu); }
 
-void bsf_dsp_set_reverb(fix16_t mix) {
+static void bsf_dsp_set_reverb(fix16_t mix) {
     if (s_preview_mode) return;
     float m = fix16_to_float(mix);
     if (m < 0.0f) m = 0.0f;
@@ -237,7 +233,7 @@ void bsf_dsp_set_reverb(fix16_t mix) {
     s_reverb_mix = m;
 }
 
-void bsf_dsp_voice_echo(int idx, fix16_t delay_ms, fix16_t feedback, fix16_t mix) {
+static void bsf_dsp_voice_echo(int idx, fix16_t delay_ms, fix16_t feedback, fix16_t mix) {
     if (idx < 0 || idx >= BSF_MAX_VOICES) return;
     float dms = fix16_to_float(delay_ms);
     if (dms < 20.0f) dms = 20.0f;
@@ -272,11 +268,11 @@ void bsf_dsp_voice_echo(int idx, fix16_t delay_ms, fix16_t feedback, fix16_t mix
     s_vecho_sec[idx]   = dms * 0.001f;
 }
 
-void bsf_dsp_set_echo(fix16_t delay_ms, fix16_t feedback, fix16_t mix) {
+static void bsf_dsp_set_echo(fix16_t delay_ms, fix16_t feedback, fix16_t mix) {
     bsf_dsp_voice_echo(0, delay_ms, feedback, mix);
 }
 
-void bsf_dsp_set_voice_count(int n) {
+static void bsf_dsp_set_voice_count(int n) {
     if (n < 0) n = 0;
     if (n > BSF_MAX_VOICES) n = BSF_MAX_VOICES;
     if (s_preview_mode) {
@@ -292,7 +288,7 @@ void bsf_dsp_set_voice_count(int n) {
     }
 }
 
-void bsf_dsp_voice_set(int idx, fix16_t y, int mode) {
+static void bsf_dsp_voice_set(int idx, fix16_t y, int mode) {
     if (idx < 0 || idx >= BSF_MAX_VOICES) return;
     uint8_t m = (mode >= 0 && mode < BSF_MODE_COUNT) ? (uint8_t)mode : BSF_MODE_SINE;
     if (s_preview_mode) {
@@ -327,13 +323,13 @@ void bsf_dsp_voice_set(int idx, fix16_t y, int mode) {
     if (idx + 1 > s_telem.voice_count) s_telem.voice_count = idx + 1;
 }
 
-void bsf_dsp_voice_freq(int idx, fix16_t y) {
+static void bsf_dsp_voice_freq(int idx, fix16_t y) {
     if (idx < 0 || idx >= BSF_MAX_VOICES) return;
     int m = s_preview_mode ? s_prev_modes[idx] : s_voices[idx].mode;
     bsf_dsp_voice_set(idx, y, m);
 }
 
-void bsf_dsp_voice_mode(int idx, int mode) {
+static void bsf_dsp_voice_mode(int idx, int mode) {
     if (idx < 0 || idx >= BSF_MAX_VOICES) return;
     uint8_t m = (mode >= 0 && mode < BSF_MODE_COUNT) ? (uint8_t)mode : BSF_MODE_SINE;
     if (s_preview_mode) {
@@ -344,7 +340,7 @@ void bsf_dsp_voice_mode(int idx, int mode) {
     }
 }
 
-void bsf_dsp_voice_amp(int idx, fix16_t amp) {
+static void bsf_dsp_voice_amp(int idx, fix16_t amp) {
     if (s_preview_mode || idx < 0 || idx >= BSF_MAX_VOICES) return;
     float a = fix16_to_float(amp);
     if (a < 0.0f) a = 0.0f;
@@ -352,7 +348,7 @@ void bsf_dsp_voice_amp(int idx, fix16_t amp) {
     s_voices[idx].amp = a;
 }
 
-void bsf_dsp_voice_pan(int idx, fix16_t pan) {
+static void bsf_dsp_voice_pan(int idx, fix16_t pan) {
     if (s_preview_mode || idx < 0 || idx >= BSF_MAX_VOICES) return;
     float p = fix16_to_float(pan);
     if (p < -1.0f) p = -1.0f;
@@ -360,14 +356,14 @@ void bsf_dsp_voice_pan(int idx, fix16_t pan) {
     s_voices[idx].pan = p;
 }
 
-void bsf_dsp_voice_on(int idx) {
+static void bsf_dsp_voice_on(int idx) {
     if (s_preview_mode || idx < 0 || idx >= BSF_MAX_VOICES) return;
     s_voices[idx].active = true;
     s_voices[idx].gate = true;
     s_telem.voice_active[idx] = true;
 }
 
-void bsf_dsp_voice_off(int idx) {
+static void bsf_dsp_voice_off(int idx) {
     if (s_preview_mode || idx < 0 || idx >= BSF_MAX_VOICES) return;
     s_voices[idx].gate = false;
     s_voices[idx].y_pitch = FIX16_QUIET;
@@ -375,7 +371,7 @@ void bsf_dsp_voice_off(int idx) {
     s_telem.voice_active[idx] = false;
 }
 
-void bsf_dsp_voice_filter(int idx, int type, fix16_t cutoff_hz, fix16_t q) {
+static void bsf_dsp_voice_filter(int idx, int type, fix16_t cutoff_hz, fix16_t q) {
     if (s_preview_mode || idx < 0 || idx >= BSF_MAX_VOICES) return;
     BsfVoice *v = &s_voices[idx];
     float fc = fix16_to_float(cutoff_hz);
@@ -390,35 +386,510 @@ void bsf_dsp_voice_filter(int idx, int type, fix16_t cutoff_hz, fix16_t q) {
     if (changed) voice_update_svf(v);
 }
 
-void bsf_dsp_voice_fm(int idx, fix16_t ratio, fix16_t index) {
+static void bsf_dsp_voice_fm(int idx, fix16_t ratio, fix16_t index) {
     if (s_preview_mode || idx < 0 || idx >= BSF_MAX_VOICES) return;
     s_voices[idx].fm_ratio = fix16_to_float(ratio);
     s_voices[idx].fm_index = fix16_to_float(index);
 }
 
-void bsf_dsp_voice_sat(int idx, fix16_t k) {
+static void bsf_dsp_voice_sat(int idx, fix16_t k) {
     if (s_preview_mode || idx < 0 || idx >= BSF_MAX_VOICES) return;
     s_voices[idx].sat_k = fix16_to_float(k);
 }
 
-void bsf_dsp_voice_lfo(int idx, fix16_t rate_hz, fix16_t depth_oct) {
+static void bsf_dsp_voice_lfo(int idx, fix16_t rate_hz, fix16_t depth_oct) {
     if (s_preview_mode || idx < 0 || idx >= BSF_MAX_VOICES) return;
     s_voices[idx].lfo_rate = fix16_to_float(rate_hz);
     s_voices[idx].lfo_depth = fix16_to_float(depth_oct);
 }
 
-void bsf_dsp_voice_am(int idx, fix16_t rate_hz, fix16_t depth) {
+static void bsf_dsp_voice_am(int idx, fix16_t rate_hz, fix16_t depth) {
     if (s_preview_mode || idx < 0 || idx >= BSF_MAX_VOICES) return;
     s_voices[idx].am_rate = fix16_to_float(rate_hz);
     s_voices[idx].am_depth = fix16_to_float(depth);
 }
 
-void bsf_dsp_y_out(fix16_t y) {
+static void bsf_dsp_y_out(fix16_t y) {
     int idx = s_y_out_cursor++;
     if (idx < BSF_MAX_VOICES) {
         int m = s_preview_mode ? s_prev_modes[idx] : s_voices[idx].mode;
         bsf_dsp_voice_set(idx, y, m);
     }
+}
+
+/* ── BSF Q16.16 & DSP Vocabulary over Unified IEEE 1275 ForthVM ─── */
+enum BsfSubToken {
+    BSF_SUB_FMUL = 0x01,
+    BSF_SUB_FDIV,
+    BSF_SUB_IDIV,
+    BSF_SUB_STAR_SLASH,
+    BSF_SUB_FMOD,
+    BSF_SUB_IMOD,
+    BSF_SUB_CLAMP,
+    BSF_SUB_CLAMP01,
+    BSF_SUB_SMOOTHSTEP,
+    BSF_SUB_LSHIFT32,
+    BSF_SUB_RSHIFT32,
+    BSF_SUB_F16,
+    BSF_SUB_TO_INT,
+    BSF_SUB_QUIET,
+    BSF_SUB_PI,
+    BSF_SUB_2PI,
+    BSF_SUB_SIN,
+    BSF_SUB_COS,
+    BSF_SUB_EXP,
+    BSF_SUB_LOG2,
+    BSF_SUB_POW2,
+    BSF_SUB_TANH,
+    BSF_SUB_FRAC,
+    BSF_SUB_FLOOR,
+    BSF_SUB_BIT,
+    BSF_SUB_DIGIT,
+    BSF_SUB_DIAT,
+    BSF_SUB_HZ_TO_Y,
+    BSF_SUB_Y_TO_HZ,
+    BSF_SUB_NOTE_TO_Y,
+    BSF_SUB_SAT,
+    BSF_SUB_EV_SEG,
+    BSF_SUB_EV_RESET,
+    BSF_SUB_EV,
+    BSF_SUB_EV_SLIDE,
+    BSF_SUB_EV_MIDI,
+    BSF_SUB_EV_FETCH,
+    BSF_SUB_VOICE_SET,
+    BSF_SUB_VOICE_FREQ,
+    BSF_SUB_VOICE_MODE,
+    BSF_SUB_VOICE_AMP,
+    BSF_SUB_VOICE_PAN,
+    BSF_SUB_VOICE_ON,
+    BSF_SUB_VOICE_OFF,
+    BSF_SUB_VOICE_FILTER,
+    BSF_SUB_VOICE_FM,
+    BSF_SUB_VOICE_SAT,
+    BSF_SUB_VOICE_LFO,
+    BSF_SUB_VOICE_AM,
+    BSF_SUB_REVERB,
+    BSF_SUB_ECHO,
+    BSF_SUB_VECHO,
+    BSF_SUB_VOICES_N,
+    BSF_SUB_Y_OUT,
+    BSF_SUB_X_FETCH,
+    BSF_SUB_PART_FETCH,
+    BSF_SUB_SAMPLES_FETCH
+};
+
+#define BSF_ARENA_BYTES 32768u
+#define BSF_USER_XT_MAX 512u
+
+static ForthVM               s_bsf_vm;
+static ForthVMMark           s_bsf_mark;
+static forth_cell_t          s_bsf_dstack[BSF_DSTACK_MAX];
+static forth_cell_t          s_bsf_rstack[BSF_RSTACK_MAX];
+static forth_cell_t          s_bsf_cstack[BSF_CSTACK_MAX];
+static uint32_t              s_bsf_user_xt[BSF_USER_XT_MAX];
+static FORTH_ALIGN64 uint8_t s_bsf_arena[BSF_ARENA_BYTES];
+
+static forth_cell_t s_track_eval_xt = -1;
+static fix16_t      s_ev_acc        = FIX16_QUIET;
+static char         s_err_line[128];
+static size_t       s_err_pos       = 0;
+
+static void bsf_vm_emit_err(char c) {
+    if (c == '\n') {
+        s_err_line[s_err_pos] = '\0';
+        if (s_err_pos > 0) bsf_dsp_set_error(s_err_line);
+        s_err_pos = 0;
+    } else if (s_err_pos + 1 < sizeof(s_err_line)) {
+        s_err_line[s_err_pos++] = c;
+    }
+}
+
+static int bsf_vm_include_cb(ForthVM *vm, const char *path) {
+    (void)vm;
+    static char s_inc_buf[16384];
+    size_t len = 0;
+    if (bsf_read_text_file(path, s_inc_buf, sizeof(s_inc_buf) - 1, &len) != 0) {
+        char err[128];
+        snprintf(err, sizeof(err), "INCLUDE failed: %s", path);
+        bsf_dsp_set_error(err);
+        return -1;
+    }
+    s_inc_buf[len] = '\0';
+    return bsf_compile_source(s_inc_buf, path);
+}
+
+static void bsf_ext7_dispatch(ForthVM *vm, uint8_t sub) {
+    switch (sub) {
+        case BSF_SUB_FMUL: {
+            int32_t b = (int32_t)forth_pop(vm), a = (int32_t)forth_pop(vm);
+            forth_push(vm, (forth_cell_t)fix16_mul(a, b));
+            break;
+        }
+        case BSF_SUB_FDIV: {
+            int32_t b = (int32_t)forth_pop(vm), a = (int32_t)forth_pop(vm);
+            forth_push(vm, (forth_cell_t)fix16_div(a, b));
+            break;
+        }
+        case BSF_SUB_IDIV: {
+            int32_t b = (int32_t)forth_pop(vm), a = (int32_t)forth_pop(vm);
+            forth_push(vm, (forth_cell_t)(b ? (a / b) : 0));
+            break;
+        }
+        case BSF_SUB_STAR_SLASH: {
+            int32_t c = (int32_t)forth_pop(vm), b = (int32_t)forth_pop(vm), a = (int32_t)forth_pop(vm);
+            forth_push(vm, (forth_cell_t)(c ? (int32_t)(((int64_t)a * (int64_t)b) / (int64_t)c) : 0));
+            break;
+        }
+        case BSF_SUB_FMOD: {
+            int32_t b = (int32_t)forth_pop(vm), a = (int32_t)forth_pop(vm);
+            forth_push(vm, (forth_cell_t)fix16_mod(a, b));
+            break;
+        }
+        case BSF_SUB_IMOD: {
+            int32_t b = (int32_t)forth_pop(vm), a = (int32_t)forth_pop(vm);
+            if (b <= 0) { forth_push(vm, 0); break; }
+            int32_t r = a % b;
+            if (r < 0) r += b;
+            forth_push(vm, (forth_cell_t)r);
+            break;
+        }
+        case BSF_SUB_CLAMP: {
+            int32_t hi = (int32_t)forth_pop(vm), lo = (int32_t)forth_pop(vm), x = (int32_t)forth_pop(vm);
+            forth_push(vm, (forth_cell_t)fix16_clamp(x, lo, hi));
+            break;
+        }
+        case BSF_SUB_CLAMP01:
+            forth_push(vm, (forth_cell_t)fix16_clamp((int32_t)forth_pop(vm), 0, FIX16_ONE));
+            break;
+        case BSF_SUB_SMOOTHSTEP:
+            forth_push(vm, (forth_cell_t)fix16_smoothstep((int32_t)forth_pop(vm)));
+            break;
+        case BSF_SUB_LSHIFT32: {
+            int32_t s = (int32_t)forth_pop(vm), a = (int32_t)forth_pop(vm);
+            forth_push(vm, (forth_cell_t)(int32_t)((uint32_t)a << (s & 31)));
+            break;
+        }
+        case BSF_SUB_RSHIFT32: {
+            int32_t s = (int32_t)forth_pop(vm), a = (int32_t)forth_pop(vm);
+            forth_push(vm, (forth_cell_t)(int32_t)((uint32_t)a >> (s & 31)));
+            break;
+        }
+        case BSF_SUB_F16:    forth_push(vm, (forth_cell_t)fix16_from_int((int32_t)forth_pop(vm))); break;
+        case BSF_SUB_TO_INT: forth_push(vm, (forth_cell_t)fix16_to_int((int32_t)forth_pop(vm))); break;
+        case BSF_SUB_QUIET:  forth_push(vm, (forth_cell_t)FIX16_QUIET); break;
+        case BSF_SUB_PI:     forth_push(vm, (forth_cell_t)FIX16_PI); break;
+        case BSF_SUB_2PI:    forth_push(vm, (forth_cell_t)FIX16_TWO_PI); break;
+        case BSF_SUB_SIN:    forth_push(vm, (forth_cell_t)fix16_sin((int32_t)forth_pop(vm))); break;
+        case BSF_SUB_COS:    forth_push(vm, (forth_cell_t)fix16_cos((int32_t)forth_pop(vm))); break;
+        case BSF_SUB_EXP:    forth_push(vm, (forth_cell_t)fix16_exp((int32_t)forth_pop(vm))); break;
+        case BSF_SUB_LOG2:   forth_push(vm, (forth_cell_t)fix16_log2((int32_t)forth_pop(vm))); break;
+        case BSF_SUB_POW2:   forth_push(vm, (forth_cell_t)fix16_pow2((int32_t)forth_pop(vm))); break;
+        case BSF_SUB_TANH:   forth_push(vm, (forth_cell_t)fix16_tanh((int32_t)forth_pop(vm))); break;
+        case BSF_SUB_FRAC:   forth_push(vm, (forth_cell_t)fix16_frac((int32_t)forth_pop(vm))); break;
+        case BSF_SUB_FLOOR:  forth_push(vm, (forth_cell_t)fix16_floor((int32_t)forth_pop(vm))); break;
+        case BSF_SUB_BIT: {
+            int32_t k = (int32_t)forth_pop(vm), m = (int32_t)forth_pop(vm);
+            forth_push(vm, (forth_cell_t)fix16_bit((uint32_t)m, k));
+            break;
+        }
+        case BSF_SUB_DIGIT: {
+            int32_t idx = (int32_t)forth_pop(vm), num = (int32_t)forth_pop(vm);
+            forth_push(vm, (forth_cell_t)fix16_digit((uint32_t)num, idx));
+            break;
+        }
+        case BSF_SUB_DIAT:    forth_push(vm, (forth_cell_t)fix16_diat((int32_t)forth_pop(vm))); break;
+        case BSF_SUB_HZ_TO_Y: forth_push(vm, (forth_cell_t)fix16_hz_to_y((int32_t)forth_pop(vm))); break;
+        case BSF_SUB_Y_TO_HZ: forth_push(vm, (forth_cell_t)fix16_y_to_hz((int32_t)forth_pop(vm))); break;
+        case BSF_SUB_NOTE_TO_Y: {
+            int32_t midi = (int32_t)forth_pop(vm);
+            forth_push(vm, (forth_cell_t)fix16_div(fix16_from_int(midi - 60), fix16_from_int(12)));
+            break;
+        }
+        case BSF_SUB_SAT: {
+            int32_t k = (int32_t)forth_pop(vm), x = (int32_t)forth_pop(vm);
+            forth_push(vm, (forth_cell_t)fix16_waveshaper(x, k));
+            break;
+        }
+        case BSF_SUB_EV_SEG: {
+            fix16_t f1  = (fix16_t)forth_pop(vm);
+            fix16_t dur = (fix16_t)forth_pop(vm);
+            fix16_t f0  = (fix16_t)forth_pop(vm);
+            fix16_t t0  = (fix16_t)forth_pop(vm);
+            fix16_t t   = (fix16_t)forth_pop(vm);
+            if (t < t0 || t >= t0 + dur || dur <= 0 || f0 <= 0) {
+                forth_push(vm, (forth_cell_t)FIX16_QUIET);
+            } else if (f1 <= 0 || f1 == f0) {
+                forth_push(vm, (forth_cell_t)fix16_clamp(fix16_hz_to_y(f0), fix16_from_int(-3), fix16_from_int(3)));
+            } else {
+                fix16_t p  = fix16_clamp(fix16_div(t - t0, fix16_mul(dur, 49152)), 0, FIX16_ONE);
+                fix16_t y0 = fix16_hz_to_y(f0);
+                fix16_t y1 = fix16_hz_to_y(f1);
+                forth_push(vm, (forth_cell_t)fix16_clamp(y0 + fix16_mul(y1 - y0, p), fix16_from_int(-3), fix16_from_int(3)));
+            }
+            break;
+        }
+        case BSF_SUB_EV_RESET:
+            s_ev_acc = FIX16_QUIET;
+            break;
+        case BSF_SUB_EV: {
+            fix16_t dur = (fix16_t)forth_pop(vm);
+            fix16_t f0  = (fix16_t)forth_pop(vm);
+            fix16_t t0  = (fix16_t)forth_pop(vm);
+            fix16_t t   = (fix16_t)forth_pop(vm);
+            if (s_ev_acc == FIX16_QUIET && t >= t0 && t < t0 + dur && f0 > 0) {
+                s_ev_acc = fix16_clamp(fix16_hz_to_y(f0), fix16_from_int(-3), fix16_from_int(3));
+            }
+            break;
+        }
+        case BSF_SUB_EV_SLIDE: {
+            fix16_t f1  = (fix16_t)forth_pop(vm);
+            fix16_t dur = (fix16_t)forth_pop(vm);
+            fix16_t f0  = (fix16_t)forth_pop(vm);
+            fix16_t t0  = (fix16_t)forth_pop(vm);
+            fix16_t t   = (fix16_t)forth_pop(vm);
+            if (s_ev_acc == FIX16_QUIET && t >= t0 && t < t0 + dur && dur > 0 && f0 > 0) {
+                if (f1 <= 0 || f1 == f0) {
+                    s_ev_acc = fix16_clamp(fix16_hz_to_y(f0), fix16_from_int(-3), fix16_from_int(3));
+                } else {
+                    fix16_t p  = fix16_clamp(fix16_div(t - t0, fix16_mul(dur, 49152)), 0, FIX16_ONE);
+                    fix16_t y0 = fix16_hz_to_y(f0);
+                    fix16_t y1 = fix16_hz_to_y(f1);
+                    s_ev_acc   = fix16_clamp(y0 + fix16_mul(y1 - y0, p), fix16_from_int(-3), fix16_from_int(3));
+                }
+            }
+            break;
+        }
+        case BSF_SUB_EV_MIDI: {
+            fix16_t dur  = (fix16_t)forth_pop(vm);
+            int32_t midi = (int32_t)forth_pop(vm);
+            fix16_t t0   = (fix16_t)forth_pop(vm);
+            fix16_t t    = (fix16_t)forth_pop(vm);
+            if (s_ev_acc == FIX16_QUIET && t >= t0 && t < t0 + dur) {
+                fix16_t y = fix16_div(fix16_from_int(midi - 60), fix16_from_int(12));
+                s_ev_acc  = fix16_clamp(y, fix16_from_int(-3), fix16_from_int(3));
+            }
+            break;
+        }
+        case BSF_SUB_EV_FETCH:
+            forth_push(vm, (forth_cell_t)s_ev_acc);
+            break;
+        case BSF_SUB_VOICE_SET: {
+            int32_t idx = (int32_t)forth_pop(vm), mode = (int32_t)forth_pop(vm), y = (int32_t)forth_pop(vm);
+            bsf_dsp_voice_set(idx, y, mode);
+            break;
+        }
+        case BSF_SUB_VOICE_FREQ: { int32_t idx = (int32_t)forth_pop(vm), y = (int32_t)forth_pop(vm); bsf_dsp_voice_freq(idx, y); break; }
+        case BSF_SUB_VOICE_MODE: { int32_t idx = (int32_t)forth_pop(vm), m = (int32_t)forth_pop(vm); bsf_dsp_voice_mode(idx, m); break; }
+        case BSF_SUB_VOICE_AMP:  { int32_t idx = (int32_t)forth_pop(vm), a = (int32_t)forth_pop(vm); bsf_dsp_voice_amp(idx, a); break; }
+        case BSF_SUB_VOICE_PAN:  { int32_t idx = (int32_t)forth_pop(vm), p = (int32_t)forth_pop(vm); bsf_dsp_voice_pan(idx, p); break; }
+        case BSF_SUB_VOICE_ON:   bsf_dsp_voice_on((int32_t)forth_pop(vm)); break;
+        case BSF_SUB_VOICE_OFF:  bsf_dsp_voice_off((int32_t)forth_pop(vm)); break;
+        case BSF_SUB_VOICE_FILTER: {
+            int32_t idx = (int32_t)forth_pop(vm), q = (int32_t)forth_pop(vm);
+            int32_t cut = (int32_t)forth_pop(vm), tp = (int32_t)forth_pop(vm);
+            bsf_dsp_voice_filter(idx, tp, cut, q);
+            break;
+        }
+        case BSF_SUB_VOICE_FM: {
+            int32_t idx = (int32_t)forth_pop(vm), ind = (int32_t)forth_pop(vm), rat = (int32_t)forth_pop(vm);
+            bsf_dsp_voice_fm(idx, rat, ind);
+            break;
+        }
+        case BSF_SUB_VOICE_SAT: { int32_t idx = (int32_t)forth_pop(vm), k = (int32_t)forth_pop(vm); bsf_dsp_voice_sat(idx, k); break; }
+        case BSF_SUB_VOICE_LFO: {
+            int32_t idx = (int32_t)forth_pop(vm), dep = (int32_t)forth_pop(vm), rat = (int32_t)forth_pop(vm);
+            bsf_dsp_voice_lfo(idx, rat, dep);
+            break;
+        }
+        case BSF_SUB_VOICE_AM: {
+            int32_t idx = (int32_t)forth_pop(vm), dep = (int32_t)forth_pop(vm), rat = (int32_t)forth_pop(vm);
+            bsf_dsp_voice_am(idx, rat, dep);
+            break;
+        }
+        case BSF_SUB_REVERB:   bsf_dsp_set_reverb((fix16_t)forth_pop(vm)); break;
+        case BSF_SUB_ECHO: {
+            int32_t mix = (int32_t)forth_pop(vm), fb = (int32_t)forth_pop(vm), dms = (int32_t)forth_pop(vm);
+            bsf_dsp_set_echo(dms, fb, mix);
+            break;
+        }
+        case BSF_SUB_VECHO: {
+            int32_t idx = (int32_t)forth_pop(vm), mix = (int32_t)forth_pop(vm);
+            int32_t fb  = (int32_t)forth_pop(vm), dms = (int32_t)forth_pop(vm);
+            bsf_dsp_voice_echo(idx, dms, fb, mix);
+            break;
+        }
+        case BSF_SUB_VOICES_N:      bsf_dsp_set_voice_count((int32_t)forth_pop(vm)); break;
+        case BSF_SUB_Y_OUT:         bsf_dsp_y_out((fix16_t)forth_pop(vm)); break;
+        case BSF_SUB_X_FETCH:       forth_push(vm, (forth_cell_t)bsf_dsp_get_x()); break;
+        case BSF_SUB_PART_FETCH:    forth_push(vm, (forth_cell_t)bsf_dsp_get_part()); break;
+        case BSF_SUB_SAMPLES_FETCH: forth_push(vm, (forth_cell_t)bsf_dsp_get_samples()); break;
+        default:
+            forth_abort(vm, "BSF unknown extension op");
+            break;
+    }
+}
+
+static void reg_bsf(const char *name, uint8_t sub) {
+    forth_register_prim2(&s_bsf_vm, name, FORTH_TOK_PFX_BSF, sub);
+}
+
+static void bsf_vm_reset_all(void) {
+    ForthVMConfig cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.dstack      = s_bsf_dstack;
+    cfg.dstack_cap  = BSF_DSTACK_MAX;
+    cfg.rstack      = s_bsf_rstack;
+    cfg.rstack_cap  = BSF_RSTACK_MAX;
+    cfg.cstack      = s_bsf_cstack;
+    cfg.cstack_cap  = BSF_CSTACK_MAX;
+    cfg.arena       = s_bsf_arena;
+    cfg.arena_cap   = BSF_ARENA_BYTES;
+    cfg.ram         = s_bsf_arena;
+    cfg.ram_cap     = BSF_ARENA_BYTES;
+    cfg.user_xt     = s_bsf_user_xt;
+    cfg.user_xt_cap = BSF_USER_XT_MAX;
+
+    forth_vm_init_with_config(&s_bsf_vm, &cfg);
+    s_bsf_vm.bsf_fix16_mode = true;
+    s_bsf_vm.ext7_dispatch  = bsf_ext7_dispatch;
+    s_bsf_vm.max_steps      = BSF_MAX_STEPS;
+    s_bsf_vm.emit_fn        = bsf_vm_emit_err;
+    s_bsf_vm.include_fn     = bsf_vm_include_cb;
+
+    s_track_eval_xt = -1;
+    s_ev_acc        = FIX16_QUIET;
+    s_err_pos       = 0;
+
+    forth_register_prim1(&s_bsf_vm, "I*", FORTH_TOK_MULT);
+    reg_bsf("I/",         BSF_SUB_IDIV);
+    reg_bsf("IMOD",       BSF_SUB_IMOD);
+    reg_bsf("*",          BSF_SUB_FMUL);
+    reg_bsf("/",          BSF_SUB_FDIV);
+    reg_bsf("F*",         BSF_SUB_FMUL);
+    reg_bsf("F/",         BSF_SUB_FDIV);
+    reg_bsf("*/",         BSF_SUB_STAR_SLASH);
+    reg_bsf("MOD",        BSF_SUB_FMOD);
+    reg_bsf("CLAMP",      BSF_SUB_CLAMP);
+    reg_bsf("CLAMP01",    BSF_SUB_CLAMP01);
+    reg_bsf("SMOOTHSTEP", BSF_SUB_SMOOTHSTEP);
+    reg_bsf("LSHIFT",     BSF_SUB_LSHIFT32);
+    reg_bsf("RSHIFT",     BSF_SUB_RSHIFT32);
+    reg_bsf("F16",        BSF_SUB_F16);
+    reg_bsf(">INT",       BSF_SUB_TO_INT);
+    reg_bsf("QUIET",      BSF_SUB_QUIET);
+    reg_bsf("PI",         BSF_SUB_PI);
+    reg_bsf("2PI",        BSF_SUB_2PI);
+    reg_bsf("SIN",        BSF_SUB_SIN);
+    reg_bsf("COS",        BSF_SUB_COS);
+    reg_bsf("EXP",        BSF_SUB_EXP);
+    reg_bsf("LOG2",       BSF_SUB_LOG2);
+    reg_bsf("POW2",       BSF_SUB_POW2);
+    reg_bsf("TANH",       BSF_SUB_TANH);
+    reg_bsf("FRAC",       BSF_SUB_FRAC);
+    reg_bsf("FLOOR",      BSF_SUB_FLOOR);
+    reg_bsf("BIT",        BSF_SUB_BIT);
+    reg_bsf("DIGIT",      BSF_SUB_DIGIT);
+    reg_bsf("DIAT",       BSF_SUB_DIAT);
+    reg_bsf("HZ>Y",       BSF_SUB_HZ_TO_Y);
+    reg_bsf("Y>HZ",       BSF_SUB_Y_TO_HZ);
+    reg_bsf("NOTE>Y",     BSF_SUB_NOTE_TO_Y);
+    reg_bsf("SAT",        BSF_SUB_SAT);
+    reg_bsf("EV-SEG",     BSF_SUB_EV_SEG);
+    reg_bsf("EV-RESET",   BSF_SUB_EV_RESET);
+    reg_bsf("EV",         BSF_SUB_EV);
+    reg_bsf("EV-SLIDE",   BSF_SUB_EV_SLIDE);
+    reg_bsf("EV-MIDI",    BSF_SUB_EV_MIDI);
+    reg_bsf("EV@",        BSF_SUB_EV_FETCH);
+    reg_bsf("VOICE-SET",     BSF_SUB_VOICE_SET);
+    reg_bsf("VOICE-FREQ!",   BSF_SUB_VOICE_FREQ);
+    reg_bsf("VOICE-MODE!",   BSF_SUB_VOICE_MODE);
+    reg_bsf("VOICE-AMP!",    BSF_SUB_VOICE_AMP);
+    reg_bsf("VOICE-PAN!",    BSF_SUB_VOICE_PAN);
+    reg_bsf("VOICE-ON",      BSF_SUB_VOICE_ON);
+    reg_bsf("VOICE-OFF",     BSF_SUB_VOICE_OFF);
+    reg_bsf("VOICE-FILTER!", BSF_SUB_VOICE_FILTER);
+    reg_bsf("VOICE-FM!",     BSF_SUB_VOICE_FM);
+    reg_bsf("VOICE-SAT!",    BSF_SUB_VOICE_SAT);
+    reg_bsf("VOICE-LFO!",    BSF_SUB_VOICE_LFO);
+    reg_bsf("VOICE-AM!",     BSF_SUB_VOICE_AM);
+    reg_bsf("REVERB!",       BSF_SUB_REVERB);
+    reg_bsf("ECHO!",         BSF_SUB_ECHO);
+    reg_bsf("VECHO!",        BSF_SUB_VECHO);
+    reg_bsf("VOICES-N!",     BSF_SUB_VOICES_N);
+    reg_bsf("Y-OUT",         BSF_SUB_Y_OUT);
+    reg_bsf("X@",            BSF_SUB_X_FETCH);
+    reg_bsf("PART@",         BSF_SUB_PART_FETCH);
+    reg_bsf("SAMPLES@",      BSF_SUB_SAMPLES_FETCH);
+}
+
+static void bsf_vm_save_watermark(void) {
+    forth_vm_mark(&s_bsf_vm, &s_bsf_mark);
+}
+
+static void bsf_vm_restore_watermark(void) {
+    forth_vm_rewind(&s_bsf_vm, &s_bsf_mark);
+    s_track_eval_xt = -1;
+}
+
+static int bsf_vm_resolve_track_entry(void) {
+    s_track_eval_xt = forth_find_xt(&s_bsf_vm, "TRACK-EVAL");
+    return (s_track_eval_xt >= 0) ? 0 : -1;
+}
+
+static int bsf_vm_run_track_eval(fix16_t x_pos, int32_t part_idx) {
+    if (s_track_eval_xt < 0) return -1;
+    forth_vm_reset_stacks(&s_bsf_vm);
+    forth_push(&s_bsf_vm, (forth_cell_t)x_pos);
+    forth_push(&s_bsf_vm, (forth_cell_t)part_idx);
+    return forth_exec_xt(&s_bsf_vm, s_track_eval_xt);
+}
+
+int bsf_compile_source(const char *src, const char *origin) {
+    if (!src) return -1;
+    (void)origin;
+    s_bsf_vm.last_error = 0;
+    if (forth_eval(&s_bsf_vm, src) != 0) return -1;
+    if (s_bsf_vm.state) {
+        bsf_dsp_set_error("Unterminated colon definition (missing ;)");
+        s_bsf_vm.state = false;
+        return -1;
+    }
+    return 0;
+}
+
+int bsf_read_text_file(const char *path, char *buf, size_t cap, size_t *out_len) {
+    if (!path || !buf || cap < 2) return -1;
+    size_t n = 0;
+
+    if (vfs_read_file(path, buf, cap - 1, &n) == 0 && n > 0) {
+        buf[n] = '\0';
+        if (out_len) *out_len = n;
+        return 0;
+    }
+
+#if BTRON_HOSTED || defined(__STDC_HOSTED__)
+    const char *rel = path;
+    if (strncmp(path, "/SYS/", 5) == 0) rel = path + 5;
+    else if (path[0] == '/') rel = path + 1;
+
+    char candidates[4][256];
+    snprintf(candidates[0], sizeof(candidates[0]), "%s", path);
+    snprintf(candidates[1], sizeof(candidates[1]), "assets/%s", rel);
+    snprintf(candidates[2], sizeof(candidates[2]), "btron/assets/%s", rel);
+    snprintf(candidates[3], sizeof(candidates[3]), "../btron/assets/%s", rel);
+
+    for (int i = 0; i < 4; i++) {
+        FILE *f = fopen(candidates[i], "rb");
+        if (f) {
+            size_t rd = fread(buf, 1, cap - 1, f);
+            fclose(f);
+            buf[rd] = '\0';
+            if (out_len) *out_len = rd;
+            return 0;
+        }
+    }
+#endif
+    return -1;
 }
 
 /* ── Voice Reset & Default Initialization ────────────────────────── */

@@ -71,6 +71,7 @@ __attribute__((weak)) void wnd_inval_damage_rect(const RECT *r) {
 }
 
 static ForthVM s_forth_vm;
+static ForthVMDefaultBuffers s_forth_bufs;
 static int s_vm_initialized = 0;
 static ShellOutputFn s_clu_out = NULL;
 static void *s_clu_ud = NULL;
@@ -523,7 +524,7 @@ static int clu_forth_include_file(ForthVM *vm, const char *path) {
 }
 
 static forth_cell_t clu_forth_file_read(ForthVM *vm, forth_cell_t dst_addr, forth_cell_t max_bytes, const char *path) {
-    if (!vm || dst_addr < 0 || dst_addr + max_bytes > FORTH_ARENA_MAX || !path || !*path) return 0;
+    if (!vm || !vm->ram || dst_addr < 0 || dst_addr + max_bytes > (forth_cell_t)vm->ram_cap || !path || !*path) return 0;
     size_t got_bytes = 0;
     if (vfs_read_blob(path, &vm->ram[dst_addr], (size_t)max_bytes, &got_bytes) == 0 && got_bytes > 0) {
         return (forth_cell_t)got_bytes;
@@ -694,8 +695,12 @@ static void init_system_devtree(ForthVM *vm) {
 }
 
 static void clu_forth_reset_vm(void) {
-    forth_vm_init(&s_forth_vm);
+    ForthVMConfig cfg = forth_vm_default_config(&s_forth_bufs);
+    forth_vm_init_with_config(&s_forth_vm, &cfg);
     s_forth_vm.emit_fn = clu_forth_emit;
+    s_forth_vm.key_q_fn = clu_forth_key_q;
+    s_forth_vm.key_fn = clu_forth_key;
+#if FORTH_ENABLE_WINDOW
     s_forth_vm.include_fn = clu_forth_include_file;
     s_forth_vm.file_read_fn = clu_forth_file_read;
     s_forth_vm.wnd_open_fn = clu_forth_wnd_open;
@@ -708,9 +713,10 @@ static void clu_forth_reset_vm(void) {
     s_forth_vm.wnd_size_fn = clu_forth_wnd_size;
     s_forth_vm.wnd_on_paint_fn = clu_forth_wnd_on_paint;
     s_forth_vm.ms_fn = clu_forth_ms;
-    s_forth_vm.key_q_fn = clu_forth_key_q;
-    s_forth_vm.key_fn = clu_forth_key;
+#endif
+#if FORTH_ENABLE_DEVTREE
     init_system_devtree(&s_forth_vm);
+#endif
     s_vm_initialized = 1;
 }
 

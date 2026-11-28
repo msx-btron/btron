@@ -7,8 +7,10 @@
 #include <btron/forth_vm.h>
 #include <string.h>
 
+#if FORTH_ENABLE_DEVTREE
+
 FCodeNode* forth_dev_create(ForthVM *vm, const char *name, FCodeNode *parent) {
-    if (!vm || !name || vm->num_dev_nodes >= FORTH_DEV_MAX) {
+    if (!vm || !name || !vm->dev_nodes || vm->num_dev_nodes >= vm->dev_nodes_cap) {
         return NULL;
     }
 
@@ -138,8 +140,10 @@ static void dump_dev_node(ForthVM *vm, FCodeNode *node, int depth) {
 }
 
 void forth_dev_dump(ForthVM *vm) {
-    if (!vm || vm->num_dev_nodes == 0) return;
+    if (!vm || !vm->dev_nodes || vm->num_dev_nodes == 0) return;
     dump_dev_node(vm, &vm->dev_nodes[0], 0);
 }
+
+#endif /* FORTH_ENABLE_DEVTREE */
 
 

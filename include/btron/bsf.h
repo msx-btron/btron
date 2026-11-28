@@ -26,9 +26,6 @@ extern "C" {
 #define BSF_DSTACK_MAX       256
 #define BSF_RSTACK_MAX       128
 #define BSF_CSTACK_MAX       64
-#define BSF_DICT_MAX         256
-#define BSF_CODE_MAX         32768    /* 32K 32-bit cells = 128 KiB static bytecode arena */
-#define BSF_VARS_MAX         512
 #define BSF_MAX_STEPS        32768    /* Hard JPL P10 execution bound per quantum */
 
 /* 15 Pro DSP Primitive Modes (1:1 with Music.html legend & ch03-waveforms-dsp) */

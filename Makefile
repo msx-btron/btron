@@ -282,7 +282,6 @@ COMMON_SRCS = src/desktop/display/dp_core.c   \
               src/rt/common/scalar/fix16.c       \
               src/rt/common/scalar/math.c        \
               src/rt/common/scalar/math_int.c    \
-              src/languages/bsf/bsf_vm.c         \
               src/media/dsp/dsp_bsf.c        \
               src/media/dsp/dsp_task.c        \
               src/media/dsp/dsp_window.c        \
@@ -609,7 +608,6 @@ COMMON_NO_SDL_SRCS = \
     src/rt/common/scalar/math.c       \
     src/rt/common/scalar/math_int.c   \
     src/rt/common/scalar/softfp.c     \
-    src/languages/bsf/bsf_vm.c        \
     src/media/dsp/dsp_bsf.c       \
     src/media/dsp/dsp_task.c       \
     src/media/dsp/dsp_window.c       \
@@ -3955,7 +3953,6 @@ CAPTURE_SCREENS_SRCS = tools/capture_screens.c \
                        src/rt/common/scalar/fix16.c      \
                        src/rt/common/scalar/math.c       \
                        src/rt/common/scalar/math_int.c   \
-                       src/languages/bsf/bsf_vm.c        \
                        src/media/dsp/dsp_bsf.c       \
                        src/media/dsp/dsp_task.c       \
                        src/media/dsp/dsp_window.c       \

@@ -15,6 +15,7 @@
 #include <string.h>
 
 static ForthVM s_forth16_vm;
+static ForthVMDefaultBuffers s_forth16_bufs;
 
 static void init_16bit_devtree(ForthVM *vm) {
     FCodeNode *root = forth_dev_create(vm, "/", NULL);
@@ -42,7 +43,8 @@ static void init_16bit_devtree(ForthVM *vm) {
 }
 
 int main(int argc, char **argv) {
-    forth_vm_init(&s_forth16_vm);
+    ForthVMConfig cfg = forth_vm_default_config(&s_forth16_bufs);
+    forth_vm_init_with_config(&s_forth16_vm, &cfg);
     init_16bit_devtree(&s_forth16_vm);
 
     /* Assert that cell width is strictly 16-bit (2 bytes) */
