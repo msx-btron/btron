@@ -774,7 +774,7 @@ static uint32_t span_end(const OrchView *v, uint32_t bar)
 static int thumb_h(const OrchView *v, int w, int bars, uint32_t bar, int *x, int *tw)
 {
     int gx = 48;
-    int gw = w - gx - 8;
+    int gw = w - gx - SB - 2;
     uint32_t end;
     int total_bars, max_bar, th;
     orch_check(v != 0, __LINE__);
@@ -790,7 +790,12 @@ static int thumb_h(const OrchView *v, int w, int bars, uint32_t bar, int *x, int
     *tw = th;
     *x = gx;
     max_bar = total_bars - bars;
-    if (max_bar <= 0) return 0;
+    if (max_bar <= 0) {
+        s_bar = 0;
+        return 0;
+    }
+    if (s_bar > max_bar) s_bar = max_bar;
+    if (s_bar < 0) s_bar = 0;
     *x = gx + ((gw - th) * s_bar) / max_bar;
     if (*x < gx) *x = gx;
     if (*x > gx + gw - th) *x = gx + gw - th;
@@ -800,7 +805,7 @@ static int thumb_h(const OrchView *v, int w, int bars, uint32_t bar, int *x, int
 static void paint_hsb(GDEV *dev, const OrchView *v, int w, int h, int bars, uint32_t bar)
 {
     int gx = 48;
-    int gw = w - gx - 8;
+    int gw = w - gx - SB - 2;
     int hy = h - SB;
     int tx = 0, tw = 0;
     orch_check(dev != 0, __LINE__);
@@ -845,7 +850,7 @@ static void hsb_click(const OrchView *v, int x, int w, int bars, uint32_t bar)
 
 static void score_drag(const OrchView *v, int x, int w, int bars, uint32_t bar)
 {
-    int tx = 0, tw = 0, total_bars, max_bar, gx = 48, gw = w - gx - 8, travel, b;
+    int tx = 0, tw = 0, total_bars, max_bar, gx = 48, gw = w - gx - SB - 2, travel, b;
     uint32_t end;
     orch_check(v != 0, __LINE__);
     orch_check(s_drag == DRAG_H, __LINE__);

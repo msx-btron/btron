@@ -7,7 +7,10 @@
 #include "bsound_wa.h"
 #include "bsound_insert.h"
 #include "bsound_score.h"
+#include <btron/bsf.h>
+#include <media/audio_nexus.h>
 extern void synth_set_orch_mode(const char *label);
+extern int  bsf_set_part(int part);
 #include <stdio.h>
 #include <string.h>
 #include <btron/libc_shim.h>
@@ -1077,7 +1080,11 @@ int orch_cmd_family(int fam)
         orch_status_ok();
         return 1;
     }
-    if (v->state == ORCH_GST_PLAYING) return refuse_tempo();
+    if (v->state == ORCH_GST_PLAYING) {
+        (void)orch_cmd_stop();
+        (void)orch_cmd_stop();
+    }
+    s_orch_bsf_track = -1;
     return apply_fam(fam);
 }
 static void push_programs(OrchView *v, const OrchScene *sc)
@@ -1118,6 +1125,17 @@ int orch_cmd_scene(int idx)
     orch_check(idx < 32, __LINE__);
     if (!v || idx < 0 || idx > 15) return 0;
     sc = &v->scn[idx];
+    if (s_orch_bsf_track >= 0) {
+        const BsfTrackInfo *tr = bsf_get_track_info(s_orch_bsf_track);
+        if (tr && idx < tr->part_count) {
+            (void)bsf_set_part(idx);
+            gst_seq_begin();
+            v->active_scene = (uint8_t)idx;
+            gst_seq_end();
+            return 1;
+        }
+        return 0;
+    }
     gst_seq_begin();
     v->active_scene = (uint8_t)idx;
     if (v->state != ORCH_GST_PLAYING) {
@@ -1155,7 +1173,6 @@ int orch_cmd_tempo(int bpm)
     orch_check(v != 0, __LINE__);
     orch_check(bpm > -1000 && bpm < 1000, __LINE__);
     if (!v || !bpm_ok((unsigned)bpm)) return 0;
-    if (v->state == ORCH_GST_PLAYING) return refuse_tempo();
     gst_seq_begin();
     v->tempo = (uint16_t)bpm;
     gst_seq_end();
@@ -1840,6 +1857,7 @@ __attribute__((weak)) void audio_nexus_stop_all_except(AudioNexusEngine keep) { 
 __attribute__((weak)) void synth_set_orch_mode(const char *label) { (void)label; }
 __attribute__((weak)) int  bsf_init(uint32_t sr) { (void)sr; return -1; }
 __attribute__((weak)) int  bsf_select_track(int tr, int pt) { (void)tr; (void)pt; return -1; }
+__attribute__((weak)) int  bsf_set_part(int pt) { (void)pt; return -1; }
 __attribute__((weak)) void bsf_play(void) {}
 __attribute__((weak)) void bsf_pause(void) {}
 __attribute__((weak)) void bsf_stop(void) {}
@@ -1951,6 +1969,9 @@ int orch_cmd_bsf_load_at(int bsf_idx)
         for (int k = 0; k < 16; k++) {
             v->scn[sc].program[k] = 255u;
             v->scn[sc].volume[k] = 104u;
+        }
+        if (sc < nparts) {
+            snprintf(v->scn[sc].name, sizeof(v->scn[sc].name), "P%d", sc + 1);
         }
     }
     snprintf(v->scn[0].name, sizeof(v->scn[0].name), "%.31s", tr->title);
@@ -2179,7 +2200,12 @@ int orch_cmd_panic(void)
     OrchView *v = gst_view();
     orch_check(v != 0, __LINE__);
     orch_check(v->state <= ORCH_GST_PLAYING, __LINE__);
+    if (s_orch_bsf_track >= 0) {
+        bsf_stop();
+        if (v) v->state = ORCH_GST_PAUSED;
+    }
     gst_rt_panic();
+    audio_nexus_stop_all_except(AUDIO_NEXUS_ENGINE_NONE);
     return 1;
 }
 void orch_resolve_track(OrchTrack *t)

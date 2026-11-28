@@ -567,15 +567,56 @@ void app_menu_paint_bar(const APP_MENU_BAR *bar, GDEV *dev) {
     }
 }
 
+/* ── Global Compositor Unclipped In-App Menu Overlay State ─────────────── */
+typedef struct {
+    BOOL active;
+    WND *owner_wnd;
+    const APP_MENU_BAR *bar;
+    H origin_x;
+    H origin_y;
+    const char (*sub_items)[64];
+    int sub_count;
+} AppMenuOverlay;
+
+static AppMenuOverlay s_menu_overlay;
+static WND *s_paint_ctx_wnd = NULL;
+static H    s_paint_ctx_ox  = 0;
+static H    s_paint_ctx_oy  = 0;
+static BOOL s_in_overlay_pass = FALSE;
+
+void app_menu_set_paint_context(WND *wnd, H origin_x, H origin_y) {
+    s_paint_ctx_wnd = wnd;
+    s_paint_ctx_ox  = origin_x;
+    s_paint_ctx_oy  = origin_y;
+    if (wnd && s_menu_overlay.active && s_menu_overlay.owner_wnd == wnd) {
+        /* Clear stale entry before owner repaints; it will re-register if still open */
+        s_menu_overlay.active = FALSE;
+        s_menu_overlay.sub_items = NULL;
+        s_menu_overlay.sub_count = 0;
+    }
+}
+
+void app_menu_overlay_clear_wnd(WND *wnd) {
+    if (!wnd) return;
+    if (s_menu_overlay.owner_wnd == wnd) {
+        memset(&s_menu_overlay, 0, sizeof(s_menu_overlay));
+    }
+}
+
+BOOL app_menu_overlay_is_active(void) {
+    if (!s_menu_overlay.active || !s_menu_overlay.bar) return FALSE;
+    return (s_menu_overlay.bar->active_menu >= 0) ? TRUE : FALSE;
+}
+
 /* ── Dropdown Overlay Painting (Supports Classic 3D & Modern Card) ─────── */
-void app_menu_paint_dropdown(const APP_MENU_BAR *bar, GDEV *dev) {
+static void app_menu_paint_dropdown_at(const APP_MENU_BAR *bar, GDEV *dev, H ox, H oy) {
     if (!bar || !dev || bar->active_menu < 0 || bar->active_menu >= bar->header_count) return;
 
     APP_MENU_STYLE active_style = bar->use_global_style ? s_global_menu_style : bar->style;
 
     const APP_MENU_HEADER *hdr = &bar->headers[bar->active_menu];
-    H menu_x = hdr->rect.left;
-    H menu_y = APP_MENU_BAR_HEIGHT;
+    H menu_x = (H)(ox + hdr->rect.left);
+    H menu_y = (H)(oy + APP_MENU_BAR_HEIGHT);
     H menu_w = APP_MENU_DROPDOWN_WIDTH;
     H menu_h = hdr->item_count * APP_MENU_ROW_HEIGHT + 6;
 
@@ -636,15 +677,32 @@ void app_menu_paint_dropdown(const APP_MENU_BAR *bar, GDEV *dev) {
     }
 }
 
+void app_menu_paint_dropdown(const APP_MENU_BAR *bar, GDEV *dev) {
+    if (!bar || !dev || bar->active_menu < 0 || bar->active_menu >= bar->header_count) return;
+    /* Defer to unclipped top-level compositor overlay pass when inside window paint */
+    if (s_paint_ctx_wnd && !s_in_overlay_pass) {
+        s_menu_overlay.active    = TRUE;
+        s_menu_overlay.owner_wnd = s_paint_ctx_wnd;
+        s_menu_overlay.bar       = bar;
+        s_menu_overlay.origin_x  = s_paint_ctx_ox;
+        s_menu_overlay.origin_y  = s_paint_ctx_oy;
+        s_menu_overlay.sub_items = NULL;
+        s_menu_overlay.sub_count = 0;
+        return;
+    }
+    app_menu_paint_dropdown_at(bar, dev, 0, 0);
+}
+
 /* ── Cascading Submenu Painting for Strings ────────────────────────────── */
-void app_menu_paint_cascading_strings(const APP_MENU_BAR *bar, GDEV *dev, const char items[][64], int count) {
+static void app_menu_paint_cascading_strings_at(const APP_MENU_BAR *bar, GDEV *dev,
+                                                const char items[][64], int count, H ox, H oy) {
     if (!bar || !dev || bar->active_menu < 0 || bar->active_submenu < 0 || count <= 0) return;
 
     APP_MENU_STYLE active_style = bar->use_global_style ? s_global_menu_style : bar->style;
 
     const APP_MENU_HEADER *hdr = &bar->headers[bar->active_menu];
-    H menu_x = hdr->rect.left;
-    H menu_y = APP_MENU_BAR_HEIGHT;
+    H menu_x = (H)(ox + hdr->rect.left);
+    H menu_y = (H)(oy + APP_MENU_BAR_HEIGHT);
     H menu_w = APP_MENU_DROPDOWN_WIDTH;
 
     H sub_x = menu_x + menu_w - 2;
@@ -676,6 +734,43 @@ void app_menu_paint_cascading_strings(const APP_MENU_BAR *bar, GDEV *dev, const 
         COLOR sub_txt_col = is_sub_hov ? COLOR_WHITE : COLOR_BLACK;
         drw_tc_string(dev, sir.left + 8, sir.top + 3, items[f], sub_txt_col, 0x00000000);
     }
+}
+
+void app_menu_paint_cascading_strings(const APP_MENU_BAR *bar, GDEV *dev, const char items[][64], int count) {
+    if (!bar || !dev || bar->active_menu < 0 || bar->active_submenu < 0 || count <= 0) return;
+    if (s_paint_ctx_wnd && !s_in_overlay_pass) {
+        if (s_menu_overlay.active && s_menu_overlay.owner_wnd == s_paint_ctx_wnd && s_menu_overlay.bar == bar) {
+            s_menu_overlay.sub_items = items;
+            s_menu_overlay.sub_count = count;
+        }
+        return;
+    }
+    app_menu_paint_cascading_strings_at(bar, dev, items, count, 0, 0);
+}
+
+void app_menu_render_overlay(GDEV *screen_dev) {
+    if (!screen_dev || !s_menu_overlay.active || !s_menu_overlay.bar) return;
+    if (s_menu_overlay.bar->active_menu < 0) {
+        s_menu_overlay.active = FALSE;
+        return;
+    }
+    WND *ow = s_menu_overlay.owner_wnd;
+    if (ow) {
+        H title_h = (ow->attr & WND_ATTR_TITLE) ? WND_TITLE_HEIGHT : 0;
+        H border  = (ow->attr & WND_ATTR_BORDER) ? 4 : 0;
+        s_menu_overlay.origin_x = (H)(ow->bounds.left + border);
+        s_menu_overlay.origin_y = (H)(ow->bounds.top + title_h + border);
+    }
+    s_in_overlay_pass = TRUE;
+    app_menu_paint_dropdown_at(s_menu_overlay.bar, screen_dev,
+                               s_menu_overlay.origin_x, s_menu_overlay.origin_y);
+    if (s_menu_overlay.sub_items && s_menu_overlay.sub_count > 0 &&
+        s_menu_overlay.bar->active_submenu >= 0) {
+        app_menu_paint_cascading_strings_at(s_menu_overlay.bar, screen_dev,
+                                            s_menu_overlay.sub_items, s_menu_overlay.sub_count,
+                                            s_menu_overlay.origin_x, s_menu_overlay.origin_y);
+    }
+    s_in_overlay_pass = FALSE;
 }
 
 /* ── Common About Box Dialog Implementation with 32x32 Raster Icon ─────── */

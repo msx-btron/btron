@@ -4,6 +4,7 @@
  */
 
 #include <btron/wnd.h>
+#include <btron/app_menu.h>
 #include <btron/dp.h>
 #include <btron/troncode.h>
 #include <btron/fast_blit.h>
@@ -12,6 +13,9 @@
 #include <btron/libc_shim.h>
 
 __attribute__((weak)) void btron_cooperative_input_pump(void) {}
+__attribute__((weak)) void app_menu_set_paint_context(WND *wnd, H origin_x, H origin_y) { (void)wnd; (void)origin_x; (void)origin_y; }
+__attribute__((weak)) void app_menu_render_overlay(GDEV *screen_dev) { (void)screen_dev; }
+__attribute__((weak)) void app_menu_overlay_clear_wnd(WND *wnd) { (void)wnd; }
 
 static WND *g_wnd_head = NULL;
 static ID g_next_wnd_id = 1;
@@ -262,6 +266,7 @@ ER cls_wnd(WND *wnd) {
     if (!wnd_mgr_contains(wnd)) return E_PAR;
 
     wnd_mgr_window_destroyed(wnd);
+    app_menu_overlay_clear_wnd(wnd);
 
     /* Unlink from z-stack immediately so re-entrant calls or walks cannot find it */
     if (wnd->prev) wnd->prev->next = wnd->next;
@@ -1217,7 +1222,9 @@ void redraw_all_windows_clip(const RECT *damage, BOOL blit_only) {
                 if (s_gl_bind && wnd->gl_surf) s_gl_bind(wnd);
                 btron_cooperative_input_pump();   /* once, before draw: pointer latency */
                 set_col(wnd->dev, COLOR_BLACK, COLOR_WHITE);
+                app_menu_set_paint_context(wnd, dest_x, dest_y);
                 wnd->paint(wnd, wnd->dev);
+                app_menu_set_paint_context(NULL, 0, 0);
                 s_gl_scope_owner = NULL;
                 t_paint += btron_render_perf_us() - t_mark;
                 wnd->img_valid = TRUE;
@@ -1269,6 +1276,8 @@ void redraw_all_windows_clip(const RECT *damage, BOOL blit_only) {
         t_blit += btron_render_perf_us() - t_mark;
     }
     set_clip(g_screen_dev, NULL);
+    /* Paint any open in-app dropdown/cascading menu unclipped on top of all windows */
+    app_menu_render_overlay(g_screen_dev);
     btron_render_stat_max(&g_render_stats.frame_us, t_frame);
     btron_render_stat_max(&g_render_stats.frame_body_px, s_frame_body_px);
     btron_render_stat_max(&g_render_stats.frame_body_skip_px, s_frame_body_skip_px);

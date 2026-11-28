@@ -226,9 +226,13 @@ static void geom_of(const OrchView *v, int w, int h, ArrGeom *g)
     if (lh < 8) lh = 8;
     if (body < lh) body = lh;
     hy = h - SB;
-    if (hy < top + body) hy = top + body;
+    if (hy < top + 8) hy = top + 8;
     body = hy - top;
-    if (body < lh) body = lh;
+    if (body < 8) body = 8;
+    if (lanes * lh > body) {
+        lanes = body / lh;
+        if (lanes < 1) lanes = 1;
+    }
     vx = w - SB - 2;
     if (vx < head + 4) vx = head + 4;
     gw = vx - head - 2;

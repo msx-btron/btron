@@ -178,8 +178,13 @@ void orch_client(const WND *wnd, const EVT *evt, int *x, int *y, int *w, int *h)
     orch_check(wnd != 0, __LINE__);
     orch_check(x != 0 && w != 0, __LINE__);
     if (!wnd || !x || !y || !w || !h) return;
-    cw = (int)wnd->client.right - (int)wnd->client.left;
-    ch = (int)wnd->client.bottom - (int)wnd->client.top;
+    if (wnd->dev && wnd->dev->width > 0 && wnd->dev->height > 0) {
+        cw = (int)wnd->dev->width;
+        ch = (int)wnd->dev->height;
+    } else {
+        cw = (int)wnd->client.right - (int)wnd->client.left;
+        ch = (int)wnd->client.bottom - (int)wnd->client.top;
+    }
     if (cw < 1) cw = 1;
     if (ch < 1) ch = 1;
     *w = cw;

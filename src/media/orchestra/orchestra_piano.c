@@ -378,9 +378,7 @@ static void cmd_auto_scale(const OrchView *v, int avail_h, uint32_t bar)
     if (bars_needed <= 1u) s_zoom = 5;
     else if (bars_needed <= 2u) s_zoom = 4;
     else if (bars_needed <= 4u) s_zoom = 3;
-    else if (bars_needed <= 8u) s_zoom = 2;
-    else if (bars_needed <= 16u) s_zoom = 1;
-    else s_zoom = 0;
+    else s_zoom = 2; /* cap default auto-scale at 8 bars so notes stay readable */
     s_hold = 0;
     s_pick = -1;
 }
@@ -728,6 +726,7 @@ static void paint_keys(GDEV *dev, const OrchView *v, int gx, int top, int gw, in
         const OrchTrack *tr = &v->trk[track];
         lo = (int)tr->key_lo;
         hi = (int)tr->key_hi;
+        if (lo == 0 && hi == 0) hi = 127;
     }
 
     /* Classic piano proportions:
@@ -904,9 +903,31 @@ static void paint_grid(GDEV *dev, const OrchView *v, int gx, int top_y, int gw, 
         const OrchTrack *tr = &v->trk[track];
         lo = (int)tr->key_lo;
         hi = (int)tr->key_hi;
+        if (lo == 0 && hi == 0) hi = 127;
     }
     n = v->event_count;
     if (n > 4096u) n = 4096u;
+    /* Pass 1: subtle ghost notes from other tracks so polyphonic parts (e.g. Bells chimes) stay visible */
+    for (i = 0; i < n; i++) {
+        const OrchEvent *e = &v->ev[i];
+        int row, x0, x1, hh, top;
+        uint32_t a, b, dur;
+        if ((int)e->track == track || e->vel == 0) continue;
+        if ((int)e->key < s_key0 || (int)e->key >= s_key0 + rows) continue;
+        a = e->start_tick;
+        dur = e->dur_tick;
+        b = a + (dur ? dur : 1u);
+        if (b <= s_t0 || a >= s_t0 + vis) continue;
+        row = (s_key0 + rows - 1) - (int)e->key;
+        x0 = x_of(gx, gw, vis, a < s_t0 ? s_t0 : a);
+        x1 = x_of(gx, gw, vis, b > s_t0 + vis ? s_t0 + vis : b);
+        if (x1 < x0 + 3) x1 = x0 + 3;
+        hh = rh > 6 ? rh - 4 : rh - 2;
+        if (hh < 2) hh = 2;
+        top = top_y + row * rh + (rh - hh) / 2;
+        orch_fill(dev, x0, top, x1 - x0, hh, 0xFF3A445Cu);
+    }
+    /* Pass 2: active selected track notes on top */
     for (i = 0; i < n; i++) {
         const OrchEvent *e = &v->ev[i];
         int row;
@@ -1009,6 +1030,8 @@ static void piano_paint(WND *wnd, GDEV *dev)
     if (h < 1) h = 1;
     geom_of(v, w, h, &g);
     time_follow(v, &g);
+    /* Recompute geometry in case take_home()/cmd_auto_scale() updated s_vzoom or s_zoom */
+    geom_of(v, w, h, &g);
     clamp_key(g.rows);
     orch_fill(dev, 0, 0, w, h, ORCH_COL_CANVAS);
     paint_tools(dev, v, g.mode);

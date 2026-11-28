@@ -8,6 +8,7 @@
 #include <btron/apps.h>
 #include <btron/tracker.h>
 #include <btron/global_menu.h>
+#include <btron/app_menu.h>
 #include <btron/desktop.h>
 #include <btron/about.h>
 #include <btron/dnd.h>
@@ -103,6 +104,12 @@ static int posix_comp_drain(void *x) {
                 if (global_menu_is_open()) {
                     global_menu_close();
                 }
+                WND *top_menu_wnd = get_top_wnd();
+                if (top_menu_wnd && top_menu_wnd->focused && top_menu_wnd->menu_open &&
+                    top_menu_wnd->menu_open(top_menu_wnd) && top_menu_wnd->event_handler) {
+                    /* Active in-app dropdown/submenu captures clicks even outside window bounds */
+                    top_menu_wnd->event_handler(top_menu_wnd, &ev);
+                } else {
                 WND *clicked = find_wnd_at(ev.pos.x, ev.pos.y);
                 if (clicked) {
                     if (get_top_wnd() != clicked) {
@@ -170,6 +177,7 @@ static int posix_comp_drain(void *x) {
                 } else if (desktop_handle_click(ev.pos.x, ev.pos.y)) {
                     /* Handled by desktop icon dispatcher */
                 }
+                } /* end else of top_menu_wnd->menu_open */
             } /* end else of tracker_handle_mouse_down */
         } else if (ev.type == EV_BUT_UP) {
             if (s_resizing && s_resize_wnd) {
@@ -235,7 +243,8 @@ static int posix_comp_drain(void *x) {
         redraw |= comp_evt_redraw(ev.type == EV_MOUSE_MOVE, ev.button,
                                   s_dragging || s_resizing || s_sliding_tab ||
                                       btron_dnd_is_active(),
-                                  global_menu_is_open() || tracker_is_menu_open());
+                                  global_menu_is_open() || tracker_is_menu_open() ||
+                                      app_menu_overlay_is_active());
     }
 
     return redraw;

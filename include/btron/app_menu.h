@@ -90,6 +90,12 @@ void app_menu_paint_bar(const APP_MENU_BAR *bar, GDEV *dev);
 void app_menu_paint_dropdown(const APP_MENU_BAR *bar, GDEV *dev);
 void app_menu_paint_cascading_strings(const APP_MENU_BAR *bar, GDEV *dev, const char items[][64], int count);
 
+/* ── Global Compositor Unclipped Overlay Pass ──────────────────────────── */
+void app_menu_set_paint_context(WND *wnd, H origin_x, H origin_y);
+void app_menu_render_overlay(GDEV *screen_dev);
+void app_menu_overlay_clear_wnd(WND *wnd);
+BOOL app_menu_overlay_is_active(void);
+
 /* ── Common Nano About Box Dialog Builder ───────────────────────────────── */
 typedef WND* (*AppMenuAboutHookFn)(const char *app_title, const char *jp_title,
                                    const char *desc, const char *attribution,

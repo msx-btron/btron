@@ -59,13 +59,14 @@ static void place_min(int *g, int w, int h)
     put(g, B_STOP, 12 + bw, 26, bw, 24, 1);
     put(g, B_REC, 16 + 2 * bw, 26, bw, 24, 1);
     put(g, B_PANIC, 20 + 3 * bw, 26, bw, 24, 1);
-    put(g, B_STAT, 8, h - 28, w - 16, 22, 1);
+    if (h >= 78) put(g, B_STAT, 8, h - 27, w - 16, 22, 1);
 }
 
 static void place_stack(int *g, int w, int h)
 {
     int y = 26;
     int bw;
+    int stat_y = h - 27;
     orch_check(g != 0, __LINE__);
     orch_check(h > 0 && w > 0, __LINE__);
     bw = (w - 16) / 3;
@@ -75,28 +76,36 @@ static void place_stack(int *g, int w, int h)
     put(g, B_STOP, 8 + bw, y, bw - 4, 24, 1);
     put(g, B_REC, 8 + 2 * bw, y, bw - 4, 24, 1);
     y += 28;
-    put(g, B_PANIC, 8, y, 96, 24, 1);
-    y += 28;
-    put(g, B_TEMPO, 8, y, 72, 24, 1);
-    put(g, B_NUM, 84, y, 40, 24, 1);
-    put(g, B_DEN, 128, y, 40, 24, 1);
-    y += 28;
-    put(g, B_CLICK, 8, y, 72, 24, 1);
-    put(g, B_FAM, 84, y, 120, 24, 1);
-    y += 28;
-    if (y + 56 < h - 30) {
+    if (y + 24 + 5 <= stat_y) {
+        put(g, B_PANIC, 8, y, 96, 24, 1);
+        y += 28;
+    }
+    if (y + 24 + 5 <= stat_y) {
+        put(g, B_TEMPO, 8, y, 72, 24, 1);
+        put(g, B_NUM, 84, y, 40, 24, 1);
+        put(g, B_DEN, 128, y, 40, 24, 1);
+        y += 28;
+    }
+    if (y + 24 + 5 <= stat_y) {
+        put(g, B_CLICK, 8, y, 72, 24, 1);
+        put(g, B_FAM, 84, y, 120, 24, 1);
+        y += 28;
+    }
+    if (y + 52 + 5 <= stat_y) {
         place_scenes(g, 8, y, w - 16, 1);
     }
-    put(g, B_STAT, 8, h - 28, w - 48, 22, 1);
-    if (h >= 220) {
-        put(g, B_ML, w - 36, 26, 12, h - 60, 1);
-        put(g, B_MR, w - 20, 26, 12, h - 60, 1);
+    if (h >= 78) put(g, B_STAT, 8, stat_y, w - 48, 22, 1);
+    if (stat_y - 31 >= 24) {
+        put(g, B_ML, w - 36, 26, 12, stat_y - 31, 1);
+        put(g, B_MR, w - 20, 26, 12, stat_y - 31, 1);
     }
 }
 
 static void place_wide(int *g, int w, int h)
 {
     int mx;
+    int stat_y = h - 27;
+    int mh = stat_y - 60 - 5;
     orch_check(g != 0, __LINE__);
     orch_check(w >= 240 && h > 0, __LINE__);
     mx = w - 44;
@@ -109,21 +118,25 @@ static void place_wide(int *g, int w, int h)
     put(g, B_DEN, 408, 26, 40, 28, 1);
     put(g, B_CLICK, 456, 26, 64, 28, 1);
     put(g, B_FAM, 524, 26, 112, 28, 1);
-    if (mx > 540) place_scenes(g, 8, 60, mx - 8, 1);
-    put(g, B_STAT, 8, h - 30, mx - 12, 22, 1);
-    put(g, B_ML, w - 36, 60, 14, h - 96, 1);
-    put(g, B_MR, w - 18, 60, 14, h - 96, 1);
+    if (mx > 540 && 60 + 52 + 5 <= stat_y) place_scenes(g, 8, 60, mx - 8, 1);
+    if (h >= 82) put(g, B_STAT, 8, stat_y, mx - 12, 22, 1);
+    if (mh >= 16) {
+        put(g, B_ML, w - 36, 60, 14, mh, 1);
+        put(g, B_MR, w - 18, 60, 14, mh, 1);
+    } else if (stat_y - 31 >= 16) {
+        put(g, B_ML, w - 36, 26, 14, stat_y - 31, 1);
+        put(g, B_MR, w - 18, 26, 14, stat_y - 31, 1);
+    }
 }
 
 static void stage_geom(int w, int h, int *g)
 {
-    int mode;
     orch_check(g != 0, __LINE__);
     orch_check(w > 0 && h > 0, __LINE__);
     clear_g(g, B_N);
-    mode = orch_lay_mode(w, h);
-    if (mode == ORCH_LAY_MIN) place_min(g, w, h);
-    else if (mode == ORCH_LAY_STACK) place_stack(g, w, h);
+    /* Allow tight vertical resizing down to symmetric 5px top/bottom margins */
+    if (w < 240 || h < 82) place_min(g, w, h);
+    else if (w < 700) place_stack(g, w, h);
     else place_wide(g, w, h);
 }
 
@@ -162,7 +175,10 @@ static const char *word(const OrchView *v, int id, char *b)
     if (id == B_PANIC) return "PANIC";
     if (id == B_CLICK) return v->click ? "CLICK" : "click";
     if (id == B_TEMPO) {
-        (void)orch_fmt_u(b, 8, v->tempo);
+        int len = orch_fmt_u(b, 8, v->tempo);
+        if (len > 0 && len + 4 < 16) {
+            b[len] = ' '; b[len + 1] = 'B'; b[len + 2] = 'P'; b[len + 3] = 'M'; b[len + 4] = 0;
+        }
         return b;
     }
     if (id == B_NUM) {
@@ -275,6 +291,8 @@ static void paint_one(GDEV *dev, const OrchView *v, const int *g, int id)
 {
     int x, y, w, h;
     char b[16];
+    const char *lbl;
+    int hot;
     orch_check(dev != 0, __LINE__);
     orch_check(v != 0, __LINE__);
     if (!g_on(g, id)) return;
@@ -291,7 +309,32 @@ static void paint_one(GDEV *dev, const OrchView *v, const int *g, int id)
         orch_meter(dev, x, y, w, h, (int)v->meter_r);
         return;
     }
-    orch_btn(dev, x, y, w, h, word(v, id, b), is_hot(v, id));
+    lbl = word(v, id, b);
+    /* Clip button label to button width so long scene/BSF names never overflow */
+    if (lbl == b && w > 8) {
+        int max_c = (w - 8) / 8;
+        if (max_c < 1) max_c = 1;
+        if (max_c < 15) b[max_c] = 0;
+    }
+    hot = is_hot(v, id);
+    /* Semantic transport colors: PLAY=green, REC=red, STOP=muted when idle */
+    if (id == B_PLAY && hot) {
+        orch_fill(dev, x, y, w, h, ORCH_COL_BORDER_LO);
+        orch_fill(dev, x, y, w, h > 1 ? h - 1 : h, ORCH_COL_GREEN);
+        orch_text(dev, x + 4, y + 4, lbl, ORCH_COL_INSET_BG);
+        return;
+    }
+    if (id == B_REC && hot) {
+        orch_fill(dev, x, y, w, h, ORCH_COL_BORDER_LO);
+        orch_fill(dev, x, y, w, h > 1 ? h - 1 : h, ORCH_COL_RED);
+        orch_text(dev, x + 4, y + 4, lbl, ORCH_COL_WHITE);
+        return;
+    }
+    if (id == B_STOP) {
+        orch_btn(dev, x, y, w, h, lbl, 0);
+        return;
+    }
+    orch_btn(dev, x, y, w, h, lbl, hot);
 }
 
 static void stage_paint(WND *wnd, GDEV *dev)
@@ -351,7 +394,7 @@ static void hit_transport(const OrchView *v, int id, int x, int bx, int bw)
     else if (id == B_PANIC) (void)orch_cmd_panic();
     else if (id == B_CLICK) (void)orch_cmd_click();
     else if (id == B_TEMPO) {
-        t = (int)v->tempo + dir;
+        t = (int)v->tempo + dir * 4;
         if (t < 40) t = 40;
         if (t > 240) t = 240;
         (void)orch_cmd_tempo(t);
@@ -417,7 +460,7 @@ static void stage_event(WND *wnd, const EVT *evt)
         if (y < 21) return;
     }
     stage_click(x, y, w, h);
-    (void)inval_wnd(wnd);
+    orch_inval_all();
 }
 
 static void on_destroy(WND *wnd)
