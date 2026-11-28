@@ -9,13 +9,12 @@
  * scanout framebuffer; the rest of the cacheable low RAM is attr1 (Normal,
  * inner and outer write-back).
  *
- * The window has been moved twice for the same reason: the static image grows,
- * and any part of it that lands in here silently stops being cached.  It sat at
- * 16 MB until .bss reached that far, then at 24 MB until the aarch64 desktop's
- * drag-preview snapshots pushed __bss_end to 0x18D9400 (24.85 MB).  It is now
- * at 28 MB, which leaves 3 MB of .bss headroom below it and keeps the whole
- * window under the bump heap at 32 MB, so no static object can be assigned an
- * address inside it.
+ * The window has been moved three times for the same reason: the static image
+ * grows, and any part of it that lands in here silently stops being cached.
+ * It sat at 16 MB, then 24 MB, then 28 MB until the B-Sound DSP buffers pushed
+ * __bss_end to 0x01E18BF0 (30.1 MB).  It is now at 36 MB, leaving ~5.9 MB of
+ * .bss headroom below it and keeping the whole 2 MB window under the bump heap
+ * at 38 MB (0x02600000), well below the preloaded RAM volumes at 48 MB.
  *
  * The headroom is not a matter of faith: link.ld places .nocache above .bss, so
  * a .bss that outgrows this window fails the link with a section-overlap error
@@ -24,7 +23,7 @@
  * BTRON_NOCACHE_SECTION below stop agreeing, and arm64_mmu_layout_ok() re-checks
  * all of it on the device (the MEM band prints it as `ok1`).
  */
-#define BTRON_NOCACHE_BASE  0x01C00000UL   /* 28 MB */
+#define BTRON_NOCACHE_BASE  0x02400000UL   /* 36 MB */
 #define BTRON_NOCACHE_SIZE  0x00200000UL   /*  2 MB */
 #define BTRON_NOCACHE_END   (BTRON_NOCACHE_BASE + BTRON_NOCACHE_SIZE)
 

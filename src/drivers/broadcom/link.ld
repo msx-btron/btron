@@ -40,7 +40,7 @@ SECTIONS
      * compares them on every build: .bss running past this line is caught by
      * lld as a section overlap, but a header edit that outruns this line is not
      * caught by anything but the check. */
-    . = 0x01C90000;
+    . = 0x02490000;
     .nocache (NOLOAD) : {
         __nocache_start = .;
         *(.btron.nocache)

@@ -126,12 +126,13 @@ void uart_hex32(uint32_t v) {
 }
 
 /*
- * Bare-metal heap: use a fixed high address (32MB) so it stays clear of:
+ * Bare-metal heap: use a fixed high address (38MB) so it stays clear of:
  *   - kernel text/data/BSS at 0x80000..__bss_end
- *   - the non-cacheable DMA window (BTRON_NOCACHE_BASE, btron/arm64_mem.h)
- * 32MB gives us 1GB - 32MB = ~992MB of headroom on the far side.
+ *   - the non-cacheable DMA window (BTRON_NOCACHE_BASE..BTRON_NOCACHE_END, btron/arm64_mem.h)
+ * 38MB gives us 10MB before the preloaded RAM volume skip window (48MB..208MB)
+ * and 704MB after it up to HEAP_LIMIT (896MB).
  */
-#define HEAP_BASE ((uintptr_t)0x02000000)  /* 32 MB — clear of all text, data, and BSS */
+#define HEAP_BASE ((uintptr_t)0x02600000)  /* 38 MB — clear of text, data, BSS, and .nocache */
 #define HEAP_LIMIT ((uintptr_t)0x38000000) /* 896 MB — safely below VideoCore GPU FB (~961MB) */
 uintptr_t heap_ptr = 0; /* initialized in btron_main before first use */
 #include <rt/libstr.h>
