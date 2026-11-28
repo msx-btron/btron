@@ -1,16 +1,3 @@
-/*
- * ps2_gs.c — Cleanroom Sony PlayStation 2 Graphics Synthesizer Implementation
- *
- * Implements hardware display controller initialization, privileged PCRTC registers,
- * and high-performance Host-to-Local GIF DMA VRAM blitting for PCSX2 and real PS2 hardware.
- *
- * Cleanroom implementation from the published standards: the OHCI 1.0, GIF and
- * EE DMAC register layouts were re-derived from the manuals and then confirmed
- * against what the running machine decodes.  Zero proprietary Sony SDK code.
- *
- * Copyright 2026 Synrc Research Center. MIT License.
- */
-
 #include "ps2_gs.h"
 
 #include <btron/types.h>     /* BTRON_PIXEL_FB, the canvas's byte order */
@@ -23,92 +10,40 @@
 #include "ps2_gs_tex.h"      /* Texture-plane registry */
 #include "ps2_sif.h"         /* ps2_sif_flush_dcache: GIF DMA reads kseg1 */
 
-/* The canvas the GS is fed from, and the one the desktop composites into.
- *
- * There is no framebuffer here.  Until now this driver owned a second
- * 800x600x4 array of its own and the present copied the desktop's canvas into it
- * one pixel at a time, exchanging red and blue on the way, because the GS's
- * CT32 pixels put R in memory byte 0 and BTRON's COLOR puts B there.  That copy
- * cost 49 ms of a 274 ms whole-canvas present and 1.92 MB of a 32 MB image, and
- * the exchange it performed is now done by BTRON_PIXEL_FB() at the moment each
- * colour is drawn instead (include/btron/types.h), so the canvas can be streamed
- * to the GIF as it lies.
- *
- * core_ps2.c installs its own desktop backbuffer as the very first act of
- * ps2_kernel_main(), before the SIO and GS are initialised, because the boot log
- * is written into the canvas the screen shows. */
 static uint32_t *s_gs_canvas;
 
-/* EE DMAC Hardware Registers.  Each channel block is CHCR at +0x00, MADR at
- * +0x10 and QWC at +0x20, and the GIF sits in channel 2; the global control and
- * status block is at 0x1000E000. */
 #define D_CTRL      (*(volatile uint32_t *)0x1000E000)
 #define D_STAT      (*(volatile uint32_t *)0x1000E010)
 #define D2_CHCR     (*(volatile uint32_t *)0x1000A000)
 #define D2_MADR     (*(volatile uint32_t *)0x1000A010)
 #define D2_QWC      (*(volatile uint32_t *)0x1000A020)
 
-/* DMAC channel 1 -- VIF1's channel, and the one that takes pixels back.  The block is the same shape
- * as channel 2's (CHCR at +0x00, MADR at +0x10, QWC at +0x20, a 0x1000 stride per channel), at the
- * literal addresses third_party/ps2sdk's ee/debug/src/screenshot.c writes.
- *
- * CHCR bit 0 is DIR and bit 8 is STR, and DIR means something on this channel that it does not mean
- * on channel 2: ps2tek's CHCR table restricts the direction bit to the VIF1 and SIF2 channels, which
- * is exactly why a GS download is a channel-1 operation.  0x101 is "memory -> VIF1" (the request
- * block); 0x100 is "VIF1's read FIFO -> memory" (the pixels). */
 #define D1_CHCR     (*(volatile uint32_t *)0x10009000)
 #define D1_MADR     (*(volatile uint32_t *)0x10009010)
 #define D1_QWC      (*(volatile uint32_t *)0x10009020)
 #define D1_STAT_MIF (1u << 1)         /* D_STAT's channel-1 flag, write-1-to-clear */
 
-/* VIF1's status word.  FQC -- bits [28:24] -- is the quadword count still sitting in the VIF FIFO,
- * and FDR -- bit 23 -- is the flag that says the FIFO's contents are destined for main memory instead
- * of the GIF.  A download that does not wait for FQC to reach zero pulls pixels out of a FIFO its own
- * request is still in, which returns data and returns it shifted. */
 #define VIF1_STAT           (*(volatile uint32_t *)0x10003C00)
 #define VIF1_STAT_FQC_MASK  0x1F000000u
 #define VIF1_STAT_FDR       (1u << 23)
 
-/* CSR bit 1 is FINISH, and it is write-1-to-clear -- the same convention ps2_gs_init()'s reset write
- * and ps2_gs_vsync()'s VSYNC clear already use.  Its mask sits eight bits higher in IMR (that is why
- * screenshot.c ORs 0x0200 to hide the event), and the 0xFF00 ps2_gs_init() installs already covers
- * it: no GS interrupt reaches a handler in this port, so nothing but this poll can consume a receipt. */
 #define GS_CSR_FINISH       (1ULL << 1)
 
-/* The two bounds on the read's four waits.  A 7-quadword block and a few-hundred-quadword download
- * are microseconds on real hardware, so these are the port's "never wedge the console" bound rather
- * than a timeout anyone expects to hit: STR is given ps2_gs_vsync()'s own 200,000 iterations, and the
- * two waits that depend on the GS rather than on the DMAC -- the FINISH receipt and the FIFO drain --
- * get ten times that. */
 #define GS_READ_SPIN_STR    200000u
 #define GS_READ_SPIN_GS     2000000u
 
-/* Helper to get uncached KSEG1 pointer to bypass EE L1 D-Cache */
 #define UNCACHED(p) ((void *)((uintptr_t)(p) | 0x20000000UL))
 
-/* The canvas, in the one alias everything that draws uses.
- *
- * The GIF is a bus master, and its stream and setup packets are read through the
- * uncached alias above.  That is only sound because the port never enables the
- * Emotion Engine's L1 caches: the one CP0 Config write in the image is
- * btron_fp_init()'s CU1 bit (src/drivers/ps2/ps2_builtins.c), and boot_ps2.s
- * touches no other coprocessor register -- which make test-ps2 asserts rather
- * than assumes, because a stale line here is a screen of noise with no cause. */
 static inline uint32_t *ps2_fb(void)
 {
     return s_gs_canvas;
 }
 
-/* Install the canvas the GS is fed from.  core_ps2.c calls this with its desktop
- * backbuffer, and the pixels it hands over are already in the GS's own byte
- * order -- which is the entire reason there is nothing left to convert between
- * this array and VRAM. */
 void ps2_gs_set_framebuffer(uint32_t *canvas)
 {
     if (canvas) s_gs_canvas = canvas;
 }
 
-/* GS Register Encoding Macros */
 #define GS_SET_DISPLAY(dx, dy, magh, magv, dw, dh) \
     (((uint64_t)((dx) & 0xFFF) << 0)   | \
      ((uint64_t)((dy) & 0x7FF) << 12)  | \
@@ -122,17 +57,11 @@ static int s_current_mode = PS2_MODE_800X600;
 int ps2_gs_get_width(void)  { return PS2_SCREEN_WIDTH; }
 int ps2_gs_get_height(void) { return PS2_SCREEN_HEIGHT; }
 
-/* Cleanroom EE BIOS Syscall Prototypes implemented in boot_ps2.s */
 extern void ps2_set_gs_crt(int16_t interlace, int16_t pal_ntsc, int16_t field);
 extern void ps2_gs_put_imr(uint32_t mask);
 extern const uint8_t* get_glyph_bitmap(uint16_t code, int16_t *out_width, int16_t *out_height);
 extern void* tkl_memmove(void *dst, const void *src, size_t n);
 
-/*
- * Transmits a synchronous GIF packet via DMAC Channel 2.
- * Drains and reaps any pending asynchronous transfers first to maintain strict FIFO order.
- * Blocks until the transfer completes (STR bit clears).
- */
 void ps2_gs_gif_send(const void *packet, uint32_t qwc)
 {
     uint32_t t0;
@@ -142,7 +71,6 @@ void ps2_gs_gif_send(const void *packet, uint32_t qwc)
     t0 = ps2_gif_hw_us();
     ps2_gif_hw_start(packet, qwc);
 
-    /* Wait for transfer to complete (STR bit clears when done) */
     while (ps2_gif_hw_busy())
         __asm__ volatile("nop" : : : "memory");
 
@@ -151,10 +79,6 @@ void ps2_gs_gif_send(const void *packet, uint32_t qwc)
     __asm__ volatile("" : : : "memory");
 }
 
-/* ── GIF Ring Buffer Hardware Interface ──────────────────────────────────
- * Provides low-level DMAC Channel 2 hardware primitives for ps2_gif_ring.
- * Converts virtual buffer addresses to physical addresses for MADR.
- */
 int ps2_gif_hw_busy(void)
 {
     return (D2_CHCR & (1 << 8)) != 0u;
@@ -162,10 +86,7 @@ int ps2_gif_hw_busy(void)
 
 void ps2_gif_hw_start(const void *packet, uint32_t qwc)
 {
-    /* Clear Channel 2 status bit in D_STAT, then name the buffer and its length, then start:
-     * direction = 1 (to peripheral/GIF), STR = 1 (bit 8).  The barrier is between the address
-     * pair and the start bit, because a reorder there starts a transfer of whatever MADR held
-     * before this packet was written. */
+
     D_STAT = (1 << 2);
     D2_MADR = ((uint32_t)(uintptr_t)packet) & 0x1FFFFFFF;
     D2_QWC  = qwc;
@@ -175,19 +96,11 @@ void ps2_gif_hw_start(const void *packet, uint32_t qwc)
     D2_CHCR = (1 << 0) | (1 << 8);
 }
 
-/* Microseconds, from the same folded clock every stage column in [XMBT] and [PSTAT] is read
- * against.  Folded rather than raw because a spin here can exceed a CP0 Count wrap: an XMB frame
- * once did, which is why the row that measures it says `<=`. */
 uint32_t ps2_gif_hw_us(void)
 {
     return btron_render_perf_us();
 }
 
-/*
- * Emits a Host->Local transmission setup packet (5 quadwords):
- * Configures GS registers BITBLTBUF, TRXPOS, TRXREG, and TRXDIR.
- * `dba` specifies the destination VRAM base address in 256-byte units.
- */
 static void send_trx_setup_at(uint32_t dba, uint32_t dbw, uint32_t psm,
                               int dx, int dy, int w, int h)
 {
@@ -196,8 +109,6 @@ static void send_trx_setup_at(uint32_t dba, uint32_t dbw, uint32_t psm,
     const uint64_t regs[4] = { GS_GP_BITBLTBUF, GS_GP_TRXPOS, GS_GP_TRXREG, GS_GP_TRXDIR };
     uint32_t i;
 
-    /* NLOOP 4, EOP, FLG=PACKED, NREG=1 with the single AD nibble, PRE clear because this group
-     * draws nothing: the shape four register writes need and no more. */
     p[0] = gs_pack_giftag(4u, 1u, 0u, 0u, GS_FLG_PACKED, 1u);
     p[1] = GS_NIB_AD;
 
@@ -205,7 +116,7 @@ static void send_trx_setup_at(uint32_t dba, uint32_t dbw, uint32_t psm,
         uint64_t word;
 
         switch (i) {
-        case 0u: /* source half unused by a Host->Local stream; destination is the given block */
+        case 0u:
             word = gs_pack_bitbltbuf(0u, 0u, 0u, dba, dbw, psm);
             break;
         case 1u:
@@ -225,7 +136,6 @@ static void send_trx_setup_at(uint32_t dba, uint32_t dbw, uint32_t psm,
     ps2_gs_gif_send(setup_pkt, 5);
 }
 
-/* Setup Host->Local transmission for the active destination framebuffer page */
 static void send_trx_setup(int dx, int dy, int w, int h)
 {
     const gs_disp_page_t *pg = gs_disp_drawn();
@@ -233,8 +143,6 @@ static void send_trx_setup(int dx, int dy, int w, int h)
     send_trx_setup_at(pg->tba, pg->fbw, pg->psm, dx, dy, w, h);
 }
 
-/* Stream pixel data as IMAGE-format packets.  QWC counts quadwords, so a row of
- * w pixels is w/4 of them, and the quadword stream restarts at each chunk. */
 static void send_image_stream(const void *src, uint32_t qwc)
 {
     #define CHUNK_QWC 8000
@@ -254,29 +162,14 @@ static void send_image_stream(const void *src, uint32_t qwc)
     }
 }
 
-/*
- * Narrow Rectangle Upload Optimization:
- * Narrow blits that do not span the entire framebuffer width incur per-row DMA restart
- * overhead if streamed directly. Narrow regions (up to PS2_GS_STAGE_MAX_QWC quadwords wide)
- * are gathered into contiguous staging memory (`s_gs_stage`), coalescing multiple rows into
- * a single DMA transfer burst.
- */
 #define PS2_GS_STAGE_QWC      512u     /* Staging buffer: 8 KiB */
 #define PS2_GS_STAGE_MAX_QWC  200u     /* Regions <= 800 px wide are gathered */
 #define PS2_GS_STAGE_BYTES  (PS2_GS_STAGE_QWC * 16u)
 
 extern void btron_cooperative_input_pump(void);
 
-/* The one staging buffer, hoisted out of the branch that first needed it so the 16-bit gather below
- * fills the same 8 kB rather than standing up a second one: two paths that each own a stage are two
- * paths that can each be given a different size, and the chunking arithmetic in both is written
- * against PS2_GS_STAGE_BYTES. */
 static uint64_t s_gs_stage[PS2_GS_STAGE_QWC * 2] __attribute__((aligned(16)));
 
-/* Whether the 16-bit packer dithers.  It is a dial rather than a constant because the page is
- * censusable: a graded canvas background survives 5 bits of channel far better with an ordered 4x4
- * dither than with truncation, and the difference is a picture, which means it is the operator's
- * call and not this file's.  `page dither 0|1` sets it at runtime. */
 static uint32_t s_gs_dither = 1u;
 
 void ps2_gs_set_dither(uint32_t on)
@@ -289,19 +182,6 @@ uint32_t ps2_gs_dither(void)
     return s_gs_dither;
 }
 
-/* A PSMCT16 page, gathered a run of rows at a time and handed to one setup plus one stream.
- *
- * This is not the 32-bit path with different shifts, and the difference is the conversion: the
- * canvas is 4 bytes a pixel and the page is 2, so the bytes cannot be copied, and a Host->Local
- * IMAGE stream carries no row pitch, so the packing has to land in a contiguous stage before the
- * DMA sees it.  That is why the full-width fast path in ps2_gs_upload() does not reach here -- it
- * streams the canvas's own bytes, and those are the wrong width -- and why a 16-bit upload pays a
- * per-pixel pass the 32-bit one has never paid.
- *
- * The chunking is by rows of the stage: a row is w*2 bytes, w is at most the canvas's 800, so a row
- * is at most 1,600 bytes and PS2_GS_STAGE_BYTES of 8,192 always holds at least five of them.  The
- * dither phase comes from the canvas position of each row, which is what makes two chunks of one
- * row agree with each other and with the GS's own DIMX. */
 static void upload_ct16(int x, int y, int w, int h)
 {
     uint16_t *to = (uint16_t *)UNCACHED(s_gs_stage);
@@ -325,7 +205,7 @@ static void upload_ct16(int x, int y, int w, int h)
         }
         send_trx_setup(x, y + (int)row, w, (int)n);
         send_image_stream(s_gs_stage, qwc * n);
-        /* Advance canvas source pointer by chunk row height */
+
         from += (size_t)n * row_words;
         row += n;
         btron_cooperative_input_pump();
@@ -344,19 +224,10 @@ void ps2_gs_upload(int x, int y, int w, int h)
     if (x + w > PS2_SCREEN_WIDTH)  w = PS2_SCREEN_WIDTH - x;
     if (y + h > PS2_SCREEN_HEIGHT) h = PS2_SCREEN_HEIGHT - y;
 
-    /* Which page this stream lands in, and how many of its pixels one quadword of the stream
-     * carries.  While the display is single-buffered that is page 0 at 4 bytes a pixel and 4 px a
-     * quadword -- the literals this function has always carried -- and the point of reading them from
-     * gs_disp_drawn() is that the flip changes the answer in one place. */
     pg = gs_disp_drawn();
 
-    /* The stream's granularity, and the widening the destination needs: DBW counts 64-pixel units,
-     * the stream is whole quadwords (ppx px) wide, and at 16 bpp a quadword is EIGHT pixels, so this
-     * is the page's own number and not the shift constant this function used to carry. */
     ppx = pg->px_per_qw;
 
-    /* The destination needs an even RRW and the stream is whole quadwords (ppx px) wide; widen to
-     * both, which stays inside the 832-pixel VRAM page. */
     {
         int x1 = (int)(((uint32_t)(x + w) + ppx - 1u) & ~(ppx - 1u));
         x &= (int)~(ppx - 1u);
@@ -367,15 +238,13 @@ void ps2_gs_upload(int x, int y, int w, int h)
 
     canvas = (const uint8_t *)ps2_fb();
 
-    /* For 16-bit framebuffer pages, pack pixels into 5:5:5:1 format via staging buffer */
     if (pg->bytes_pp == 2u) {
         upload_ct16(x, y, w, h);
         return;
     }
 
     if (x == 0 && w == PS2_SCREEN_WIDTH) {
-        /* Full rows: the canvas rows are contiguous, so one rectangle and one
-         * IMAGE stream cover the whole band. */
+
         send_trx_setup(0, y, w, h);
         send_image_stream(canvas + (size_t)y * PS2_SCREEN_PITCH,
                           (uint32_t)((size_t)w * (size_t)h / 4u));
@@ -390,9 +259,6 @@ void ps2_gs_upload(int x, int y, int w, int h)
         const uint32_t per = PS2_GS_STAGE_QWC / qwc;
         uint32_t row = 0u;
 
-        /* The row pointer advances by the canvas's own pitch, which is the one fact the GIF stream
-         * cannot carry; the chunk it fills is contiguous, which is what makes one setup and one
-         * stream cover it. */
         while (row < (uint32_t)h) {
             uint32_t n = (uint32_t)h - row;
             uint32_t i;
@@ -409,9 +275,7 @@ void ps2_gs_upload(int x, int y, int w, int h)
             btron_cooperative_input_pump();
         }
     } else {
-        /* Host->Local IMAGE data carries no row pitch, so a wide rectangle has to be uploaded a row
-         * at a time: gathering it would copy the band it is made of, and the copy costs more than the
-         * restarts it saves. */
+
         const uint8_t *src = canvas + (size_t)y * PS2_SCREEN_PITCH + (size_t)x * 4u;
         uint32_t qwc = (uint32_t)(w / 4);
         for (int row = 0; row < h; row++, src += PS2_SCREEN_PITCH) {
@@ -422,17 +286,11 @@ void ps2_gs_upload(int x, int y, int w, int h)
     }
 }
 
-/* Stream entire 800x600 RDRAM framebuffer to GS VRAM via Host->Local GIF DMA */
 void ps2_gs_flush(void)
 {
     ps2_gs_upload(0, 0, PS2_SCREEN_WIDTH, PS2_SCREEN_HEIGHT);
 }
 
-/* ── Local->Host VRAM Readback ───────────────────────────────────────────
- * Reads a rectangular region of GS VRAM back into main memory via VIF1
- * on DMAC Channel 1, reversing FIFO direction (BUSDIR=1).
- * Used for diagnostic frame inspection and cleanroom verification.
- */
 static gs_read_bus_err s_read_bus_err;
 
 gs_read_bus_err ps2_gs_vram_read_err(void)
@@ -440,24 +298,6 @@ gs_read_bus_err ps2_gs_vram_read_err(void)
     return s_read_bus_err;
 }
 
-/* The machine half, shared by every Local->Host read: build the block, hand it to VIF1 on channel 1,
- * take the three receipts, reverse the FIFO and the GS bus, take the pixels, put the bus back.
- *
- * The register sequence below is the one LANE 19 rungs 2 and 3 measured on hardware and in the
- * emulator, so this function is a MOVE of ps2_gs_vram_read()'s body rather than a rewrite of it:
- * nothing about the order, the waits, or the restore changed when the display page stopped being its
- * only customer.  What moved out are the two page-specific decisions -- which VRAM page to ask and
- * whether the download needs expanding -- and both now arrive as arguments the caller owns:
- *
- *   `req` names the page, the pitch, the format and the rectangle.  A display census builds it from
- *   gs_disp_shown(); a plane census builds it from the registry's own entry, which is why neither one
- *   is a literal any more.
- *
- *   `bytes_pp` is the caller's page depth, deliberately NOT derived from `req->psm` here: the
- *   in-place unpack below has to agree with the buffer the caller sized, and ps2_gs_vram_read() is the
- *   function that decided, from gs_disp_page_t, that a 16-bit page is one.  A plane is CT32 at 4.
- *
- * Returns the quadwords the image leg transferred, or -1 with the reason in s_read_bus_err. */
 static int32_t gs_read_transfer(const gs_read_req *req, uint32_t *dst, uint32_t bytes_pp)
 {
     static uint64_t s_blk[GS_READ_BLOCK_U64] __attribute__((aligned(16)));
@@ -468,7 +308,7 @@ static int32_t gs_read_transfer(const gs_read_req *req, uint32_t *dst, uint32_t 
     s_read_bus_err = GS_READ_BUS_OK;
 
     if (dst == 0 || (((uintptr_t)(void *)dst) & 15u) != 0u) {
-        /* Quadwords land on 16-byte boundaries; MADR cannot say "start mid-quadword". */
+
         s_read_bus_err = GS_READ_BUS_E_ARGS;
         return -1;
     }
@@ -477,10 +317,6 @@ static int32_t gs_read_transfer(const gs_read_req *req, uint32_t *dst, uint32_t 
         return -1;
     }
 
-    /* The pipe has to be silent, and silent means both halves of it: the ring's queued and in-flight
-     * descriptors (a DIRECT arriving behind a PATH3 stream of its own is the case ps2sdk masks PATH3
-     * for, and this port takes the precondition instead of the mask -- see ps2_gs_read.h) and either
-     * channel's start bit.  reap() gets the ring every chance to finish before it is refused. */
     (void)ps2_gif_reap();
     if (ps2_gif_hw_busy() || ps2_gif_pending() != 0u ||
         (D1_CHCR & (1u << 8)) != 0u || (D2_CHCR & (1u << 8)) != 0u) {
@@ -491,8 +327,7 @@ static int32_t gs_read_transfer(const gs_read_req *req, uint32_t *dst, uint32_t 
     iqwc = gs_read_image_qwc(req->w, req->h, req->psm);
 
     if (iqwc == 0u || gs_read_block_packet(req, blk, GS_READ_BLOCK_QWC) < 0) {
-        /* A rectangle too small to fill a quadword and one that breaks a field law are the same exit
-         * here, and gs_read_last_err() is what tells them apart from anything on the bus. */
+
         s_read_bus_err = GS_READ_BUS_E_BUILD;
         return -1;
     }
@@ -535,9 +370,6 @@ static int32_t gs_read_transfer(const gs_read_req *req, uint32_t *dst, uint32_t 
         return -1;
     }
 
-    /* Both directions reversed: VIF1's FIFO feeds main memory, and the GS bus runs Local->Host.
-     * Then the pixels, in a second channel-1 transfer whose length is the image's own quadword count
-     * rather than the block's. */
     VIF1_STAT = VIF1_STAT_FDR;
     GS_REG_POKE(GS_BUSDIR_OFFSET, 1ULL);
 
@@ -553,20 +385,12 @@ static int32_t gs_read_transfer(const gs_read_req *req, uint32_t *dst, uint32_t 
     }
     if ((D1_CHCR & (1u << 8)) != 0u) s_read_bus_err = GS_READ_BUS_E_DATA;
 
-    /* Fall through to the restore on purpose: a short transfer is reported by the error code and by
-     * the caller's own sentinel, and neither is worth a bus left pointing the wrong way. */
     D1_CHCR = 0u;
     VIF1_STAT = 0u;
     GS_REG_POKE(GS_BUSDIR_OFFSET, 0ULL);
 
     __asm__ volatile("" : : : "memory");
 
-    /* The halfwords the DMA wrote are the page's own pixels; the caller is expecting its canvas's
-     * words.  Expanding in place is what makes every census built on a 32-bit page work on a 16-bit
-     * one without a second buffer, and it is only safe because the image occupies half the space the
-     * caller allocated and the loop runs downward -- see gs_unpack_5551_image()'s header comment.
-     * It is skipped on a failed transfer, where the buffer is whatever the caller last put there and
-     * a decode of that would be a colour invented from garbage. */
     if (s_read_bus_err == GS_READ_BUS_OK && bytes_pp == 2u)
         gs_unpack_5551_image(dst, req->w * req->h);
 
@@ -576,21 +400,14 @@ static int32_t gs_read_transfer(const gs_read_req *req, uint32_t *dst, uint32_t 
 int32_t ps2_gs_vram_read(int x, int y, int w, int h, uint32_t *dst)
 {
     gs_read_req req;
-    /* The census is of the page the PCRTC is showing -- the same owner the writers go through, which
-     * is the point: a read asked against page 0 while the screen scans page 1 reports a page nobody
-     * painted.  The base, the width field and the format all come from that one description rather
-     * than three literals that happen to agree with it today. */
+
     const gs_disp_page_t *shown = gs_disp_shown();
 
     if (x < 0 || y < 0 || w <= 0 || h <= 0) {
         s_read_bus_err = GS_READ_BUS_E_ARGS;
         return -1;
     }
-    /* 32-bit and 16-bit pages both answer, because every caller reads a uint32_t image and rung 3
-     * gave this function the decode that makes one out of the other: the DMA below writes `w * h *
-     * 2` bytes into a buffer its caller sized at `w * h * 4`, and gs_unpack_5551_image() expands
-     * them in place.  Any other format is still a refusal -- a CT24 strip would walk 4 bytes at a
-     * time over a 3-byte picture, and a swizzled one is not a row-major image at all. */
+
     if (shown == 0 || (shown->bytes_pp != 4u && shown->bytes_pp != 2u)) {
         s_read_bus_err = GS_READ_BUS_E_PAGE;
         return -1;
@@ -607,24 +424,6 @@ int32_t ps2_gs_vram_read(int x, int y, int w, int h, uint32_t *dst)
     return gs_read_transfer(&req, dst, shown->bytes_pp);
 }
 
-/* Read a registered texture plane out of VRAM -- the same recipe on a different page.
- *
- * This is what LANE 19's read was always able to do and never was asked to: BITBLTBUF names an
- * arbitrary page, a pitch in 64-texel units and a format, and a plane's entry already carries all
- * three (ps2_gs_tex.h plans `byte`, `tbw` and CT32 for the sampler's sake).  Only the census that
- * needs it is new.
- *
- * Why a census of the ATLAS is the decisive half of an icon-glitch instrument: "the icons are solid
- * rectangles" has two causes with the same picture on the screen -- bytes that never crossed, and
- * bytes that crossed and were not sampled.  The page read alone cannot separate them, because a
- * plane nobody uploaded and a plane the sampler lost both leave the flat vertex colour behind.
- * Reading the plane answers the first one directly: a populated atlas is a field of distinct texels,
- * and an un-uploaded or overwritten one is transparent black, or somebody else's picture.
- *
- * `index` is the registry slot, 0..gs_tex_count()-1.  The rectangle is in TEXELS of the padded plane,
- * and the builder's laws are the page's, unchanged: CT32 makes a quadword 4 texels, so x and w are
- * multiples of 4, the pitch check is against `tbw` x 64, and more than GS_READ_MAX_QWC quadwords is
- * a caller's banding loop rather than one transfer.  dst is one uint32_t per texel. */
 int32_t ps2_gs_plane_read(uint32_t index, int x, int y, int w, int h, uint32_t *dst)
 {
     const gs_tex_t *t = gs_tex_at(index);
@@ -636,7 +435,7 @@ int32_t ps2_gs_plane_read(uint32_t index, int x, int y, int w, int h, uint32_t *
     }
     req.vram_byte = t->byte;
     req.sbw64     = t->tbw;
-    req.psm       = GS_PSM_CT32;                  /* ps2_gs_tex_upload()'s own format, not the display's */
+    req.psm       = GS_PSM_CT32;
     req.x         = (uint32_t)x;
     req.y         = (uint32_t)y;
     req.w         = (uint32_t)w;
@@ -645,54 +444,22 @@ int32_t ps2_gs_plane_read(uint32_t index, int x, int y, int w, int h, uint32_t *
     return gs_read_transfer(&req, dst, 4u);
 }
 
-/* Cross one texture plane into VRAM (row 5b).
- *
- * The whole padded plane transfers, not the uploaded extent: `TEX0` describes the padded one, so
- * the padding has to be this plane's own transparent black rather than whoever's texels happen to
- * sit past RRW/RRH.  Nothing converts the pixels on the way, which is ps2_gs_tex.h's second law.
- *
- * One rectangle and one stream: a plane is contiguous in both memories, at the same row pitch
- * (`TBW` x 64 is the padded width, which is what the plane is), so unlike a narrow canvas band it
- * needs no per-row setup.
- *
- * The source is TinyGL's own `calloc`'d plane, and a DMAC quadword transfer needs it 16-byte
- * aligned: the PS2 heap returns every payload on a 16-byte boundary and checks that in the
- * translation unit that allocates it (src/cores/core_ps2.c's `ps2_heap_header_is_16`), which is
- * what lets these three lines stream a heap buffer instead of staging one. */
 static void ps2_gs_tex_upload(const gs_tex_t *t)
 {
     if (t == 0 || t->plane == 0 || t->qwc == 0u) return;
 
-    /* TinyGL writes the plane through the cached heap.  send_image_stream
-     * reads the kseg1 alias, which does not snoop the EE dcache, so dirty
-     * lines of an in-place atlas bake would DMA as the calloc zeros. */
     ps2_sif_flush_dcache();
 
-    /* A plane's format is its own, not the display's: the atlas and the font sheet are CT32 and are
-     * sampled as CT32 whatever the canvas is, so this caller names the format instead of inheriting
-     * it from gs_disp_psm(). */
     send_trx_setup_at(t->tba, t->tbw, GS_PSM_CT32, 0, 0, (int)t->pad_w, (int)t->pad_h);
     send_image_stream(t->plane, t->qwc);
 }
 
-/* The registry's sink: the plane whose bytes just came into existence crosses now, before any
- * primitive can be recorded that samples it, and its entry stops being `pending` the moment the
- * transfer has been taken.  Installed by ps2_gs_init() below, which is the only place in this
- * driver that knows channel 2 exists -- ps2_gs_tex.c plans words and never sends them. */
 static void ps2_gs_tex_sink(uint32_t index)
 {
     ps2_gs_tex_upload(gs_tex_at(index));
     gs_tex_uploaded(index);
 }
 
-/* The two DISPFB registers, written from the page this configuration says is showing.
- *
- * Split out of ps2_gs_set_mode() because the dial that changes the page has to reprogram exactly
- * this and nothing else: re-issuing SMODE1 would resync the CRT timing mid-session for no reason,
- * while a DISPFB that still names the old format is a screen of noise -- DISPFB's PSM field is the
- * PCRTC's own idea of how many bytes a pixel of the page it is scanning is, and it is the one
- * register a format change cannot leave alone.  rung 4's flip calls the same function after it
- * moves the shown index, which is the point of it owning the store rather than the mode word. */
 void ps2_gs_dispfb_store(void)
 {
     const gs_disp_page_t *pg = gs_disp_shown();
@@ -709,57 +476,25 @@ void ps2_gs_set_mode(int mode)
     s_current_mode = mode;
 
     if (mode == PS2_MODE_800X600) {
-        /* 720p progressive (SMODE1 CMOD=0, LC=22) carrying an unscaled
-         * 800x600 window, instead of the VESA 800x600@60 mode word 0x2B.
-         *
-         * PCSX2 keys its entire CRT geometry off CMOD and LC, and gives every
-         * VESA mode the one 640x480 table entry (GSState.cpp
-         * VideoModeOffsets[2]), which GetResolution() then clamps the output
-         * to.  So a hardware-correct VGA timing can only ever show 640 of our
-         * 800 columns and 480 of our 600 rows there, and its DY=25 is read as
-         * a -9 line offset because the VESA entry expects baseDY=34.  The
-         * 720p entry is 1280x720 with baseDY=24, so the same canvas comes out
-         * unclipped and unshifted.  On a real PS2 this paints the 800x600
-         * image into the top-left of a 720p frame. */
+
         ps2_set_gs_crt(0, 0x52, 0);
 
-        /* PMODE: Circuit 1 + 2 enabled, SLBG = 0 (Display Framebuffer) */
         GS_REG_POKE(GS_PMODE_OFFSET, 0xFF63ULL);
 
-        /* SMODE2: Non-interlaced, progressive scan */
         GS_REG_POKE(GS_SMODE2_OFFSET, 0x00000000ULL);
 
-        /* DISPFB1 & DISPFB2: the page the PCRTC reads, in the three fields that describe it --
-         * FBP (8 KB page index, bits 0-8), FBW (units of 64 px, bits 9-14) and PSM (bits 15-19).
-         * All three come from gs_disp_shown() through ps2_gs_dispfb_store(), because this store is
-         * what makes a drawn page visible: a writer that targets the page named in ps2_gs_vram.h
-         * while the CRT reads another one produces a black screen, and the two must not be able to
-         * disagree.  Today both are page 0 at FBW=13 in CT32, so this is the same word the literals
-         * made. */
         ps2_gs_dispfb_store();
 
-        /* DISPLAY1 & DISPLAY2: the 720p raster's active-area origin, then
-         * MAGH=MAGV=0 so the read is one VRAM pixel per output dot and
-         * DW/DH stop at the 800x600 canvas rather than the full 1280x720.
-         * The rest of the frame is filled with BGCOLOR.
-         */
         uint64_t display = GS_SET_DISPLAY(420, 40, 0, 0, PS2_SCREEN_WIDTH - 1, PS2_SCREEN_HEIGHT - 1);
         GS_REG_POKE(GS_DISPLAY1_OFFSET, display);
         GS_REG_POKE(GS_DISPLAY2_OFFSET, display);
 
     } else if (mode == PS2_MODE_DTV_480P) {
-        /* DTV 480p 640x480 Progressive:
-         *   interlace = 0, pal_ntsc = 0x50 (480P), field = 0
-         */
+
         ps2_set_gs_crt(0, 0x50, 0);
         GS_REG_POKE(GS_PMODE_OFFSET, 0xFF63ULL);
         GS_REG_POKE(GS_SMODE2_OFFSET, 0x00000000ULL);
 
-        /* Deliberately still a literal, and deliberately FBW=10 rather than the canvas's 13: this
-         * timing shows a 640-wide window, which is not the page ps2_gs_vram.h lays out, so routing it
-         * through gs_disp_shown() would describe a buffer the DISPLAY rect does not cover.  Nothing
-         * selects it -- ps2_gs_init() above is this port's only set_mode() call and it asks for
-         * PS2_MODE_800X600.  Whoever reaches it needs a page description of 640 pixels first. */
         uint64_t dispfb = (0ULL << 0) | (10ULL << 9) | ((uint64_t)GS_PSM_CT32 << 15);
         GS_REG_POKE(GS_DISPFB1_OFFSET, dispfb);
         GS_REG_POKE(GS_DISPFB2_OFFSET, dispfb);
@@ -769,18 +504,11 @@ void ps2_gs_set_mode(int mode)
         GS_REG_POKE(GS_DISPLAY2_OFFSET, display);
 
     } else {
-        /* NTSC 640x448 Frame Mode:
-         *   interlace = 1, pal_ntsc = 2 (NTSC), field = 1 (Frame Mode)
-         */
+
         ps2_set_gs_crt(1, 2, 1);
         GS_REG_POKE(GS_PMODE_OFFSET, 0xFF63ULL);
         GS_REG_POKE(GS_SMODE2_OFFSET, 0x00000003ULL); /* INT=1, FFMD=1 */
 
-        /* Deliberately still a literal, and deliberately FBW=10 rather than the canvas's 13: this
-         * timing shows a 640-wide window, which is not the page ps2_gs_vram.h lays out, so routing it
-         * through gs_disp_shown() would describe a buffer the DISPLAY rect does not cover.  Nothing
-         * selects it -- ps2_gs_init() above is this port's only set_mode() call and it asks for
-         * PS2_MODE_800X600.  Whoever reaches it needs a page description of 640 pixels first. */
         uint64_t dispfb = (0ULL << 0) | (10ULL << 9) | ((uint64_t)GS_PSM_CT32 << 15);
         GS_REG_POKE(GS_DISPFB1_OFFSET, dispfb);
         GS_REG_POKE(GS_DISPFB2_OFFSET, dispfb);
@@ -798,21 +526,16 @@ void ps2_gs_init(uint32_t width, uint32_t height)
     (void)width;
     (void)height;
 
-    /* 1. Reset GS via CSR */
     GS_REG_POKE(GS_CSR_OFFSET, (1ULL << 9));
     for (volatile int i = 0; i < 1000; i++) {}
 
-    /* 2. Unmask GS interrupts via BIOS syscall */
     ps2_gs_put_imr(0xFF00);
 
-    /* 3. Configure PCRTC video mode (800x600 canvas on a 720p progressive timing) */
     ps2_gs_set_mode(PS2_MODE_800X600);
 
-    /* 4. Enable EE DMAC Controller */
     D_CTRL |= 1; /* DMAE = 1 */
     D2_CHCR = 0;
 
-    /* 4b. Initialize GS Primitive Mode Control & Color Clamp */
     {
         static uint64_t mode_pkt[3 * 2] __attribute__((aligned(16)));
         uint64_t *p = (uint64_t *)UNCACHED(mode_pkt);
@@ -825,24 +548,14 @@ void ps2_gs_init(uint32_t width, uint32_t height)
         ps2_gs_gif_send(mode_pkt, 3);
     }
 
-    /* 5. The texture-plane registry, hung on this channel: one cursor for the canvas reservation
-     * and every plane, and a sink so a plane crosses the moment its bytes exist rather than at
-     * some later present that would already have sampled it. */
     gs_tex_init();
     gs_tex_install_sink(ps2_gs_tex_sink);
 
-    /* 6. Clear RDRAM framebuffer to deep console slate navy */
     uint32_t *fb = ps2_fb();
     for (int i = 0; i < PS2_SCREEN_WIDTH * PS2_SCREEN_HEIGHT; i++) {
         fb[i] = BTRON_PIXEL_FB(0xFF121B29u);
     }
 
-    /* 6b. Paint the whole 832-wide GS page, not only the 800 visible columns.
-     * FRAME.FBW is 13 (832 px).  The 800-wide IMAGE upload leaves x=800..831 as
-     * power-on eDRAM, and those 32 texels share PSMCT32 pages with visible
-     * x=768..799.  A SPRITE fill of GS_DISP_PX_W x GS_DISP_ROWS writes navy
-     * into the pitch remainder so the PCRTC cannot show leftover as coloured
-     * specks on the boot console's right edge. */
     {
         static uint64_t pkt[18] __attribute__((aligned(16)));
         uint64_t *p = (uint64_t *)UNCACHED(pkt);
@@ -872,10 +585,8 @@ void ps2_gs_init(uint32_t width, uint32_t height)
         ps2_gs_gif_send(pkt, 9);
     }
 
-    /* 7. Initial hardware flush to GS eDRAM */
     ps2_gs_flush();
 
-    /* 8. Initialize text console cursor */
     ps2_gs_text_init();
 }
 
@@ -884,16 +595,12 @@ void ps2_gs_set_bgcolor(uint8_t r, uint8_t g, uint8_t b)
     GS_REG_POKE(GS_BGCOLOR_OFFSET, ((uint64_t)r << 0) | ((uint64_t)g << 8) | ((uint64_t)b << 16));
 }
 
-/* ── Stage 1 Text Mode Terminal Console (100 cols x 37 rows) ───── */
 #define TEXT_COLS 100
 #define TEXT_ROWS 37
 
 static int s_text_cursor_x = 0;
 static int s_text_cursor_y = 0;
 
-/* Rows of the canvas that no longer match VRAM.  Without this the console paid
- * a full 1,920,000-byte upload for every printed line, including the one that
- * echoes each keystroke. */
 static int s_dirty_top = PS2_SCREEN_HEIGHT;
 static int s_dirty_end = 0;
 
@@ -945,9 +652,9 @@ void ps2_gs_text_draw_char(int col, int row, char c, uint32_t fg, uint32_t bg)
 static void ps2_gs_text_scroll(void)
 {
     uint32_t *fb = ps2_fb();
-    /* Scroll up by 1 text line (16 pixel rows) */
+
     tkl_memmove(fb, fb + (16 * PS2_SCREEN_WIDTH), (size_t)(PS2_SCREEN_HEIGHT - 16) * PS2_SCREEN_WIDTH * sizeof(uint32_t));
-    /* Clear bottom 16 pixel rows */
+
     for (int i = (PS2_SCREEN_HEIGHT - 16) * PS2_SCREEN_WIDTH; i < PS2_SCREEN_WIDTH * PS2_SCREEN_HEIGHT; i++) {
         fb[i] = BTRON_PIXEL_FB(0xFF121B29u);
     }
@@ -1020,14 +727,6 @@ void ps2_gs_text_flush(void)
     s_dirty_end = 0;
 }
 
-
-/* CSR bit 3 is the VSYNC event, write-1-to-clear and read-as-set -- the same bit
- * third_party/ps2sdk's GsVSync() spins on (ee/libgs/src/sync.c, through
- * GS_SET_CSR_vsync_intrupt / GS_GET_CSR_vsync_intrupt in ee/libgs/include/libgs.h, where the field
- * order is signal, finish, hsync, vsync: bit 3).  The mask that would deliver it to a handler is
- * deliberately left closed by ps2_gs_init()'s PutIMR(0xFF00): the flag is still raised, and this
- * poll is the only reader, which is what makes the count below trustworthy without an interrupt
- * path this port does not have. */
 extern void ps2_pad_poll(void);
 extern void ps2_usb_poll(void);
 
@@ -1068,7 +767,6 @@ uint32_t *ps2_gs_get_framebuffer(void)
     return ps2_fb();
 }
 
-/* Hardware presentation telemetry */
 static uint32_t s_flip_count;
 static uint32_t s_flip_unaligned;
 static uint32_t s_flip_wait_max_us;
@@ -1077,19 +775,11 @@ uint32_t ps2_gs_flip(int aligned)
 {
     uint32_t wait_us = 0u;
 
-    /* Single-buffered: there is no second page to promote, and the writers are already on the one
-     * the CRT reads, so the screen is up to date without a store.  Returning without touching a
-     * register is what keeps the shipped present byte-identical when the dial is off. */
     if (!gs_disp_is_double()) return 0u;
 
-    /* 1. The page has to be finished before it is named to the CRT.  The ring's own drain is the
-     *    only promise that the last quadword of the last band has left the EE. */
     (void)ps2_gif_drain();
     (void)ps2_gif_reap();
 
-    /* 2. The boundary.  `aligned` 0 skips it, which is the prompt's case (a console line must not
-     *    be throttled to 60 a second) and costs the blanking alignment but not the page's complete-
-     *    ness -- step 1 already bought that. */
     if (aligned) {
         const uint32_t t0 = ps2_gif_hw_us();
         const int saw = ps2_gs_wait_vsync();
@@ -1099,9 +789,6 @@ uint32_t ps2_gs_flip(int aligned)
         if (!saw) s_flip_unaligned++;
     }
 
-    /* 3 and 4. Whose page is whose, then the register that acts on it.  Nothing else may sit between
-     *    these two: the commit moves the write target to the page the CRT is about to read, so a
-     *    store that did not follow would leave the CRT on a page no writer will visit again. */
     gs_disp_flip_commit();
     ps2_gs_dispfb_store();
 
@@ -1113,7 +800,6 @@ uint32_t ps2_gs_flip_count(void)      { return s_flip_count; }
 uint32_t ps2_gs_flip_unaligned(void)  { return s_flip_unaligned; }
 uint32_t ps2_gs_flip_wait_max_us(void){ return s_flip_wait_max_us; }
 
-/* Rasterize solid filled 2D rectangle directly into RDRAM backing store */
 void ps2_gs_draw_rect(int x, int y, int w, int h, uint32_t color)
 {
     if (x < 0) { w += x; x = 0; }
@@ -1143,14 +829,9 @@ void ps2_gs_putpixel(int x, int y, uint32_t color)
     }
 }
 
-/*
- * Dispatches drawing environment configuration packet to the GIF ring buffer.
- * Configures FRAME, ZBUF, SCISSOR, TEST, ALPHA, and XYOFFSET registers in batch.
- */
 int ps2_gs_draw_env_apply(const gs_draw_env *env)
 {
-    /* Tag pair plus one quadword per register, in quadword-aligned storage: the DMA reads
-     * 16 bytes at a time and the GIF decodes the tag before it will take a data word. */
+
     static uint64_t env_pkt[(GS_ENV_NREG + 1u) * 2u] __attribute__((aligned(16)));
     uint64_t *p = (uint64_t *)UNCACHED(env_pkt);
 
@@ -1170,4 +851,3 @@ int ps2_gs_draw_dual_env_apply(const gs_draw_env *ctx1, const gs_draw_env *ctx2)
     if (ps2_gif_post(dual_env_pkt, gs_draw_dual_env_qwc()) != 0) return -1;
     return 0;
 }
-

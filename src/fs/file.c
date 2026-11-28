@@ -1,22 +1,3 @@
-/*
- * B-System BTRON3 Filesystem — file.c
- * Implementation of the public file.h API against a mounted Volume.
- *
- * Design:
- *   - Index level 0 only (max 40 records per file; E_LIMIT otherwise).
- *   - The first 192 bytes of a file's header block are the FileHeader.
- *   - Immediately after the FileHeader, RecordIndex entries are packed:
- *       bytes [192 .. 192 + 40*16 - 1] = up to 40 × 16-byte RecordIndex.
- *   - Data blocks are allocated contiguously from vol_alloc_block().
- *     A simple linear extent: all data for a record is written into
- *     successive blocks from the file's data_blk pool.
- *   - Fragment table is updated conceptually (bad-block handling deferred).
- *
- * Encoding: file names are UTF-8, stored in FileHeader.name[40].
- *
- * Error codes follow the btron/error.h convention (0 = OK, negative = error).
- */
-
 #include <stddef.h>
 #include <stdint.h>
 
@@ -42,20 +23,9 @@ OpenRec  g_open_recs [MAX_OPEN_RECS ];
 
 /* ── Block layout constants ─────────────────────────────────────── */
 #define HDR_RIDX_OFFSET  192   /* RecordIndex array starts at byte 192 in hdr block */
-/*
- * A B-right/V Real Body header keeps its fixed fields in the first 0x100 bytes
- * (measured: 0x6C..0x93 is the name and 0x94..0xFF hold further per-body data),
- * and the record rows live above that.  No body on the golden volume has a row
- * below 0x1100, so everything from 0x100 up is the row area.
- */
+
 #define BVR_RIDX_AREA_START 0x100
 
-/*
- * How many 16-byte index rows a header block can really hold.  The in-core
- * array is sized for the largest measured case (a B-right/V 8 KiB header,
- * FS.md 7.4), which is far more than a cleanroom 1 KiB block stores, so every
- * read and write of the row area is clamped by the block, not by the array.
- */
 static UW hdr_row_capacity(UW bsize, int brightv)
 {
     UW head = brightv ? BVR_RIDX_AREA_START : HDR_RIDX_OFFSET;
@@ -65,12 +35,7 @@ static UW hdr_row_capacity(UW bsize, int brightv)
 }
 
 /* ── Timestamp helper ───────────────────────────────────────────── */
-/* The one reading of "now" that every header stamp in a volume takes, so the volume's own root
- * header (src/fs/vol.c) and a file's create/close stamps here cannot disagree with each other --
- * they used to each call time(NULL), which made a volume formatted across a tick boundary carry two
- * different dates, and made the same sources produce different bytes on every run.  A pinned stamp
- * is what the host tool uses: btron_fs_set_stamp(), declared in include/fs/vol_api.h, exists
- * because a shipped volume has to be a function of its contents rather than of the clock. */
+
 static UW s_stamp_pinned;
 
 UW btron_fs_now_stamp(void) {
@@ -129,22 +94,6 @@ static inline void wr_u32_le(unsigned char *p, UW val) {
 /* B-right/V Real Body header magic. */
 #define BV_IS_HDR(b) (memcmp((b), "norT", 4) == 0 || memcmp((b), "Tron", 4) == 0)
 
-/*
- * Resolve a B-right/V body's header block from the address its FID table entry
- * names, and leave that block's bytes in `buf`.
- *
- * The FID table names the body's first *data* block, so the header is one block
- * earlier: measured on the golden volume, the magic is at ptr-1 for 4457 of the
- * 4457 live FIDs and at ptr for none of them (FS.md 3.2, 7.4 consequence 4).
- * Preferring ptr instead -- the order this code first used -- makes a header-only
- * body (its successor's header happens to be at ptr) invisible and its successor
- * reachable under two FIDs with two names, which is how one body came to be
- * listed twice as same-sized siblings; and it decodes FID 0 as SBOOT rather than
- * the volume's root drawer, dumping that drawer's 52 children at the top level.
- *
- * Falling back to ptr keeps bodies written before this rule readable.  Returns 0
- * and the header block in *hdr_out on success, -1 when neither block is one.
- */
 static int bv_hdr_block(Volume *v, BLK ptr, unsigned char *buf, BLK *hdr_out)
 {
     if (ptr > 0 && vol_read_blk(v, ptr - 1, buf) == 0 && BV_IS_HDR(buf)) {
@@ -158,14 +107,6 @@ static int bv_hdr_block(Volume *v, BLK ptr, unsigned char *buf, BLK *hdr_out)
     return -1;
 }
 
-/*
- * The Real Body's name: up to 20 T-code units at +0x6C, zero-terminated, ending
- * at +0x94.  Measured over all 4457 golden-volume bodies the longest names are
- * exactly 20 units (FS.md 5.1), so decoding only 16 truncates 163 of them and the
- * listing then offers a path segment no lookup can resolve -- opn_dir() on
- * "English/Limitations on Use" fails because the drawer's own row says
- * "Limitations on U".  Both directions go through these two helpers.
- */
 #define BV_NAME_UNITS 20
 
 static void bv_name_from_hdr(const unsigned char *hdrbuf, char *out, int out_max)
@@ -246,12 +187,7 @@ static int read_header_block(Volume *v, BLK blk, OpenFile *of)
         of->hdr.ctime      = rd_u32_le(buf + 0x60);
         of->hdr.mtime      = rd_u32_le(buf + 0x64);
         of->hdr.atime      = rd_u32_le(buf + 0x68);
-        /*
-         * B-right/V encodes no drawer id / parent drawer id in the Real Body
-         * header: +0x64 and +0x68 are the modify and access timestamps above,
-         * so they must not be mirrored into did/pdid.  Hierarchy comes from
-         * RT_LINK records alone (FS.md 5.1, 7.4).
-         */
+
         of->hdr.did        = 0;
         of->hdr.pdid       = 0;
         of->is_stream      = 0;   /* set below, from the decoded rows */
@@ -264,31 +200,6 @@ static int read_header_block(Volume *v, BLK blk, OpenFile *of)
 
         bv_name_from_hdr(buf, (char *)of->hdr.name, (int)sizeof(of->hdr.name));
 
-        /*
-         * B-right/V record index: 16-byte rows in the tail area of the header
-         * block, ascending address == ascending record number.  A continuation
-         * row (byte0 != 0) sits directly after the row it extends and is not a
-         * record of its own, so the header's +0x50 count leaves it out (FS.md
-         * 7.1, 7.4; LINX P2 says the same for read()/lseek()).
-         *
-         * The row fields, measured against golden B-right/V bodies:
-         *   +0  byte0 kind, byte1 packed record type (0x80 = link)
-         *   +2  UH subtype / attribute
-         *   +4  UW record body position: UH block offset, UH byte offset
-         *   +8  UW payload size
-         *   +12 UB block count of this record's body
-         *   +13 UB[3] block address (allocation hint; not used to seek)
-         *
-         * The area is an array with holes: a row freed by a deleted record
-         * leaves its slot zeroed, so the rows are not one contiguous run at the
-         * end of the block.  Measured over all 4457 bodies of the golden
-         * volume, taking every non-empty row-shaped slot from BVR_RIDX_AREA_START
-         * upward recovers exactly the +0x50 count for 4456 of them (the
-         * exception is the two-level index body, FS.md 7.3), while stopping at
-         * the first hole drops 27 rows across 6 bodies -- records that never
-         * open and drawer children that never list.  BTRON.SYS's "English" body
-         * is one: it keeps 4 child links and a 2084-byte record below the hole.
-         */
         unsigned int found[REC_IDX_LEVEL0_MAX];
         int nfound = 0;
         for (unsigned int off = BVR_RIDX_AREA_START;
@@ -308,35 +219,18 @@ static int read_header_block(Volume *v, BLK blk, OpenFile *of)
             BLK hint = (BLK)rd_u24_le(rp + 13);
             of->ridx[n].kind   = rd_u16_le(rp + 0);
             of->ridx[n].type   = rd_u16_le(rp + 2);
-            /*
-             * A link row has no payload of its own: +8 carries the target's
-             * location data, not a size.  The engine's link convention is
-             * size 0 with offset == target FID.
-             */
+
             of->ridx[n].size   = (of->ridx[n].kind == 0x8000)
                                ? 0 : rd_u32_le(rp + 8);
             of->ridx[n].flags  = (UW)rp[12];
-            /*
-             * Link records carry the target FID in the low half of the position
-             * word, exactly as a data record carries its block index there (the
-             * high half is the record's other location half).  Reading the
-             * whole word as an FID loses every link whose high half is non-zero:
-             * measured on the golden volume, 1695 of 1695 such rows name a live
-             * FID in the low half, and masking raises resolved links from 7224
-             * to 8871 of 8919 rows (FS.md 7.4).
-             */
+
             of->ridx[n].offset = (of->ridx[n].kind == 0x8000)
                                ? (pos & 0xFFFFu)
                                : (pos & 0xFFFFu) * bsize + (pos >> 16);
             if (hint0 == 0 && of->ridx[n].kind != 0x8000) hint0 = hint;
             n++;
         }
-        /*
-         * +0x50 is the header's own count of rows, continuation rows excluded,
-         * and it agrees with the scan for every body but the two-level-indexed
-         * one; use it to bound the count if the area ever holds more row-shaped
-         * slots than the body declares.
-         */
+
         UW decl50 = rd_u32_le(buf + 0x50);
         if (decl50 > 0 && decl50 <= REC_IDX_LEVEL0_MAX && n > decl50) n = (unsigned int)decl50;
 
@@ -345,14 +239,6 @@ static int read_header_block(Volume *v, BLK blk, OpenFile *of)
         of->data_used = of->hdr.total_size;
         (void)nblk_4c;
 
-        /*
-         * Data extent: the block the FID table names, which is the header's
-         * successor for every body on a Cho-Kanji volume (FS.md 3.2).  A body
-         * whose header was found at the named block itself is allocated away
-         * from it (measured: BTRON.SYS at 111, Drawing Pad at 112 -- in both
-         * cases the header's successor is another body's Real Header); for those
-         * the block named by the index entry is the extent.
-         */
         of->data_blk = 0;
         if (found_hdr_m1) {
             of->data_blk = blk;
@@ -370,12 +256,6 @@ static int read_header_block(Volume *v, BLK blk, OpenFile *of)
             }
         }
 
-        /*
-         * Record positions from the index are only meaningful when the entry
-         * names the extent we settled on.  Otherwise the bodies concatenate
-         * their record payloads in record order (FS.md 8), and the entry's
-         * block/byte fields are stale allocation data.
-         */
         if (n > 0 && hint0 != 0 && hint0 != of->data_blk) {
             UW cum = 0;
             for (unsigned int i = 0; i < n; i++) {
@@ -385,16 +265,6 @@ static int read_header_block(Volume *v, BLK blk, OpenFile *of)
             }
         }
 
-        /*
-         * A direct stream is a body whose whole payload is one record of the
-         * stream record type 0x1F and that carries no link rows: 1925 of the
-         * golden volume's 4457 bodies.  The proxy this used -- "the header was
-         * found one block before the FID table entry" -- is true of every body on
-         * a Cho-Kanji volume (FS.md 3.2), so it called 2934 of them streams, left
-         * no body to read as a multi-record document, and because clu's `fs -r`
-         * skips a body it thinks is a stream it stopped dumping record indexes
-         * entirely.
-         */
         {
             unsigned int ndata = 0, nstream = 0, nlink = 0;
             for (unsigned int i = 0; i < n; i++) {
@@ -439,12 +309,6 @@ static int read_header_block(Volume *v, BLK blk, OpenFile *of)
     of->hdr.did        = rd_u32_be(p + 100);
     of->hdr.pdid       = rd_u32_be(p + 104);
 
-    /*
-     * Cap nrec defensively (NASA Rule 5), and to the rows that actually fit
-     * between the 192-byte header and the end of this block: the in-core array
-     * is larger than a cleanroom header, so a corrupt count must not read past
-     * the block buffer.
-     */
     UW cr_room = hdr_row_capacity(bsize, 0);
     if (of->hdr.nrec > cr_room) {
         of->hdr.nrec = cr_room;
@@ -497,20 +361,9 @@ static int write_header_block(Volume *v, BLK blk, const OpenFile *of)
         wr_u32_le(buf + 0x44, nlink);
         wr_u32_le(buf + 0x50, cnt);
 
-        /*
-         * Clear the row area first: read_header_block() walks the whole area
-         * and tolerates the zero holes a golden volume's deleted records leave
-         * behind, so a row left over from a longer version of this file would
-         * otherwise be read back as a record.
-         */
         memset(buf + BVR_RIDX_AREA_START, 0, bsize - BVR_RIDX_AREA_START);
         for (unsigned int i = 0; i < cnt; i++) {
-            /*
-             * Ascending address == ascending record number, with the newest row
-             * in the last slot of the block; that is how Cho-Kanji packs the
-             * area, and the reverse of it silently reorders a file's records
-             * across a write/read round trip.
-             */
+
             unsigned char *rp = buf + bsize - (cnt - i) * BTRON_REC_IDX_SIZE;
             UW pos;
             if (of->ridx[i].kind == 0x8000) {
@@ -520,15 +373,7 @@ static int write_header_block(Volume *v, BLK blk, const OpenFile *of)
                 pos = of->ridx[i].offset / bsize
                     + ((of->ridx[i].offset % bsize) << 16);
             }
-            /*
-             * +0 is two bytes, not a word: byte0 is 0 and byte1 is the packed
-             * record type with bit7 marking the row in use -- 0x80 for a link
-             * (RT_LINK), 0x81 for a TAD data row (RT_TADDATA).  Rows the engine
-             * creates carry kind 0 and keep their RT in `type`, so that byte has
-             * to be packed here; writing the raw 16-bit kind leaves both bytes
-             * zero, which read_header_block() reads back as an unused slot, and a
-             * created file then comes home with no records at all.
-             */
+
             rp[0] = (unsigned char)(of->ridx[i].kind & 0xFF);
             rp[1] = (unsigned char)(of->ridx[i].kind >> 8);
             if (rp[1] == 0) {
@@ -580,10 +425,7 @@ static int write_header_block(Volume *v, BLK blk, const OpenFile *of)
         wr_u32_be(rp +  8, of->ridx[i].offset);
         wr_u32_be(rp + 12, of->ridx[i].flags);
     }
-    /*
-     * Every row the volume holds has just been rewritten, so any derived
-     * parentage for this volume is now stale (FS.md 7.4 consequence 8).
-     */
+
     int ret = vol_write_blk(v, blk, buf);
     free(buf);
     if (ret == 0) fil_hier_invalidate(v);
@@ -690,7 +532,6 @@ static Volume *resolve_volume_from_path(const char *path)
     Volume *mv = vol_find_by_prefix(path, NULL);
     if (mv) return mv;
 
-    /* Extract volume prefix: e.g. from "/STORAGE_DEV/file.txt", prefix is "STORAGE_DEV" */
     char vname[64];
     const char *p = path + 1;
     size_t i = 0;
@@ -709,15 +550,6 @@ static Volume *resolve_volume_from_path(const char *path)
 }
 
 /* ── Path resolution ─────────────────────────────────────────────── */
-/*
- * A BTRON path names a Virtual Body inside a container: a drawer is a Real
- * Body whose records are RT_LINKs, and each link carries the child's name and
- * target FID. So a path is resolved by walking those links from FID_ROOT.
- *
- * Volumes written before that model was implemented (and B-right/V Real Bodies,
- * which the FID table addresses directly) are reachable by bare name, so every
- * step falls back to the volume's flat name index rather than failing.
- */
 
 /* Does this Real Body hold link records, i.e. is it a container? */
 static int fid_is_container(Volume *v, FID fid)
@@ -751,22 +583,6 @@ static FID container_lookup(Volume *v, FID dir_fid, const char *seg)
     return found;
 }
 
-/*
- * Resolve `name` (the volume-relative remainder of a path) to a FID.
- *
- * Each segment may carry a "#<fid>" anchor, which addresses that Real Body
- * directly and outranks the segment's text.  Listings hand the anchor out
- * (DIR_ENTRY.robj_id, which src/clu/vfs.c copies into VfsEntry.fid), so a path
- * assembled from a listing re-opens exactly the body that listing named.
- *
- * Names alone cannot promise that: a volume may hold several bodies with the
- * same name, and the flat name index returns the first of them.  On Cho-Kanji's
- * top level four drawers are called "src" and two "pcat", and "locale" names a
- * non-container too, so a name-only path onto any of them silently opened the
- * wrong body -- which is what sc's panes showed as the same folder repeating.
- * An anchor whose FID is no longer alive falls back to the segment's name, so a
- * remembered path still works after the body it pointed at was deleted.
- */
 static FID resolve_obj_fid(Volume *v, const char *name)
 {
     if (!v) return FID_INVALID;
@@ -864,14 +680,6 @@ ID cre_fil(const char *path, UW mode)
     FID fid = vol_fid_alloc(v);
     if (fid == FID_INVALID) return (ID)-1;
 
-    /*
-     * On a Cho-Kanji volume a body's header and its first data block are
-     * adjacent and the FID table names the *data* block -- that is how all 4457
-     * bodies of the golden volume are laid out (FS.md 3.2), and bv_hdr_block()
-     * resolves every one of them as ptr-1.  Registering the header block instead
-     * would make a created body readable only under a second convention.
-     * A clean-room volume keeps the §3.2 header-block pointer.
-     */
     int bv = (vol_fs_type(v) == FS_TYPE_BRIGHTV);
     BLK hblk, dblk = 0;
     if (bv) {
@@ -1026,7 +834,7 @@ ER ins_rec(ID fd, W rec_idx, const void *buf, W sz)
             of->data_blk     = db;
             of->hdr.data_blk = db;
         } else if (new_blks > old_blks) {
-            /* Relocate into a fresh contiguous extent so adjacent files are never corrupted */
+
             BLK new_base = vol_alloc_blocks_contig(v, new_blks);
             if (new_base == FID_INVALID) {
                 return (vol_free_blocks(v) >= new_blks) ? ER_FS_FRAG : ER_NODSK;
@@ -1294,22 +1102,7 @@ ER trn_rec(ID rec_id, W sz)
 }
 
 /* ── Cached hierarchy ─────────────────────────────────────────────── */
-/*
- * FS.md 3.2 "Root namespace", 7.4 consequence 8.
- *
- * A B-right/V Real Body header encodes no parent, so the only parentage in the
- * volume is other bodies' RT_LINK rows.  FID 0 is the root drawer -- its header
- * is the body named after the volume label and its rows are the top level -- so
- * the root list is simply the FIDs whose naming drawer is FID 0.
- *
- * Reading that per listing means re-reading every one of the 4457 bodies again,
- * and doing it separately in two consumers is how clu's tree and sc's pane came
- * to disagree. So the engine resolves it once per volume and keeps it until a
- * mutation could have changed it.
- *
- * Built for B-right/V volumes only; a cleanroom volume's FID 0 drawer is read
- * through the same container path and needs no cache.
- */
+
 typedef struct {
     Volume         *vol;
     UW              seq;         /* vol_mount_seq() this snapshot describes */
@@ -1327,21 +1120,6 @@ typedef struct {
 /* Volumes browsed at once are counted, and a listing touches one or two. */
 #define FIL_HIER_SLOTS 4
 
-/*
- * A body that declares more rows than its header area holds keeps the remainder
- * in level-1 index blocks (FS.md 7.3).  Measured on fid 139 `index`, the only
- * such body of the golden volume's 4457: its header's in-use slots are at
- * +0x6C0/+0x6D0, each holding two 8-byte (UW row count, UW block) entries, and
- * the block word carries the same one-block bias as the FID table, so the rows
- * live at `block - 1`.  The four entries declare 20 + 402 + 510 + 510 = 1442
- * rows, which is exactly its +0x50, and 1440 of them are RT_LINK rows naming the
- * 573 bodies no reached drawer names -- that index is the only entrance to the
- * B-Book subtree, so a hierarchy that ignores it silently loses a whole tree.
- *
- * A slot the level-0 scan skips for a non-zero byte 0 is the only place an entry
- * is read from, which keeps small data rows (whose size word could otherwise
- * look like a count) out of it.
- */
 #define BVR_IDX_ENTRIES_PER_SLOT 2
 #define BVR_RIDX_CONT_MAX        16   /* continuation slots inspected per body */
 #define NELMS(a)                 (sizeof(a) / sizeof((a)[0]))
@@ -1357,13 +1135,6 @@ typedef struct {
     int       failed;
 } EdgeVec;
 
-/*
- * One RT_LINK row -> one edge, but never two for the same drawer: Cho-Kanji
- * repeats a link once per record position it occupies (measured on fid 139,
- * whose 1440 index rows name 573 bodies), and a listing that replays the
- * repetitions shows the same folder several times over.  A source's rows are all
- * added together, so remembering the last source per target is enough.
- */
 static void edgevec_add(EdgeVec *ev, FID src, const unsigned char *rp)
 {
     FID tf = (FID)(rd_u32_le(rp + 4) & 0xFFFFu);
@@ -1372,8 +1143,7 @@ static void edgevec_add(EdgeVec *ev, FID src, const unsigned char *rp)
     if (ev->last_src[tf] == (UW)src + 1) return;
     ev->last_src[tf] = (UW)src + 1;
     if (ev->n == ev->cap) {
-        /* No realloc on a freestanding target -- the kernel heap is
-         * Imalloc/Icalloc/Ifree (libc_shim.h), so grow by copy. */
+
         UW newcap = ev->cap * 2;
         FID *grown = (FID *)malloc((size_t)newcap * 2 * sizeof(FID));
         if (!grown) { ev->failed = 1; return; }
@@ -1423,19 +1193,6 @@ void fil_hier_invalidate(Volume *v)
     }
 }
 
-/*
- * One pass over the live FIDs collects every RT_LINK row as a drawer -> target
- * edge; a breadth-first walk from FID 0 then gives each body the parent that
- * reaches it from the root.
- *
- * Choosing the parent root-first rather than as "the lowest FID whose row names
- * it" is what makes the tree navigable.  Cho-Kanji lets a link name any body,
- * including one that names its own drawer, and measured on the golden volume
- * first-wins parentage left 12 bodies as their own ancestor and 561 more below
- * such a cycle -- folders sc could not climb out of.  A spanning tree grown from
- * the root is acyclic by construction; the rows it does not use stay on disk as
- * the additional links they are.
- */
 static FilHier *hier_build(Volume *v)
 {
     UW nfmax = vol_nfmax(v);
@@ -1504,15 +1261,6 @@ static FilHier *hier_build(Volume *v)
         if (bv_hdr_block(v, b, buf, &hdr_blk) != 0) continue;   /* not a Real Body */
         h->hdr[fid] = hdr_blk;
 
-        /*
-         * Link rows only: byte0 == 0 keeps continuation rows out (FS.md 7.4), and
-         * byte1 == 0x80 is RT_LINK with the in-use bit. The target FID is the low
-         * half of +4 -- reading the whole word names nothing (consequence 1).
-         *
-         * A body whose +0x50 exceeds the rows its header area holds keeps the rest
-         * in level-1 index blocks; those are followed below, or the whole subtree
-         * hanging off that index is lost (FS.md 7.3).
-         */
         unsigned int decl50 = rd_u32_le(buf + 0x50);
         unsigned int lvl0_used = 0;
         UW cont_off[BVR_RIDX_CONT_MAX];
@@ -1596,8 +1344,6 @@ static FilHier *hier_build(Volume *v)
     free(seen);
     free(queue);
 
-    /* Root children are the FID 0 drawer's own rows, in the order it carries them
-     * (FS.md 3.2); a row naming a body the drawer already named lists once. */
     for (UW k = h->out_start[FID_ROOT]; k < h->out_start[FID_ROOT + 1]; k++) {
         FID c = h->out_dst[k];
         if (c >= nfmax || h->parent[c] != FID_ROOT) continue;
@@ -1663,12 +1409,6 @@ int fil_hier_is_root(Volume *v, FID fid)
     return 0;
 }
 
-/*
- * The children a drawer's link rows name, in row order, already free of the
- * per-position repetitions (hier_build's edge vector dedupes them).  This is the
- * complete child list: it includes rows that live in a level-1 index block,
- * which a body's in-core record index cannot hold (FS.md 7.3).
- */
 int fil_hier_nchild(Volume *v, FID fid)
 {
     const FilHier *h = hier_get(v);
@@ -1686,15 +1426,7 @@ FID fil_hier_child(Volume *v, FID fid, int i)
 }
 
 /* ── opn_dir / rd_dir / cls_dir ──────────────────────────────────── */
-/*
- * BTRON's directory model: a directory is a container Real Body whose records
- * are RT_LINK Virtual Bodies.  On a cleanroom volume rd_dir() replays those
- * records; on a B-right/V volume the drawer's names and links live in the rows,
- * so rd_dir() hands out the hierarchy snapshot's child list -- the same list
- * clu's fs views print, complete through a level-1 index (FS.md 7.3), and the
- * only one that proves parentage.  The volume-wide FID-table scan below survives
- * only for a cleanroom volume whose FID 0 holds no links.
- */
+
 typedef struct {
     UW next_fid;      /* root-list cursor, or FID cursor in scan mode   */
     UW next_rec;      /* child cursor: snapshot index or record number  */
@@ -1715,14 +1447,6 @@ ID opn_dir(const char *path)
     FID dir_fid = resolve_path_fid(path);
     if (dir_fid == FID_INVALID) return (ID)-1;
 
-    /*
-     * A B-right/V drawer's complete child list is the hierarchy snapshot's: it
-     * holds every link row, including the ones filed in a level-1 index block
-     * that no in-core record index can reach (FS.md 7.3), and it folds the
-     * repetitions of one link into a single entry.  Names are read the same way
-     * the record path reads them -- from the target Real Body's header -- so the
-     * two listings cannot drift apart.
-     */
     int nchild = (vol_fs_type(v) == FS_TYPE_BRIGHTV) ? fil_hier_nchild(v, dir_fid) : -1;
     if (nchild > 0) {
         for (int i = 0; i < 16; i++) {
@@ -1861,15 +1585,6 @@ ER rd_dir(ID dir_id, DIR_ENTRY *entry)
         return (ER)1; /* E_EOF / end of directory */
     }
 
-    /*
-     * ── Root of a B-right/V volume ─────────────────────────────────
-     * FID 0 is the volume's root drawer: its header is the body named after the
-     * volume and its link rows are the top level (FS.md 3.2).  opn_dir() opens it
-     * as a container, so the scoped replay above is the whole answer and there is
-     * nothing to enumerate here.  Falling through to the volume-wide FID dump
-     * below is what used to print 307 entries with no parentage -- every body in
-     * the namespace, alias FIDs included.
-     */
     if (vol_fs_type(v) == FS_TYPE_BRIGHTV) return (ER)1;
 
     /* ── Volume-wide scan: a cleanroom root with no link records ───── */
@@ -2047,17 +1762,6 @@ int fil_is_stream(ID fd)
     return (int)of->is_stream;
 }
 
-/*
- * Is this RecordIndex entry a link (Virtual Body) entry?
- *
- * FS.md 7.1 defines the entry kind by its first two bytes: a link index entry
- * is byte0==0, byte1==0x80, a normal index entry is byte0==0 with byte1 holding
- * the packed record type. Read little-endian (B-right/V) that is kind==0x8000
- * for links versus 0x8100/0x8a00/0x8f00... for TAD data records; big-endian,
- * kind==0x0080. Reading a Cho-Kanji type byte as `type` therefore yields 0 for
- * ordinary records, so `type == RT_LINK` alone must not decide anything on that
- * format — it would present every data file as a drawer full of dead links.
- */
 static int ridx_is_link_entry(const Volume *v, const RecordIndex *ri)
 {
     if (ri->size == 0 && ri->kind == 0 && ri->type == 0) return 0;
@@ -2087,11 +1791,6 @@ int fil_rec_is_link(ID fd, W rec_idx)
     if (!ridx_is_link_entry(v, ri)) return 0;
     if (!vol_is_le(v)) return 1;
 
-    /*
-     * B-right/V carries the target FID in the entry's offset field with no
-     * payload of its own. Requiring that FID to exist rejects the misparsed
-     * entries whose field is really a block address or file content.
-     */
     return ri->size == 0 && fid_exists(v, (FID)ri->offset);
 }
 
@@ -2154,10 +1853,6 @@ ER fil_get_rec_link_info(ID fd, W rec_idx, FID *out_fid, char *out_name, size_t 
         }
     }
 
-    /*
-     * B-right/V keeps the target FID in the entry itself. Masking a field that
-     * is not an FID into range only manufactures links that lead nowhere.
-     */
     if (link_fid == FID_INVALID && ri->offset > 0 && ri->offset < vol_nfmax(v))
         link_fid = (FID)ri->offset;
 

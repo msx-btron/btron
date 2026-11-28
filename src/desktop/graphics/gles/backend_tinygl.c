@@ -1,15 +1,3 @@
-/*
- * src/gl/backend_tinygl.c — TinyGL Software Rasterizer Backend
- *
- * Wraps the C-Chads TinyGL fork (third_party/tinygl/) behind the
- * B-System gl_ops_t dispatch table.  ZBuffer pixel output is stored
- * directly into the caller-supplied pixel_buf, already carrying its
- * opaque alpha byte, so there is no swap: the window's GDEV is the
- * frame the compositor reads.
- *
- * Copyright 2026 Synrc Research Center. MIT License.
- */
-
 #include <btron/types.h>
 #include <btron/dp.h>          /* COLOR typedef */
 #include <btron/btron.h>       /* uart_puts_raw */
@@ -49,11 +37,6 @@ static void    *s_pixel_buf = NULL;
 static int      s_width     = 0;
 static int      s_height    = 0;
 
-/* How many window surfaces have been handed the one pipeline.  Counted because the fact is the
- * bug this file used to have: `egl_create_window_surface()` calls gl_init() for EVERY GL window,
- * and gl_init() used to reach glInit() every time -- see tinygl_backend_init().  A second GL
- * window is normal (XMB plus an app), so the count is the row that says whether a texture name
- * still means what it meant when it was minted. */
 static int      s_surfaces  = 0;
 static int      s_ctx_live  = 0; /* tinygl_context_t objects from make_current_ctx */
 
@@ -132,8 +115,7 @@ gl_ops_t g_tinygl_ops = {
     .gl_bind_texture = tgl_bind_texture,
     .gl_tex_image_2d = tgl_tex_image_2d,
     .gl_tex_parameteri= tgl_tex_parameteri,
-    /* swap_buffers is left NULL: TinyGL rasterises into the window's own pixel array,
-     * so a frame is already where it has to be.  egl_swap_buffers() handles the NULL. */
+
     .gl_blend_func   = tgl_blend_func,
     .gl_color4f      = tgl_color4f,
     .gl_vertex2f     = tgl_vertex2f,
@@ -142,20 +124,6 @@ gl_ops_t g_tinygl_ops = {
 
 /* ── Init / resize / shutdown ────────────────────────────────────── */
 
-/*
- * Once per surface, not once per frame: give the whole pixel array its opaque alpha byte.
- *
- * The rasteriser now writes that byte with every pixel it stores (FB_PIXEL, and the law in
- * src/gl/tinygl/zbuffer.h), so what is left here is the area no primitive happens to cover.
- * A window's pixel array arrives zeroed, and a zeroed top byte is a transparent pixel to
- * anything that reads the canvas the way the GS does, so an unstamped surface shows its
- * uncovered area as black rather than as the clear colour it was cleared to.
- *
- * It is called when the array is new -- at init, and at a resize that actually changed the
- * array or its size -- because egl_make_current() routes through the resize path every time
- * a context is made current, and a walk of the surface there would be the per-frame pass
- * this replaced.
- */
 static void s_stamp_surface_alpha(void) {
     if (!s_pixel_buf) return;
     COLOR *px = (COLOR *)s_pixel_buf;
@@ -166,36 +134,7 @@ static void s_stamp_surface_alpha(void) {
 }
 
 void tinygl_backend_init(int w, int h, void *pixel_buf) {
-    /* ONE CONTEXT PER PROCESS, and this is the line that enforces it.
-     *
-     * egl_surface.c calls gl_init() from egl_create_window_surface(), so this ran once for every
-     * GL window the desktop opened.  glInit() begins with `gl_ctx = empty_gl_ctx` (tinygl/init.c)
-     * -- it overwrites the single global context with a static template and then allocates a fresh
-     * shared_state, so the previous window's texture nodes, display lists and buffers are neither
-     * deleted nor inherited: they are orphaned, and every name that window still holds now looks
-     * up an empty hash table.  An empty slot is not an error to the sampler; it draws the vertex
-     * colour instead of the texel, so each icon and each glyph becomes one flat rectangle.  That
-     * is the reported defect, measured: an icon row whose cells are solid 0x0000ff where the
-     * focused item's vertex colour is the selection blue, and solid black where it is the shadow,
-     * with the art underneath intact -- a lost texture, not a lost quad.
-     *
-     * It also explains the two things the operator reported about timing, which no present-path
-     * or VRAM story could:
-     *   "running lilcu, then xmb, made the glitch disappear" -- xmb opened LAST, so its atlas was
-     *   minted after the final glInit() and was the only texture namespace still alive;
-     *   "icons show initially fine but get corrupted after the FPS ticker changed" -- the first
-     *   caption tick is a repaint of a window whose surface had not been created yet, and creating
-     *   it is what erased the launcher's.
-     *
-     * So a pipeline that is already installed is re-pointed at the new surface, never rebuilt.
-     * The per-surface parts of the old call -- the ZBuffer's pixel array and its extent -- are
-     * exactly what tinygl_backend_resize() re-takes, including the alpha stamp for the area no
-     * primitive covers.  What survives is the shared namespace: glGenTextures() hands out
-     * max(handle)+1 over the live hash table, so with no wipe two windows can never be given the
-     * same name, and the only way a name is reused is by the highest-numbered texture dying.
-     *
-     * A real backend SWITCH still rebuilds, because it does not come through here with a live
-     * s_zb: gl_shutdown() -> tinygl_backend_shutdown() closes the ZBuffer and NULLs it first. */
+
     if (s_zb) {
         s_surfaces++;
         uart_puts_raw("[GL] TinyGL: second window surface joins the one context -- textures and "
@@ -253,46 +192,12 @@ void tinygl_backend_resize(int w, int h, void *pixel_buf) {
     ZB_resize(s_zb, pixel_buf, w, h);
     s_stamp_surface_alpha();
 
-    /* Re-take the viewport with the surface, because the two used to be changed by one call.
-     *
-     * Before the shared-context law, every new window surface ran glInit(), and glInit() ends by
-     * copying the ZBuffer's extent into the viewport and evaluating it (src/gl/tinygl/init.c).  The
-     * re-pointing path that replaced it takes only the raster's pixel array, so a second, smaller
-     * window inherited the first one's transform: its geometry was scaled to the other window's
-     * width and height and clipped against them.  That is the same class of bug this file just
-     * fixed, on the other half of the state -- one process-wide context means each per-surface
-     * fact has to be re-asserted at the switch, and the list is exactly two: where the pixels go,
-     * and what maps onto them.
-     *
-     * An app that sets its own viewport every frame -- xb_paint() does -- never noticed.  The one
-     * that does not, or that uploads a texture or draws before its first paint, does. */
     glViewport(0, 0, w, h);
 }
 
 int tinygl_backend_shutdown(void) {
     if (!s_zb) return 0;
 
-    /* The other half of the same law as tinygl_backend_init(): a context shared by several window
-     * surfaces is closed when the LAST of them goes, not the first.
-     *
-     * egl_destroy_surface() calls gl_shutdown() on this pipeline for whatever window it is
-     * destroying, and glClose() runs endSharedState() -- which deletes every texture node and
-     * every display list in the process and frees the planes behind them.  So before this guard,
-     * closing any GL window silently destroyed every other GL window's textures, and each of the
-     * survivors' next paint drew the vertex colour instead of the texel: one flat rectangle per
-     * icon and per glyph.  A transient surface -- a menu, an overlay, a helper window -- opening
-     * and closing is exactly the "later event" the operator dated the corruption to.
-     *
-     * What the surviving surfaces still need is the namespace, so the count goes down and the
-     * context stays.  The raster is detached from the dying window's pixmap here rather than left
-     * pointing at freed bytes: s_pixel_buf going NULL makes the next bind's `fresh` test answer
-     * yes whatever the survivor's geometry is, so tinygl_backend_resize() re-takes pbuf before
-     * anything can draw.  ZBuffer's own frame_buffer_allocated stays 0, so no replacement pixmap
-     * is malloc'd for a window that has none.
-     *
-     * The return value answers the question the caller cannot ask any other way -- is there still
-     * a context here? -- and gl_dispatch.c keeps its ops table with the answer, because every GL
-     * entry point an app calls is a `g_gl->…` macro. */
     if (s_surfaces > 1) {
         s_surfaces--;
         s_zb->pbuf  = NULL;
@@ -338,9 +243,7 @@ void tinygl_backend_make_current_ctx(void **p_ctx, int w, int h, void *pixel_buf
         ctx->h = h;
         ctx->pixel_buf = pixel_buf;
 #if defined(BTRON_PS2_TARGET)
-        /* One zbuf for the process.  A second ZB_open is another
-         * width*height*2 on the 5.5 MiB heap, and the raster is already
-         * one context (tinygl_backend_init). */
+
         if (s_zb)
             ctx->zb = s_zb;
         else
@@ -360,7 +263,6 @@ void tinygl_backend_make_current_ctx(void **p_ctx, int w, int h, void *pixel_buf
         }
         gl_init_context(&ctx->gl, ctx->zb);
 
-        /* Share display lists and texture hash table across all contexts (OpenGL spec / LANE 24) */
         if (gl_ctx.shared_state.lists) {
             if (ctx->gl.shared_state.lists && ctx->gl.shared_state.lists != gl_ctx.shared_state.lists) {
                 gl_free(ctx->gl.shared_state.lists);
@@ -380,12 +282,7 @@ void tinygl_backend_make_current_ctx(void **p_ctx, int w, int h, void *pixel_buf
     }
 
 #if defined(BTRON_PS2_TARGET)
-    /* EEGS records to GS and does not sample the software zbuf.
-     * make_current of an EEGS window used to ZB_resize the shared
-     * process zbuf down to that client (XMB ~186 kB) and the demoted
-     * TinyGL window grew it back (Quake 632×444×2 = 548 kB) every
-     * composite — UART 186↔548 kB ping-pong.  Bind the context for
-     * glTexImage/commit; leave s_zb extent and s_width alone. */
+
     if (gl_active_backend() == GL_BACKEND_EEGS && ctx->zb) {
         gl_current_context = &ctx->gl;
         if (s_zb)
@@ -407,9 +304,7 @@ void tinygl_backend_make_current_ctx(void **p_ctx, int w, int h, void *pixel_buf
         const int size_changed = (ctx->w != w || ctx->h != h);
         const int zb_mismatch = ctx->zb && (ctx->zb->xsize != w || ctx->zb->ysize != h);
         if (size_changed || zb_mismatch) {
-            /* Extent change: realloc the z-buffer.  Stamp alpha only when the
-             * array is new; a same-size pbuf retarget (tile GL windows) must
-             * not walk the surface — glClear already writes every pixel. */
+
             ctx->w = w;
             ctx->h = h;
             ctx->pixel_buf = pixel_buf;
@@ -456,10 +351,7 @@ void tinygl_backend_destroy_ctx(void *ctx_ptr) {
     free(ctx);
     if (s_ctx_live > 0) s_ctx_live--;
     if (s_surfaces > 0) s_surfaces--;
-    /* Last EGL surface AND last per-window ctx: close the process
-     * context so textures, lists, and the z-buffer return to the heap.
-     * Closing XMB used to leave s_zb live, so the next open logged
-     * "second window surface joins" and the atlas/BSP planes stayed. */
+
     if (s_ctx_live > 0 || s_surfaces > 0) {
         if (s_zb) s_zb->pbuf = NULL;
         s_pixel_buf = NULL;
@@ -517,17 +409,11 @@ static void tgl_tex_parameteri(GLenum target, GLenum pname, GLint param) {
     glTexParameteri((GLint)target, (GLint)pname, param);
 }
 
-/*
- * Alpha compositing is TinyGL's own: glEnable(GL_BLEND) plus glBlendFunc set the
- * ZBuffer's source/destination factors, so the wrappers stay thin.
- */
 static void tgl_blend_func(GLenum src, GLenum dst)              { glBlendFunc((GLint)src, (GLint)dst); }
 static void tgl_color4f(GLfloat r, GLfloat g,
                         GLfloat b, GLfloat a)                   { glColor4f(r, g, b, a); }
 static void tgl_vertex2f(GLfloat x, GLfloat y)                  { glVertex2f(x, y); }
 
-/* TinyGL has no glOrtho; the projection is an ordinary matrix multiply, so the
- * row-major mat4 layout <graphics/gl.h> apps expect is transcribed here. */
 static void tgl_ortho(double l, double r, double b,
                       double t, double n, double f) {
     GLfloat m[16];

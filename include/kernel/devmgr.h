@@ -1,27 +1,3 @@
-/*
- *----------------------------------------------------------------------
- *    T-Kernel 2.0 Software Package
- *
- *    Copyright 2011 by Ken Sakamura.
- *    This software is distributed under the latest version of T-License 2.x.
- *----------------------------------------------------------------------
- *
- *    Released by T-Engine Forum(http://www.t-engine.org/) at 2011/05/17.
- *    Modified by TRON Forum(http://www.tron.org/) at 2015/06/01.
- *
- *----------------------------------------------------------------------
- *
- *    Modified by T.Yokobayashi at 2019/04/08.
- *
- *----------------------------------------------------------------------
- */
-
-/*
- *	@(#)devmgr.h (T-Kernel)
- *
- *	T-Kernel Device Management
- */
-
 #ifndef __TK_DEVMGR_H__
 #define __TK_DEVMGR_H__
 
@@ -35,16 +11,6 @@ extern "C" {
 
 #define L_DEVNM		8	/* Device name length */
 
-/*
- * Device attribute (ATR)
- *
- *	IIII IIII IIII IIII PRxx xxxx KKKK KKKK
- *
- *	The first 16-bit is the device-dependent attribute and
- *	defined by each device.
- *	The last 16-bit is the standard attribute and defined
- *	like as followings.
- */
 #define TD_PROTECT	0x8000U		/* P: Write protected */
 #define TD_REMOVABLE	0x4000U		/* R: Media remove enabled */
 
@@ -64,9 +30,6 @@ extern "C" {
 #define TDK_DISK_HD	0x0015U		/* Hard disk */
 #define TDK_DISK_CDROM	0x0016U		/* CD-ROM */
 
-/*
- * Device open mode
- */
 #define TD_READ		0x0001U		/* Read only */
 #define TD_WRITE	0x0002U		/* Write only */
 #define TD_UPDATE	0x0003U		/* Read and write */
@@ -75,34 +38,21 @@ extern "C" {
 #define TD_REXCL	0x0400U		/* Exclusive read */
 #define TD_NOLOCK	0x1000U		/* Lock (resident) non-required */
 
-/*
- * Device close option
- */
 #define TD_EJECT	0x0001U		/* Media eject */
 
-/*
- * Suspend mode
- */
 #define TD_SUSPEND	0x0001U		/* Suspend */
 #define TD_DISSUS	0x0002U		/* Disable suspend */
 #define TD_ENASUS	0x0003U		/* Enable suspend */
 #define TD_CHECK	0x0004U		/* Get suspend disable request count */
 #define TD_FORCE	0x8000U		/* Specify forced suspend */
 
-/*
- * Device information
- */
 typedef struct t_rdev {
 	ATR	devatr;		/* Device attribute */
 	INT	blksz;		/* Specific data block size (-1: Unknown) */
 	INT	nsub;		/* Number of subunits */
-	INT	subno;		/* 0: Physical device,
-				   1 - nsub: Subunit number +1 */
+	INT	subno;
 } T_RDEV;
 
-/*
- * Registration device information
- */
 typedef struct t_ldev {
 	ATR	devatr;		/* Device attribute */
 	INT	blksz;		/* Specific data block size (-1: Unknown) */
@@ -110,24 +60,15 @@ typedef struct t_ldev {
 	UB	devnm[L_DEVNM];	/* Physical device name */
 } T_LDEV;
 
-/*
- * Common attribute data number
- *	RW: Readable (tk_rea_dev)/writable (tk_wri_dev)
- *	R-: Readable (tk_rea_dev) only
- */
-#define TDN_EVENT	(-1)	/* RW:Message buffer ID
-				      for event notification */
+#define TDN_EVENT	(-1)
 #define TDN_DISKINFO	(-2)	/* R-:Disk information */
 #define TDN_DISPSPEC	(-3)	/* R-:Display device specification */
 #define TDN_PCMCIAINFO	(-4)	/* R-:PC card information */
 #define TDN_DISKINFO_D	(-5)	/* R-: Disk information (64 bits device) */
 #if 1	/* Modified by T.Yokobayashi */
 #define TDN_STSEVENT	(-6)	/* RW:Status event ID */
-#endif	
+#endif
 
-/*
- * Device event type
- */
 typedef	enum tdevttyp {
 	TDE_unknown	= 0,		/* Undefined */
 	TDE_MOUNT	= 0x01,		/* Media insert */
@@ -153,28 +94,17 @@ typedef	enum tdevttyp {
 	TDE_CKPWON	= 0x41		/* Automatic power on notification */
 } TDEvtTyp;
 
-/*
- * Device event message format
- */
 typedef struct t_devevt {
 	TDEvtTyp	evttyp;		/* Event type */
 	/* Information by each event type is added below */
 } T_DEVEVT;
 
-/*
- * Device event message format with device ID
- */
 typedef struct t_devevt_id {
 	TDEvtTyp	evttyp;		/* Event type */
 	ID		devid;		/* Device ID */
 	/* Information by each event type is added below */
 } T_DEVEVT_ID;
 
-/* ------------------------------------------------------------------------ */
-
-/*
- * Device registration information
- */
 typedef struct t_ddev {
 	void	*exinf;		/* Extended information */
 	ATR	drvatr;		/* Driver attribute */
@@ -192,40 +122,14 @@ typedef struct t_ddev {
 #endif
 } T_DDEV;
 
-/*
- * Open function:
- *	ER  openfn( ID devid, UINT omode, void *exinf )
- * Close function:
- *	ER  closefn( ID devid, UINT option, void *exinf )
- * Execute function:
- *	ER  execfn( T_DEVREQ *devreq, TMO tmout, void *exinf )
- * Completion wait function:
- *	INT waitfn( T_DEVREQ *devreq, INT nreq, TMO tmout, void *exinf )
- * Abort function:
- *	ER  abortfn( ID tskid, T_DEVREQ *devreq, INT nreq, void *exinf)
- * Event function:
- *	INT eventfn( INT evttyp, void *evtinf, void *exinf )
- */
-
-/*
- * Driver attribute
- */
 #define TDA_OPENREQ	0x0001U	/* Every time open/close */
 #define TDA_TMO_U	0x0002U	/* Timeout in microseconds */
 #define TDA_DEV_D	0x0004U	/* 64 bits device */
- 
-/*
- * Device initial setting information
- */
+
 typedef struct t_idev {
 	ID	evtmbfid;	/* Message buffer ID for event notification */
 } T_IDEV;
 
-/*
- * Device request packet
- *	 I: Input parameter
- *	 O: Output parameter
- */
 typedef struct t_devreq {
 	struct t_devreq	*next;	/* I:Link to request packet (NULL:End) */
 	void	*exinf;		/* X:Extended information */
@@ -257,32 +161,13 @@ typedef struct t_devreq_d {
 	ER	error;		/* O:Result error */
 } T_DEVREQ_D;
 
-/*
- * Request command
- */
 #define TDC_READ	1	/* Read request */
 #define TDC_WRITE	2	/* Write request */
 
-/*
- * Driver request event
- */
 #define TDV_SUSPEND	(-1)	/* Suspend */
 #define TDV_RESUME	(-2)	/* Resume */
 #define TDV_CARDEVT	1	/* PC card event (Refer card manager) */
 #define TDV_USBEVT	2	/* USB event     (Refer USB manager) */
-
-/* ------------------------------------------------------------------------ */
-
-/*
- * Definition for interface library automatic generation (mkiflib)
- */
-/*** DEFINE_IFLIB
-[INCLUDE FILE]
-<kernel/devmgr.h>
-
-[PREFIX]
-DEVICE
-***/
 
 /* [BEGIN SYSCALLS] */
 /* Application interface */
@@ -317,11 +202,3 @@ IMPORT ER tk_ref_idv( T_IDEV *idev );
 }
 #endif
 #endif /* __TK_DEVMGR_H__ */
-
-
-/*----------------------------------------------------------------------
-#|History of "devmgr.h"
-#|---------------------
-#|* 2019/04/08	Add TDN_STSEVENT define.
-#|
-*/

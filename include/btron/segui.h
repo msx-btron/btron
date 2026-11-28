@@ -1,26 +1,3 @@
-/*
- * SegUI (Segmentation UI) Toolkit Header: segui.h
- *
- * A lightweight, modular and scalable user interface toolkit for embedded
- * systems, home appliances, kiosks and retro machines.
- *
- * SegUI's premise is that a UI is not a pile of absolute coordinates but a
- * *budget*: every device screen is a fixed height, and that height is divided
- * into a small, ordered set of named segments (status band, tab segment,
- * title segment, body segment, soft key segment).  A device is therefore
- * described by data - which segments it has, how tall each one is, and how the
- * body grid divides its width - never by a conditional compilation branch.
- * The same widget code paints a 480x800 handset, a 480x272 landscape
- * appliance panel and a 640x480 retro desktop workstation, because each of
- * those is only a different segment table.
- *
- * NASA JPL Rule 3 compliant, as the rest of this tree: bounded static state,
- * zero post-boot heap allocations.  Every structure here is fixed-size and is
- * owned by the caller (a file-scope static in the application is the intended
- * allocation site), so a SegUI application links into a freestanding target
- * without a libc allocator.
- */
-
 #ifndef _BTRON_SEGUI_H_
 #define _BTRON_SEGUI_H_
 
@@ -44,16 +21,6 @@ extern "C" {
 #define ARGB(a,r,g,b) (((uint32_t)(a)<<24)|((uint32_t)(r)<<16)|((uint32_t)(g)<<8)|(uint32_t)(b))
 #endif
 
-/* ── Segments ───────────────────────────────────────────────────────────
- * Each SEG_ID is one horizontal slice of the screen budget.  A profile
- * declares an *ordered* list of them; the list order is the stacking order,
- * so STATUS/TABBAR/BODY/SOFTKEY and TITLE/BODY are both expressible without
- * either one knowing about the other.
- *
- * Exactly one segment in a profile sets stretch = TRUE (normally BODY).  It
- * absorbs the leftover budget, which is what makes the toolkit scale rather
- * than clip: shrink the screen and the body segment shrinks first.
- */
 typedef enum {
     SEG_STATUS = 0,   /* clock / radio / battery, or any device telemetry   */
     SEG_TABBAR,       /* horizontal segment selector (tabs)                 */
@@ -70,24 +37,12 @@ typedef struct {
 } SEG_BAND;
 
 /* ── Profile flags ── */
-#define SEGP_WINDOWED   0x0001u  /* body sits in a titled window frame with
-                                  * caption buttons instead of flush to the
-                                  * screen edge (desktop form factors)       */
-#define SEGP_TAB_BOX    0x0002u  /* draw tab separators as boxes (retro)
-                                  * instead of an underline (touch)          */
+#define SEGP_WINDOWED   0x0001u
+#define SEGP_TAB_BOX    0x0002u
 #define SEGP_DOTTED_FOCUS 0x0004u /* dotted focus rectangle, not a solid ring */
-#define SEGP_PORTRAIT   0x0008u  /* eligible only when height > width.  The
-                                  * size windows in the table alone are not
-                                  * enough: 640x480 sits inside a 240..720 x
-                                  * 400..1400 box, so orientation is part of
-                                  * what makes a profile match one device.    */
-#define SEGP_AUTO_TABBAR 0x0010u /* omit SEG_TABBAR when app->n_tab <= 1 so
-                                  * single-form Palm-style apps claim the
-                                  * full SEG_BODY height automatically.       */
-#define SEGP_PALM_CHROME 0x0020u /* Palm OS 5 HiRes industrial retro chrome:
-                                  * left inverted title pill + 2px rule,
-                                  * 1px rounded cards with drop shadow,
-                                  * dotted list rules, Red Dot focus pip.     */
+#define SEGP_PORTRAIT   0x0008u
+#define SEGP_AUTO_TABBAR 0x0010u
+#define SEGP_PALM_CHROME 0x0020u
 
 /* ── Theme: a color table, so a look is data too ── */
 typedef struct {
@@ -135,8 +90,7 @@ typedef struct {
 
 /* Handset: 480x800 portrait, vertical screen, touch + keypad. */
 extern const SEGUI_PROFILE segui_profile_handset;
-/* Appliance / kiosk TFT: 480x272 landscape.  No status band; the whole
- * budget goes to content because a 272 px panel cannot pay for chrome. */
+
 extern const SEGUI_PROFILE segui_profile_tft272;
 /* Retro desktop: 640x480, windowed, no tab or status segment. */
 extern const SEGUI_PROFILE segui_profile_retro;
@@ -155,8 +109,6 @@ typedef enum {
     SEGUI_W_CANVAS       /* band-aware custom drawing container (GLGears) */
 } SEGUI_WTYPE;
 
-/* Widget captions may carry a small vector icon.  SegUI owns its glyph bitmaps
- * so a target needs no font engine to draw a recognisable control. */
 typedef enum {
     SEGUI_ICON_NONE = 0,
     SEGUI_ICON_BOLT,     /* fast                                       */
@@ -184,14 +136,6 @@ typedef enum {
 struct SEGUI_APP;
 struct SEGUI_CTRL;
 
-/* ── Rows: the minimal phone screen primitive ───────────────────────────
- * Contacts, People and Settings are the same shape on a small phone - one
- * scrollable list - so SegUI expresses them as one widget whose *rows* differ
- * only in what their right edge carries: a value, a switch, an arrow into a
- * deeper screen, or an initial disc for a person.  A row is 24 px on a
- * handset and can be shortened to 20 on a low panel; the list scrolls by
- * rows, never by pixels, so no row is ever drawn half-off a segment.
- */
 #define SEGUI_ROW_MAX    16   /* rows a single list widget holds            */
 #define SEGUI_MSG_MAX    12   /* bubbles a single chat widget holds         */
 #define SEGUI_TEXT_MAX   48   /* chat bubble bytes incl. NUL                */
@@ -224,7 +168,6 @@ typedef struct SEGUI_MSG {
     char text[SEGUI_TEXT_MAX];
 } SEGUI_MSG;
 
-/* Caller-owned static text buffer backing SEGUI_W_TEXT (Terminal/Editor/Browser) */
 typedef struct SEGUI_TEXT_DOC {
     char     *lines;        /* flat [max_lines * line_stride] static char array */
     int       line_stride;  /* bytes per line incl. NUL (e.g. 40)               */
@@ -281,8 +224,7 @@ typedef struct {
     H    cols, cell_w;
     H    grid_rows, cell_h;
     RECT grid;                           /* the area the button grid got     */
-    int  row_first;                      /* body slot of the first stacked
-                                          * row widget; -1 when there is none*/
+    int  row_first;
     const SEGUI_PROFILE *prof;
 } SEGUI_LAYOUT;
 
@@ -320,9 +262,7 @@ SEGUI_CTRL  *segui_add_toggle(SEGUI_APP *app, int tab, const char *caption,
                               BOOL init,
                               void (*cb)(SEGUI_APP *, SEGUI_CTRL *));
 SEGUI_CTRL  *segui_add_label(SEGUI_APP *app, int tab, const char *caption);
-/* A list or chat widget owns the body segment: the grid maths steps aside for
- * it, which is why a phone screen needs exactly one of these per tab.  The
- * `rows` / `msgs` table is caller-owned static data and is never copied. */
+
 SEGUI_CTRL  *segui_add_list(SEGUI_APP *app, int tab, SEGUI_ROW *rows, int n_row);
 SEGUI_CTRL  *segui_add_chat(SEGUI_APP *app, int tab, SEGUI_MSG *msgs, int n_msg,
                             const char *peer);
@@ -338,9 +278,6 @@ void         segui_set_status(SEGUI_APP *app, const char *clock,
 void         segui_set_str(char *dst, int cap, const char *src);
 void         segui_set_peer(SEGUI_APP *app, SEGUI_CTRL *chat, const char *peer);
 
-/* ── Layout: resolve the screen budget into segment rectangles and give every
- * widget in the active tab its share of the body segment.  Call after the
- * widget set changes or the device is resized; it is pure and idempotent. ── */
 void segui_layout(SEGUI_APP *app, GDEV *dev);
 
 /* ── Painting ── */
@@ -349,8 +286,6 @@ void segui_paint_segment(SEGUI_APP *app, GDEV *dev, SEG_ID id);
 void segui_paint_tabbar(SEGUI_APP *app, GDEV *dev);
 void segui_paint_body(SEGUI_APP *app, GDEV *dev);
 
-/* Individual widget draws are public so an application can compose a screen
- * SegUI has no segment name for. */
 void segui_draw_button(GDEV *dev, const RECT *r, const SEGUI_CTRL *c,
                        const SEGUI_THEME *th, BOOL focused);
 void segui_draw_check(GDEV *dev, const RECT *r, const SEGUI_CTRL *c,
@@ -377,9 +312,6 @@ void        segui_activate(SEGUI_APP *app, SEGUI_CTRL *c);
 int         segui_select_tab(SEGUI_APP *app, int index); /* wraps; -1 = no tab*/
 void        segui_softkey(SEGUI_APP *app, int key);    /* 0 left, 1 mid, 2 right */
 BOOL        segui_event(SEGUI_APP *app, GDEV *dev, const EVT *ev);
-/* Returns TRUE when the event changed visible state.  The caller repaints:
- * SegUI never touches an event queue or a timer, so it composites into any
- * host loop (POSIX/SDL, FOMA keypad, PS2, an appliance front panel). */
 
 /* ── Introspection for tests and headless capture ── */
 const char *segui_segment_name(SEG_ID id);

@@ -1,28 +1,3 @@
-/*
- * B-TRON Retro OS — BCM283x DWC2 USB 2.0 Host Controller & HID Driver
- *
- * Cleanroom implementation for Raspberry Pi 2B (BCM2836) under QEMU.
- *
- * QEMU raspi2b specifics:
- *   Peripheral base:  0x20000000  (BCM2835 map — QEMU raspi2b uses BCM2835 periph)
- *   DWC2 OTG base:    0x20980000
- *   USB-kbd → addr 1, USB-mouse → addr 2 after enumeration
- *
- * Enumeration (USB 2.0 §9 + HID §7.2, Boot Protocol):
- *   SET_ADDRESS → SET_CONFIGURATION → SET_PROTOCOL(0) → SET_IDLE(0)
- *
- * Key correctness points (all were bugs in previous versions):
- *   1. HCINTMSK(0) must be set before channel 0 is used — QEMU only updates
- *      HCINT when the matching HCINTMSK bit is enabled.
- *   2. Timeouts must be small (fail-fast) — a TIMEOUT=500000 outer loop
- *      with 100000 inner loop = 50 billion iterations = multi-minute hang.
- *   3. GRXFSIZ / GNPTXFSIZ / HPTXFSIZ must be programmed before DMA transfers.
- *   4. GAHBCFG needs burst length (INCR4) alongside DMA enable.
- *   5. GINTMSK SOF bit must be set — QEMU's DWC2 model advances the frame
- *      counter only when SOF interrupts are enabled, and interrupt-endpoint
- *      channels are scheduled on frame boundaries.
- */
-
 #include <drivers/broadcom/dwc2.h>
 #include <drivers/broadcom/usb_audio_uac1.h>
 #include <btron/event.h>
@@ -55,17 +30,6 @@ static inline void delay_cycles(volatile int n) {
     while (n-- > 0) { __asm__ volatile("nop"); }
 }
 
-/* Wall-clock settle waits.
- *
- * These were delay_cycles() loops whose sizes were chosen as "about 2 ms" at
- * the speed the kernel actually ran at back then -- with the MMU off, so every
- * iteration of the volatile counter reloaded from uncached RAM.  Once the
- * caches were enabled the same loop became several times shorter, and the USB
- * reset, power-on and SET_ADDRESS recovery windows expired before the device
- * had finished what the previous request told it to do.
- * The BCM283x system timer counts at a true 1 MHz independently of CPU clock
- * and cache state, so express the settles against it and leave delay_cycles()
- * to the register-poll loops, where only a lower bound on cycles matters. */
 #ifdef __aarch64__
 extern uintptr_t g_mmio_base;
 static inline uint32_t systimer_clo(void) {
@@ -82,9 +46,6 @@ static inline uint32_t systimer_clo(void) {
 static inline void delay_us(uint32_t us) { delay_cycles((int)(us * 10u)); }
 #endif
 
-/* ─────────────────────────────────────────────
- * DWC2 channel interrupt bits
- * ───────────────────────────────────────────── */
 #define HCINT_XFRC   (1u << 0)
 #define HCINT_CHH    (1u << 1)
 #define HCINT_STALL  (1u << 3)
@@ -99,16 +60,9 @@ static inline void delay_us(uint32_t us) { delay_cycles((int)(us * 10u)); }
 #define PID_DATA1    2u
 #define PID_SETUP    3u
 
-/* ─────────────────────────────────────────────
- * Timeouts — kept small so boot never hangs
- * At ~100 MMIO reads/s in QEMU, 10000 = ~0.1ms
- * ───────────────────────────────────────────── */
 #define POLL_TIMEOUT       10000   /* inner poll loop per channel op  */
 #define STATUS_RETRIES       100   /* max NAK retries on STATUS phase */
 
-/* ─────────────────────────────────────────────
- * Driver state
- * ───────────────────────────────────────────── */
 static bool     g_dwc2_initialized  = false;
 static bool     g_kbd_attached      = false;
 static bool     g_mouse_attached    = false;
@@ -118,18 +72,6 @@ static uint8_t  g_last_mouse_btns   = 0;
 static uint8_t  g_kbd_addr          = 1;
 static uint8_t  g_mouse_addr        = 2;
 
-/* DMA buffers — 16-byte aligned.
- *
- * These four are the only objects in the tree a bus master writes directly:
- * their addresses go into DWC2_HCDMA with GAHBCFG.DMAEn=1, so the controller
- * reads and writes them without touching the CPU caches.  On AArch64 they are
- * therefore placed in the non-cacheable MAIR attr2 window by the .nocache
- * output section of link.ld (see btron/arm64_mem.h); as ordinary .bss objects
- * they are write-back, which made the setup packet never reach the device and
- * the interrupt-IN reports never reach the driver once the MMU was enabled --
- * keyboard and mouse went dead while everything else kept working.  QEMU shows
- * nothing here: TCG has no caches, so cacheable and non-cacheable are the same
- * RAM.  volatile because hardware, not the compiler, owns their contents. */
 #if defined(__aarch64__)
 #define DWC2_DMA_BUF __attribute__((section(".btron.nocache"), aligned(16)))
 #else
@@ -146,14 +88,9 @@ static uint32_t g_mouse_pid = PID_DATA0;
 static bool g_kbd_chan_active   = false;
 static bool g_mouse_chan_active = false;
 
-/* Setup packet + scratch buffer for control transfers — same rule as above:
- * both are read by the controller out of RAM. */
 static volatile usb_setup_packet_t g_setup_buf  DWC2_DMA_BUF;
 static volatile uint8_t            g_ctrl_data[64] DWC2_DMA_BUF;
 
-/* QEMU usb-audio plays one 192-byte packet per millisecond and keeps
- * only a short streambuf. Samples wait here, and one packet is handed
- * to the host each millisecond so that buffer never overflows. */
 #define AUDIO_PKT_FRAMES 48u
 #define AUDIO_RING_PKTS  96u
 #define AUDIO_HOST_SLACK 40u
@@ -175,9 +112,6 @@ static uint32_t g_audio_clock_us;
 static uint32_t g_audio_host_pkts;
 static uint32_t g_audio_host_us0;
 
-/* ─────────────────────────────────────────────
- * dwc2_chan_halt — safely disable a channel
- * ───────────────────────────────────────────── */
 static void dwc2_chan_halt(int ch)
 {
     uint32_t hcchar = dwc2_read(DWC2_HCCHAR(ch));
@@ -190,14 +124,6 @@ static void dwc2_chan_halt(int ch)
     dwc2_write(DWC2_HCINT(ch), HCINT_ALL);
 }
 
-/* ─────────────────────────────────────────────
- * dwc2_ctrl_out — send a USB control transfer
- *
- * Sends SETUP + zero-length STATUS IN (no data phase).
- * Used for SET_ADDRESS, SET_CONFIGURATION, SET_PROTOCOL, SET_IDLE.
- *
- * Returns 0 on success, -1 on error/timeout.
- * ───────────────────────────────────────────── */
 static int dwc2_ctrl_out(uint8_t dev_addr,
                          uint8_t bmRequestType,
                          uint8_t bRequest,
@@ -288,9 +214,6 @@ static int dwc2_ctrl_out(uint8_t dev_addr,
     return 0; /* treat timeout as non-fatal for QEMU compatibility */
 }
 
-/* ─────────────────────────────────────────────
- * Enumerate one HID device (Boot Protocol)
- * ───────────────────────────────────────────── */
 static int dwc2_enumerate_hid(uint8_t dev_addr, uint8_t iface)
 {
     int r;
@@ -327,9 +250,6 @@ static int dwc2_enumerate_hid(uint8_t dev_addr, uint8_t iface)
     return 0;
 }
 
-/* ─────────────────────────────────────────────
- * Queue Interrupt IN for keyboard (ch1) / mouse (ch2)
- * ───────────────────────────────────────────── */
 static void dwc2_queue_kbd_in(void)
 {
     dwc2_write(DWC2_HCINT(1),    HCINT_ALL);
@@ -356,11 +276,6 @@ static void dwc2_queue_mouse_in(void)
     g_mouse_chan_active = true;
 }
 
-/* ─────────────────────────────────────────────
- * Control IN (SETUP + DATA IN + STATUS OUT)
- * Used to read hub port status and the DAC descriptors.
- * EP0 packets stay 8 bytes so a 64-byte EP0 still answers.
- * ───────────────────────────────────────────── */
 static int dwc2_ep0_wait(void)
 {
     for (int i = 0; i < POLL_TIMEOUT; i++) {
@@ -713,17 +628,12 @@ static int dwc2_enumerate_dac(void)
     return 0;
 }
 
-/* ─────────────────────────────────────────────
- * dwc2_init — full host controller + device init
- * ───────────────────────────────────────────── */
 int dwc2_init(void)
 {
 #if defined(__aarch64__)
     extern int g_use_xhci;
     if (g_use_xhci) {
-        /* BCM2711 / Pi 4 / Pi 400 with physical PCIe VL805 active:
-         * USB keyboard and mouse are handled by xHCI driver over PCIe.
-         */
+
         uart_puts("[DWC2] xHCI/PCIe active: DWC2 disabled (uses xHCI/PCIe).\n");
         return 0;
     }
@@ -760,10 +670,6 @@ int dwc2_init(void)
     dwc2_write(DWC2_GUSBCFG, usbcfg);
     delay_us(2000);      /* wait for mode switch */
 
-    /* ── 3. Configure RX/TX FIFOs (required before any DMA transfer) ──
-     *  GRXFSIZ:    256 DWORDs = 1024 bytes  (receive FIFO)
-     *  GNPTXFSIZ:  start=0x100, depth=0x100 (non-periodic = control/bulk)
-     *  HPTXFSIZ:   start=0x200, depth=0x100 (periodic = interrupt/iso)  */
     dwc2_write(DWC2_GRXFSIZ,   0x0100u);
     dwc2_write(DWC2_GNPTXFSIZ, (0x0100u << 16) | 0x0100u);
     dwc2_write(DWC2_HPTXFSIZ,  (0x0100u << 16) | 0x0200u);
@@ -774,9 +680,6 @@ int dwc2_init(void)
                (2u << 1) |   /* HBSTLEN = INCR4 */
                (1u << 0));   /* GlblIntrMsk = enable */
 
-    /* ── 5. GINTMSK: enable host port + channel + SOF interrupts ──
-     *  SOF (bit2) is required so QEMU's DWC2 model advances the
-     *  internal frame counter and schedules periodic (interrupt) EPs */
     dwc2_write(DWC2_GINTMSK,
                (1u << 2)  |  /* SOF */
                (1u << 24) |  /* HPRTINT */
@@ -826,7 +729,7 @@ int dwc2_init(void)
         delay_us(500);
 
         /* Test if device 1 is a USB Hub by sending SET_FEATURE(PORT_POWER, port=1) */
-        /* bmRequestType=0x23 (Class, Other/Port), bRequest=3 (SET_FEATURE), wValue=8 (PORT_POWER), wIndex=1 */
+
         int is_hub = (dwc2_ctrl_out(1, 0x23, 3, 8, 1, 0) == 0);
 
         if (is_hub) {
@@ -865,8 +768,6 @@ int dwc2_init(void)
                 g_mouse_addr = 3;
             }
 
-            /* Third hub port is the external DAC. run-yoko4 plugs QEMU
-             * usb-audio there, after the keyboard and the mouse. */
             if (dwc2_port_connected(3)) dwc2_enumerate_dac();
         } else {
             /* Direct device (no hub attached) */
@@ -898,9 +799,6 @@ bool dwc2_has_devices(void)
     return g_dwc2_initialized && (g_kbd_attached || g_mouse_attached);
 }
 
-/* ─────────────────────────────────────────────
- * USB HID Boot-Protocol → B-TRON key translation
- * ───────────────────────────────────────────── */
 uint32_t dwc2_usb_to_btron_key(uint8_t scancode, uint8_t modifiers)
 {
     bool shift = (modifiers & 0x22u) != 0;
@@ -961,9 +859,6 @@ uint32_t dwc2_usb_to_btron_key(uint8_t scancode, uint8_t modifiers)
     return 0;
 }
 
-/* ─────────────────────────────────────────────
- * dwc2_poll_keyboard — returns 1 on new event
- * ───────────────────────────────────────────── */
 int dwc2_poll_keyboard(usb_kbd_report_t *report)
 {
     if (!g_dwc2_initialized || !report) return -1;
@@ -1000,9 +895,6 @@ int dwc2_poll_keyboard(usb_kbd_report_t *report)
     return 0;
 }
 
-/* ─────────────────────────────────────────────
- * dwc2_poll_mouse — returns 1 on new event
- * ───────────────────────────────────────────── */
 int dwc2_poll_mouse(usb_mouse_report_t *report)
 {
     if (!g_dwc2_initialized || !report) return -1;

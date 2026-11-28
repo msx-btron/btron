@@ -1,11 +1,3 @@
-/*
- * ps2_iso9660.c — ISO9660 path finder
- *
- * Specification-derived (ECMA-119).  No vendor code.
- *
- * Copyright 2026 Synrc Research Center. MIT License.
- */
-
 #include "ps2_iso9660.h"
 #include <string.h>
 
@@ -23,7 +15,6 @@ static unsigned char up(unsigned char c)
     return c;
 }
 
-/* ISO name `iso[0..nlen)` equals `want`, ignoring `;version`. */
 static int names_eq(const char *iso, int nlen, const char *want)
 {
     int i = 0;

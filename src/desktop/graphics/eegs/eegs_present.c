@@ -1,20 +1,3 @@
-/*
- * eegs_present.c — Staged GIF stream management and asynchronous DMA presentation
- *
- * Implements the deferred DMA staging buffer and presentation pipeline for PS2 GS.
- * See eegs_present.h for architectural invariants and ordering rules.
- *
- * Buffer Capacity & Sizing Principles:
- * 1. Staging Buffer Capacity (EEGS_STAGE_QW_CAP = 65,536 quadwords = 1 MiB):
- *    Sized to comfortably accommodate complex frames (such as multi-window desktops
- *    and multi-segment animated wave ribbons) with generous headroom in main RAM.
- * 2. Group Limits (EEGS_MAX_GROUPS = 256):
- *    Bounded so that an entire frame of GIF packet descriptors fits within the
- *    hardware GIF DMA ring buffer (`ps2_gif_ring`).
- *
- * Copyright 2026 Synrc Research Center. MIT License.
- */
-
 #include "eegs_present.h"
 
 #include "backend_eegs.h"
@@ -29,20 +12,13 @@
 #define EEGS_STAGE_QW_CAP 65536u
 #define EEGS_MAX_GROUPS 256u
 
-/*
- * Compile-time invariant: the GIF ring buffer capacity must strictly exceed
- * the maximum allowable groups per frame plus one environment packet.
- * Tested via negative array size under C99.
- */
 typedef char eegs_ring_holds_a_frame[
     (PS2_GIF_RING_CAP > EEGS_MAX_GROUPS + 1u) ? 1 : -1];
 
-/* Staged GIF packet buffer: aligned to 16-byte quadword boundaries for DMAC access */
 static uint64_t s_stage[EEGS_STAGE_QW_CAP * 2u] __attribute__((aligned(16)));
 static uint32_t s_group_qwc[EEGS_MAX_GROUPS];
 static uint32_t s_groups, s_used;
 
-/* Running word offsets for diagnostic inspection of recently dispatched groups */
 #define EEGS_PEEK_GROUPS 8u
 static uint32_t s_peek_off[EEGS_PEEK_GROUPS];
 static uint32_t s_peek_qwc[EEGS_PEEK_GROUPS];
@@ -52,28 +28,6 @@ static uint32_t s_dropped;
 
 static eegs_present_stats s_stats;
 
-/* ── Inter-Frame Invariance Instrument (`PS2_IDENT=1`) ───────────────────────
- *
- * To determine whether successive frames submit identical geometry, rigid translations,
- * or dynamically deformed meshes, this diagnostic instrument computes per-group and
- * per-register 64-bit FNV-1a hashes:
- *
- * 1. Arithmetic Efficiency:
- *    Uses two parallel 32-bit FNV-1a hashes folded over 64-bit words, requiring only
- *    32-bit integer multiplications. This avoids expensive 64-bit software multiplication
- *    emulation on the 32-bit MIPS o32 ABI.
- *
- * 2. Positional Matching:
- *    Groups are compared by index between frame N and frame N-1. If groups match bit-for-bit,
- *    `same_groups` increments. If a mesh count shifts, `tail_groups` records the divergence.
- *
- * 3. Register Lane Analysis:
- *    In REGLIST vertex packets, registers are mapped by the GIF tag's REGS list:
- *      - XYZ2 lane: tests geometric coordinate invariance.
- *      - Shape lane: tests delta between consecutive vertices, detecting rigid translations.
- *      - RGBAQ lane: tests colour invariance.
- *      - ST lane: tests texture coordinate invariance.
- */
 #ifndef BTRON_PS2_GS_IDENT
 #define BTRON_PS2_GS_IDENT 0
 #endif
@@ -97,16 +51,11 @@ static eegs_present_stats s_stats;
 #define ID_VERTEX 1u
 #define ID_AD 2u
 
-/* Distinct, nonzero seeds, one per lane: a lane that folded nothing and a lane whose words happened
- * to hash to another lane's value are then both impossible readings, and the kind column is the
- * only thing the lane comparison trusts for "this group has this register at all". */
 #define ID_SEED_RGB 0x9E3779B9u
 #define ID_SEED_ST  0x85EBCA77u
 #define ID_SEED_XYZ 0xC2B2AE3Du
 #define ID_SEED_SHAPE 0x165667B1u
 
-/* {fnv lane a, lane b, qwc, rgb, st, xyz, shape, kind}, one row per staged group, kept for both the
- * frame being built and the last frame that was presented. */
 static uint32_t s_ident_cur[EEGS_MAX_GROUPS][ID_N];
 static uint32_t s_ident_prev[EEGS_MAX_GROUPS][ID_N];
 static uint32_t s_ident_prev_groups;
@@ -119,16 +68,11 @@ static void ident_fold(uint32_t *ha, uint32_t *hb, uint64_t w)
     *hb = (*hb + (uint32_t)(w >> 32)) * 2246822519u;
 }
 
-/* One register lane's hash: a 32-bit FNV-1a step, one multiply per folded word, and a seed per lane
- * so a lane of three vertices cannot read as an empty one. */
 static void ident_fold1(uint32_t *h, uint64_t w)
 {
     *h = (*h ^ (uint32_t)w) * 16777619u;
 }
 
-/* A group index written as decimal into `s_ident_at`, with no libc in this TU: the present formats
- * nothing today, and pulling snprintf in for one bench column would put a printf back into a unit
- * the shipped image links. */
 static char s_ident_at[4u * IDENT_AT_MAX + 8u];
 static uint32_t s_ident_at_len;
 
@@ -163,10 +107,6 @@ uint32_t eegs_present_groups_sent(void)
     return s_peek_n;
 }
 
-/*
- * Reads raw GIF quadwords from staged group `group` for diagnostic validation.
- * Offsets and lengths mirror the packets actually committed to the DMA ring buffer.
- */
 uint32_t eegs_present_group_peek(uint32_t group, uint64_t *out, uint32_t max_u64)
 {
     uint32_t i, n;
@@ -180,10 +120,7 @@ uint32_t eegs_present_group_peek(uint32_t group, uint64_t *out, uint32_t max_u64
 }
 
 #if BTRON_PS2_GS_IDENT
-/* Compare this frame's staged groups against the last presented frame's, index for index, and
- * carry this frame's tuples forward.  Called once per presented frame, from the stats block, so
- * the numbers on the row describe the stream that actually went on the bus -- and so a frame that
- * staged nothing never consumes a predecessor it did not replace. */
+
 static void ident_report(uint32_t groups)
 {
     uint32_t i, shown = 0u, more;
@@ -199,9 +136,7 @@ static void ident_report(uint32_t groups)
     s_stats.tail_groups = s_stats.tail_qw = 0u;
     s_stats.diff_first = s_stats.diff_last = s_stats.diff_more = 0u;
     s_stats.ident_xyz = s_stats.ident_rgb = s_stats.ident_st = s_stats.ident_shape = 0u;
-    /* `v=` is the frame's OWN vertex-group count, staged or dropped, taken from the sink rather than
-     * from the aligned prefix: `g=` minus `v=` is the AD groups, and a lane count against `v=` is the
-     * arithmetic that says how many of this frame's meshes kept that field. */
+
     s_stats.ident_vertex_groups = s_ident_vertex;
 
     for (i = 0u; i < n; i++) {
@@ -209,8 +144,6 @@ static void ident_report(uint32_t groups)
                          (s_ident_cur[i][ID_B] == s_ident_prev[i][ID_B]) &&
                          (s_ident_cur[i][ID_QW] == s_ident_prev[i][ID_QW]);
 
-        /* The register lanes, over the aligned prefix and only where BOTH frames' group at this
-         * index is a vertex group: an AD group has no XYZ2 quadword to be invariant about. */
         if (s_ident_cur[i][ID_KIND] == ID_VERTEX &&
             s_ident_prev[i][ID_KIND] == ID_VERTEX) {
             if (s_ident_cur[i][ID_XYZ] == s_ident_prev[i][ID_XYZ]) s_stats.ident_xyz++;
@@ -234,9 +167,6 @@ static void ident_report(uint32_t groups)
         }
     }
 
-    /* The groups only one frame has, on both sides and in the same column: a frame that gained a
-     * texture switch and one that lost a group are the same reading -- a span that cannot be
-     * replayed where it sits. */
     for (i = n; i < groups; i++) {
         s_stats.tail_groups++;
         s_stats.tail_qw += s_ident_cur[i][ID_QW];
@@ -272,9 +202,6 @@ const char *eegs_present_ident_at(void)
 }
 #endif /* BTRON_PS2_GS_IDENT */
 
-/* The recorder's sink, called from inside the application's paint callback.  It copies: the
- * recorder reuses its own buffer for the next group the moment this returns, so a sink that
- * merely remembered a pointer would be pointing at the following group by present time. */
 static void eegs_stage_sink(void *user, const uint64_t *qw, uint32_t qwc)
 {
     uint32_t i;
@@ -283,18 +210,7 @@ static void eegs_stage_sink(void *user, const uint64_t *qw, uint32_t qwc)
     uint32_t lrgb = ID_SEED_RGB, lst = ID_SEED_ST, lxyz = ID_SEED_XYZ;
     uint32_t lshape = ID_SEED_SHAPE;
     uint32_t px = 0u, py = 0u, pz = 0u, first = 1u;
-    /* The group's kind comes out of its own tag, because the sink is handed words and nothing else:
-     * a vertex group packs a multi-register REGS list and an AD group names one register and does
-     * not, so NREG is bits [63:60] of the tag's low half while FLG is [59:58], and the pair of them
-     * is the whole test.  Both fields are read because the lane mapping below is only true of a
-     * packed list: NREG alone would let a group that names three registers in three separate
-     * quadwords -- the shape LANE 19 rung 5 retired -- fold its XYZ2 lane out of what is actually its
-     * ST.  The register count itself is not compared against anything here, because since rung 12f
-     * the recorder's two lists are two and three wide and the mapping reads the count back off the
-     * tag.  Anything else folds no lane.  The report side re-checks this column, so the gate here is
-     * the redundant half of the pair -- measured, deleting it loses no check -- and it stays because
-     * folding words a group does not have is worse to reason about than folding nothing and letting
-     * one column say why. */
+
     const uint32_t nreg = (uint32_t)(qw[0] >> 60) & 0xFu;
     const uint32_t flg  = (uint32_t)(qw[0] >> 58) & 3u;
     uint32_t kind = 0u;
@@ -310,15 +226,11 @@ static void eegs_stage_sink(void *user, const uint64_t *qw, uint32_t qwc)
         return;
     }
 
-    /* Word by word rather than through a memmove: this file is compiled into the host gate as
-     * well as the image, and a copy loop has one implementation instead of two. */
     for (i = 0; i < 2u * qwc; i++) {
         s_stage[2u * s_used + i] = qw[i];
 #if BTRON_PS2_GS_IDENT
         ident_fold(&ha, &hb, qw[i]);
-        /* The tag occupies one quadword (header in low 64 bits, REGS list in high 64 bits).
-         * Vertex data begins at quadword offset 2, packed densely in REGLIST order.
-         * The loop dispatches by the active register nibble defined in the GIF tag. */
+
         if (kind == ID_VERTEX && i >= 2u) {
             const uint32_t reg = (i - 2u) % nreg;
             const uint32_t nib = (uint32_t)((qw[1u] >> (4u * reg)) & 0xFu);
@@ -328,11 +240,7 @@ static void eegs_stage_sink(void *user, const uint64_t *qw, uint32_t qwc)
             case GS_NIB_ST:    ident_fold1(&lst,  qw[i]); break;
             case GS_NIB_XYZ2:
                 ident_fold1(&lxyz, qw[i]);
-                /*
-                 * Shape invariance analysis: folds the difference between consecutive vertices
-                 * (X, Y, Z coordinates). Translations preserve vertex deltas, allowing the instrument
-                 * to distinguish rigid translations from mesh deformations.
-                 */
+
                 {
                     const uint64_t w = qw[i];
                     const uint32_t x = (uint32_t)(w & 0xFFFFu);
@@ -354,8 +262,7 @@ static void eegs_stage_sink(void *user, const uint64_t *qw, uint32_t qwc)
 #endif
     }
 #if BTRON_PS2_GS_IDENT
-    /* The tag PRIM and the REGS list are inside those words, so a group that changed its primitive
-     * type or its loop count without changing a coordinate hashes differently on its own. */
+
     ha = (ha ^ qwc) * 16777619u;
     s_ident_cur[s_groups][ID_A] = ha;
     s_ident_cur[s_groups][ID_B] = hb;
@@ -377,13 +284,7 @@ static uint32_t s_saved_used;
 
 void eegs_present_begin(void)
 {
-    /*
-     * Asynchronous DMA Reaping:
-     * Reaping completed GIF transfers occurs lazily at the start of the next frame's
-     * staging rather than blocking synchronously at the end of send().
-     * This allows the EE CPU to proceed with compositing while the Graphics Synthesizer
-     * drains the prior frame's DMA bursts asynchronously in the background.
-     */
+
     (void)ps2_gif_reap();
 
     s_groups = 0u;
@@ -397,7 +298,7 @@ void eegs_present_begin(void)
 
 void eegs_present_end(void)
 {
-    /* Finalizes the active group. No DMA is initiated until after canvas compositing. */
+
     eegs_frame_end();
 }
 
@@ -436,20 +337,12 @@ int eegs_present_send(const RECT *client)
         env.zbuf_psm     = GS_PSMZ16;
         env.zbuf_zmsk    = 0u;
     } else {
-        /* The depth buffer this port never uses.  TEST.ZTEN is clear and ZMSK is set, so the GS
-         * neither reads nor writes these bytes; what it does need is a register that names a page no
-         * other allocation owns, and the top page of VRAM is that page -- the texture cursor starts
-         * above the canvas and grows *up* from there, so it reaches page 511 only after it has taken
-         * every other byte in the chip. */
+
         env.zbuf_byte    = GS_VRAM_BYTES - GS_PAGE_FRAME;
         env.zbuf_psm     = GS_PSMZ32;
         env.zbuf_zmsk    = 1u;
     }
 
-    /* The window's client rect, in both of the units the two registers want: XYOFFSET is the page
-     * origin the vertices are relative to, so the app's (0,0) lands on the client's top-left, and
-     * SCISSOR is in plain screen pixels and bounds the primitive to the same rect.  Exclusive
-     * edges become inclusive ones here because that is what the field means. */
     {
         int32_t cx0 = client->left   < 0 ? 0 : client->left;
         int32_t cy0 = client->top    < 0 ? 0 : client->top;
@@ -470,16 +363,11 @@ int eegs_present_send(const RECT *client)
         /* ZTEN=1 (Z test enable), ZTMETH=2 (GREATER_EQUAL) */
         env.reg_test  = gs_pack_test(0u, 0u, 0u, 0u, 0u, 0u, 1u, 2u);
     } else {
-        /* No test of any kind: a 2D UI's order is its draw order, and an alpha test would throw away
-         * fragments the software path drew. */
+
         env.reg_test  = 0u;
     }
     env.reg_alpha = gs_pack_alpha(GS_BLEND_CS, GS_BLEND_CD, GS_ALPHA_AS, GS_BLEND_CD, 0u);
 
-    /* The texture trio is zero here because this port never has one texture per frame: the XMB
-     * binds an icon sheet and a font sheet, and backend_eegs.c's eegs_texture() writes the three
-     * registers between the vertex groups.  What has to be true before the first vertex is that
-     * TME is off for an untextured primitive, and that is PRIM's field, not this one's. */
     env.reg_clamp = 0u;
     env.reg_tex0  = 0u;
     env.reg_tex1  = 0u;
@@ -493,16 +381,12 @@ int eegs_present_send(const RECT *client)
 #endif
 
     if (eegs_depth_test_active()) {
-        /* Emit a color-masked (FMSK=0xFFFFFFFF) sprite clear of the entire screen to Z=0 so the
-         * hardware depth buffer is clean before rendering this frame's 3D primitives. */
+
         static uint64_t clr_pkt[18] __attribute__((aligned(16)));
         uint64_t *cp = (uint64_t *)UNCACHED(clr_pkt);
         uint32_t zba = 0u, fba = 0u;
         (void)gs_vram_fba(env.zbuf_byte, &zba);
-        /* The frame side of the same two conversions the environment packet made a few lines above,
-         * from the same env: this clear runs between the environment and the primitives, and a FRAME
-         * here that described a different page than the draws following it would mask the wrong
-         * bytes -- the reason the words come from env and not from another copy of the literals. */
+
         (void)gs_vram_fba(env.frame_byte, &fba);
 
         *cp++ = gs_pack_giftag(8u, 1u, 0u, 0u, GS_FLG_PACKED, 1u);
@@ -537,18 +421,7 @@ int eegs_present_send(const RECT *client)
     }
 
     if (eegs_is_dual_context()) {
-        /*
-         * Dual Hardware Drawing Contexts (GS Context 1 & Context 2):
-         *
-         * The GS provides two concurrent drawing contexts selectable via PRIM.CTXT:
-         *   - Context 1 (CTXT=0): Standard source-over alpha blending
-         *     Equation: (Cs - Cd) * As >> 7 + Cd
-         *   - Context 2 (CTXT=1): Additive destination brighten blending
-         *     Equation: (Cd - 0) * As >> 7 + Cd  (i.e. Cd * (1 + As/128))
-         *
-         * Context 2 duplicates all geometric transformation, scissoring, and framebuffer
-         * state from Context 1, differing exclusively in its programmed ALPHA blending equation.
-         */
+
         gs_draw_env env2 = env;
         env2.reg_alpha = gs_pack_alpha(GS_BLEND_CD, GS_BLEND_ZERO, GS_ALPHA_AS, GS_BLEND_CD, 0u);
         if (ps2_gs_draw_dual_env_apply(&env, &env2) != 0) return -1;
@@ -556,12 +429,6 @@ int eegs_present_send(const RECT *client)
         if (ps2_gs_draw_env_apply(&env) != 0) return -1;
     }
 
-    /*
-     * Dispatch Staged Packets to GIF Ring Buffer:
-     *
-     * Packets are posted asynchronously to the ring FIFO. Because the buffer descriptors
-     * reference the staging array, the memory remains valid until the next frame's reap.
-     */
     off = 0u;
     qw_sent = 0u;
     posted = 0u;
@@ -604,12 +471,7 @@ int eegs_present_send(const RECT *client)
     s_stats.big_c1 = eegs_big_c1();
     s_stats.big_c2 = eegs_big_c2();
     s_stats.big_smooth = eegs_big_smooth();
-    /* LANE 12f rung (ii): retained meshes drawn as one strip, and meshes that asked and were
-     * refused.  The two are read together -- `slow=` climbing on a fixed-size window says the gate
-     * is turning work away that used to be fast, and `batch=` beside a sheet with an edge missing
-     * says the GS's clip window is not taking the overhang the batch relied on.  `why=` names the
-     * last refusal, and `over=` counts the batched points outside the rect that SCISSOR is being
-     * asked to cut. */
+
     s_stats.grid_batch = eegs_grid_batch();
     s_stats.grid_slow = eegs_grid_slow();
     s_stats.grid_why = eegs_grid_why();
@@ -618,11 +480,6 @@ int eegs_present_send(const RECT *client)
     ident_report(s_groups);
 #endif
 
-    /* Whether this stream plates the rect it is scissored to, which is the condition the window
-     * walk checks before it lets a layer's own body go unfilled in the canvas.  The clip's right
-     * and bottom edges are exclusive in `client` and inclusive in the span, so the comparison is
-     * against w-1 and h-1; `has_bbox` stays clear when the frame drew no vertex group at all,
-     * which is a layer that painted nothing and therefore plates nothing. */
     {
         int32_t l = 0, t = 0, r = -1, b = -1;
         s_stats.has_bbox = (uint32_t)(gs_rec_bbox_first(&l, &t, &r, &b) == 0);
@@ -635,9 +492,6 @@ int eegs_present_send(const RECT *client)
                                           b >= (int32_t)s_stats.clip_h - 1);
     }
 
-    /* The frame is over: the next begin() starts a fresh stage, and a group that was sent is never
-     * sent twice.  `sent` is the groups the ring ACCEPTED, not the groups the stage holds, so a
-     * refusal shows up as the shorter frame it is wherever this return value is read. */
     if (posted > 0u && s_dropped == 0u) {
         s_saved_groups = posted;
         s_saved_used   = qw_sent;

@@ -3,49 +3,6 @@
 
 #include <stddef.h>
 
-/* Non-overlapping, like ISO C memcpy. Overlap is undefined.
-   memset converts c to unsigned char. memcmp compares unsigned bytes.
-   Every routine returns dst (memcpy/memset) or the usual <0/0/>0 (memcmp).
-
-   Tiers (pick one at compile time, or probe once):
-     scalar     portable C99, word-at-a-time
-     i386       80386 REP MOVSD/STOSD (best general RAM copy on 386/486)
-     pc98       same RAM path, plus 16-bit VRAM path (MOVSW/STOSW)
-     pc98 real  .code16 helpers, BIOS register convention, not the ELF ABI
-     mmx        Pentium MMX movq, EMMS on every exit that touched MMX
-     sse        i386 XMM movups/movaps (Pentium III; no SSE2 integer ops)
-     sse2       x86-64, 16-byte, dest-aligned movdqa
-     avx        x86-64, 32-byte, AVX1, vzeroupper on every return
-     avx2       x86-64, 32-byte, vzeroupper on every return
-     avx512     x86-64, 64-byte ZMM, AVX-512F+BW; leaves ZMM state dirty
-     neon/sve   AArch64
-     sme        Apple SME2. memcpy, memmove, memset, memcmp.
-                The proved neon memset stays separate.
-     rvv        RV32 or RV64 V, m8 e8 (one object per XLEN).
-                memcpy, memset, memcmp. memmove stays scalar.
-     rv32       RV32 integer. lw/sw only when both pointers are aligned.
-                memcpy, memmove, memset, memcmp. No vector opcodes.
-     rv64       RV64 integer. ld/sd only when both pointers are aligned.
-                memcpy, memmove, memset, memcmp. No vector opcodes.
-                Do not link the rv32 object with the rv64 object.
-     ee         PlayStation 2 R5900. LQ/SQ and the MMI subset.
-                memcpy, memset, memcmp. memmove stays scalar.
-     rcp        Nintendo 64 VR4300. ld/sd, not RSP microcode.
-                memcpy, memset, memcmp. memmove stays scalar.
-     arm1176    ARMv6 ARM state. Pi 1, Pi Zero, CM1. No NEON.
-     a32        AArch32 Advanced SIMD. Pi 2, Pi 3, Zero 2, Pi 4,
-                STM32MP15. Not Pi 5. Not the AArch64 rt_*_neon symbols.
-     m0         ARMv6-M Thumb-1. Cortex-M0, M0+, M1, M23.
-                STM32C0, F0, G0, L0, U0, WB0.
-     m3         ARMv7-M Thumb-2. STM32F1, F2, L1.
-     m4         ARMv7E-M integer. STM32F3, F4, G4, L4, L4+, WB, WL,
-                and the M4 core of H7. DSP is not an ordered memcmp.
-     m7         ARMv7E-M with PLD and a 32-byte copy. STM32F7, H7 M7.
-     m33        ARMv8-M Mainline integer. STM32H5, L5, U5, U3, WBA, C5.
-     m55        ARMv8.1-M Helium. STM32N6.
-                memmove stays scalar on every AArch32 kernel.
-*/
-
 void *rt_memcpy_scalar(void *dst, const void *src, size_t n);
 void *rt_memmove_scalar(void *dst, const void *src, size_t n);
 void *rt_memset_scalar(void *dst, int c, size_t n);

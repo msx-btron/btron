@@ -1,13 +1,3 @@
-/*
- * ps2_fileio.c — Cleanroom IOP FILEIO (RPC 0x80000001)
- *
- * Argument layouts match fileio-common.h / io_common.h.  16 KiB is the
- * IOP FILEIO transfer size; larger reads are chunked.  Unaligned tails
- * arrive in the remnant struct the server DMAs back on RPC_END.
- *
- * Copyright 2026 Synrc Research Center. MIT License.
- */
-
 #include "ps2_fileio.h"
 #include "ps2_sif.h"
 #include "ps2_console.h"
@@ -58,8 +48,7 @@ static struct fio_read_arg    s_rarg     __attribute__((aligned(16)));
 static struct fio_lseek_arg   s_lseek    __attribute__((aligned(16)));
 static int32_t                s_closefd  __attribute__((aligned(16)));
 static struct fio_read_data   s_remnant  __attribute__((aligned(64)));
-/* IOP DMAs into this, then we copy through the uncached alias so the
- * EE dcache cannot keep a stale view of a PACK directory or BSP. */
+
 static uint8_t                s_xfer[PS2_FIO_XFER] __attribute__((aligned(64)));
 
 static int32_t recv_i32(void)
@@ -76,9 +65,7 @@ static void uart_esc_path(const char *tag, const char *path, int fd)
     int i, j = 0;
 
     for (i = 0; path[i] && j < 70; i++) {
-        /* Host UART terminals eat 0x5C (`\Q` → Q), which concatenated
-         * `cdrom0:\QUAKE\DRONE1M1.DEM;1` into QUAKEDRONE1M1.DEM.  Log
-         * the ISO slash so the bytes on the wire stay printable. */
+
         if (path[i] == '\\')
             esc[j++] = '/';
         else
@@ -176,10 +163,10 @@ int ps2_fio_read(int fd, void *buf, int n)
     got = recv_i32();
     if (got > n) got = n;
     if (got > 0) {
-        /* DMA body: uncached alias, never write back s_xfer after IOP. */
+
         uc = (volatile uint8_t *)((uintptr_t)s_xfer | FIO_UNCACHED);
         tkl_memcpy(buf, (const void *)uc, (size_t)got);
-        /* Unaligned head/tail: IOP parked them in the remnant struct. */
+
         u = (struct fio_read_data *)((uintptr_t)&s_remnant | FIO_UNCACHED);
         if (u->size1 && u->dest1) {
             off = (uint8_t *)u->dest1 - s_xfer;
@@ -273,9 +260,7 @@ static int fio_fmt_cdrom(char *dst, size_t cap, const char *rel, int extra_slash
 
 int ps2_fio_open_cdrom(const char *rel)
 {
-    /* CdSearchFileInner requires a leading '\' after cdrom0:.  Slash
-     * paths fail immediately.  Two tries: retail C and SYSTEM.CNF.
-     * Built with memcpy so a 0x5C is never a snprintf format char. */
+
     char path[FIO_PATH_MAX];
     char back[192];
     size_t n;

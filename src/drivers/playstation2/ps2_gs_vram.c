@@ -1,22 +1,9 @@
-/*
- * ps2_gs_vram.c — GS local-memory allocation in the registers' own page units
- *
- * See ps2_gs_vram.h for the two page sizes this keeps straight and why getting them wrong is
- * not a rounding detail: a frame buffer offset is a 9-bit index of 8 KB pages, so the same
- * byte offset the texture path expresses as page 7,808 is page 244 here.
- *
- * Copyright 2026 Synrc Research Center. MIT License.
- */
-
 #include "ps2_gs_vram.h"
-#include "ps2_gs.h"      /* GS_PSM_CT32 / GS_PSM_CT16: the ordinals a canvas format is named by */
+#include "ps2_gs.h"
 
 void gs_vram_init(gs_vram_t *v)
 {
-    /* Above the display, rounded to whole 8 KB pages so the first allocation after it is a legal
-     * FRAME.FBA.  gs_disp_reserve_bytes() is the reservation's size and it is the larger of one
-     * CT32 page and two CT16 pages -- which are the same 244 pages, so a canvas format change moves
-     * no plane. */
+
     v->next = gs_disp_reserve_bytes();
     v->base = v->next;
     v->block_count = 0u;
@@ -56,8 +43,7 @@ int gs_vram_take(gs_vram_t *v, uint32_t bytes, uint32_t *out_byte)
 
 uint32_t gs_vram_tex_bytes(uint32_t w_texels, uint32_t h_texels)
 {
-    /* CT32: four bytes a texel, and the width field is a whole number of 64-texel units, so the
-     * plane the GS addresses is at least as wide as the unit even when the picture is not. */
+
     uint32_t w = (w_texels < 64u) ? 64u : w_texels;
     uint32_t bytes = w * h_texels * 4u;
 
@@ -72,23 +58,6 @@ int gs_vram_take_tex(gs_vram_t *v, uint32_t bytes, uint32_t *out_byte)
 
     span = (bytes + GS_PAGE_TEX_PLANE - 1u) / GS_PAGE_TEX_PLANE * GS_PAGE_TEX_PLANE;
 
-    /* First fit over the spans a freed plane left behind, BEFORE the cursor is asked for new
-     * ground.  This is the half of the release path that `gs_vram_free()` could not do on its
-     * own: it marks a block unused, and only `gs_vram_compact()` ever moves the cursor -- which
-     * it can do for the TRAILING blocks and no other.  So a plane freed in the middle of the
-     * arena left its span counted as taken by every later `gs_vram_left()`, and a registry that
-     * reuses its slot (see gs_tex_register) would hand a new plane a byte range nobody owned.
-     *
-     * Reuse is by whole-block fit, `size >= span`, and the remainder is split into a fresh free
-     * block rather than stranded: the spans here are 16 KiB units and the planes asked for are
-     * 64x64 (one unit) and 512x512 (sixty-four), so a policy that required an exact match would
-     * never reuse the atlas a closed XMB left behind, which is the whole case this rung exists
-     * for.  A split keeps `blocks[]` in offset order, because the remainder starts where this
-     * plane ends and every later block starts above that.
-     *
-     * With the table full there is nowhere to put a remainder, so the block is taken whole and
-     * its tail goes unused until the next compaction -- a wasted span is a budget problem; a
-     * doubled span is a picture of somebody else's texels. */
     for (i = 0u; i < v->block_count; i++) {
         if (v->blocks[i].used || v->blocks[i].size < span) continue;
 
@@ -188,16 +157,11 @@ uint32_t gs_vram_left(const gs_vram_t *v)
     return GS_VRAM_BYTES - v->next;
 }
 
-/* ── Display pages ─────────────────────────────────────────────────────── */
-
 uint32_t gs_disp_bytes_pp(uint32_t psm)
 {
     if (psm == GS_PSM_CT32) return 4u;
     if (psm == GS_PSM_CT16 || psm == GS_PSM_CT16S) return 2u;
 
-    /* PSMCT24 and every other ordinal: 0, meaning "this file cannot lay a page out in it".  A
-     * default of 4 would have made a CT24 dial look supported and written a 3-byte picture into a
-     * page the reader walks 4 bytes at a time. */
     return 0u;
 }
 
@@ -246,17 +210,12 @@ int gs_disp_page(uint32_t index, uint32_t psm, gs_disp_page_t *out)
     p.bytes     = GS_DISP_PX_W * p.rows * p.bytes_pp;
     p.row_bytes = p.fbw * 64u * p.bytes_pp;
 
-    /* Both field units, checked rather than assumed: the page is a whole number of 8 KB pages by
-     * construction, so FBA must take it, and 8192 is a multiple of 256, so TBA must too.  Either
-     * refusal means the layout above is wrong, not the request, so it is a -1 and not a rounding. */
     if (gs_vram_fba(p.byte, &p.fba) != 0) return -1;
     if (gs_vram_tba(p.byte, &p.tba) != 0) return -1;
 
     *out = p;
     return 0;
 }
-
-/* ── The live configuration ────────────────────────────────────────────── */
 
 static gs_disp_page_t s_disp[GS_DISP_PAGES];
 static uint32_t s_disp_psm   = GS_PSM_CT32;
@@ -269,8 +228,7 @@ static void gs_disp_build(void)
 {
     uint32_t i;
     for (i = 0u; i < GS_DISP_PAGES; i++) {
-        /* Cannot fail for a psm gs_disp_page_span() accepted: the reservation is sized from the same
-         * span and gs_disp_page() checks the index against it. */
+
         (void)gs_disp_page(i, s_disp_psm, &s_disp[i]);
     }
     s_disp_built = 1u;
@@ -324,16 +282,11 @@ int gs_disp_set_double(uint32_t on)
         s_disp_drawn = s_disp_shown;
         return 0;
     }
-    /* The second page has to exist before anything can be drawn into it.  It does for CT16, where
-     * two rounded pages are exactly the reservation, and it does not for CT32, where a second
-     * full-width 32-bit page would run under the texture planes: 3,997,696 bytes of display leaves
-     * nothing for the atlas.  Refusing here is what makes "double buffer at 32 bpp" a -1 rather than
-     * a screen whose back page is somebody else's texels. */
+
     if (gs_disp_page((s_disp_shown + 1u) % GS_DISP_PAGES, s_disp_psm, &hidden) != 0) return -1;
 
     s_disp_double = 1u;
-    /* The write target follows immediately: a frame that drew into the page it is showing would be
-     * the flicker this lane exists to remove. */
+
     s_disp_drawn = (s_disp_shown + 1u) % GS_DISP_PAGES;
     return 0;
 }

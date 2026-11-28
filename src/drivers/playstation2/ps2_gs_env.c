@@ -1,14 +1,3 @@
-/*
- * ps2_gs_env.c — build the drawing-environment packet
- *
- * Pure: it fills a caller's buffer and touches no register, so every word it produces can be
- * compared with a hand-derived literal on the host.  Getting it onto the bus is
- * ps2_gs_draw_env_apply() in ps2_gs.c, which is the only place in this path that knows the
- * DMA exists.
- *
- * Copyright 2026 Synrc Research Center. MIT License.
- */
-
 #include "ps2_gs_env.h"
 
 #include "ps2_gs_pack.h"
@@ -36,16 +25,11 @@ static uint64_t *emit_env_regs(const gs_draw_env *e, uint32_t context, uint32_t 
     uint32_t gp_tex0     = (context == 0u) ? GS_GP_TEX0_1     : GS_GP_TEX0_2;
     uint32_t gp_tex1     = (context == 0u) ? GS_GP_TEX1_1     : GS_GP_TEX1_2;
 
-    /* The page origin: XYOFFSET.  The GS hardware computes screen coordinate
-     * W = P - OFX.  Because vertices P are biased by +GS_XYOFFSET_PAGE (0x8000),
-     * setting OFX = GS_XYOFFSET_PAGE - (win_x << 4) yields:
-     * W = (x_px << 4 + 0x8000) - (0x8000 - win_x << 4) = (x_px + win_x) << 4. */
     c = gs_pack_pair(c,
                      gs_pack_xyoffset(GS_XYOFFSET_PAGE - (e->win_x << 4),
                                       GS_XYOFFSET_PAGE - (e->win_y << 4)),
                      gp_xyoffset);
 
-    /* Clip in screen pixels: SCISSOR */
     c = gs_pack_pair(c,
                      gs_pack_scissor(e->clip_x0, e->clip_x1, e->clip_y0, e->clip_y1),
                      gp_scissor);
@@ -61,7 +45,6 @@ static uint64_t *emit_env_regs(const gs_draw_env *e, uint32_t context, uint32_t 
     c = gs_pack_pair(c, e->reg_test,  gp_test);
     c = gs_pack_pair(c, e->reg_alpha, gp_alpha);
 
-    /* Texture trio */
     c = gs_pack_pair(c, e->reg_clamp, gp_clamp);
     c = gs_pack_pair(c, e->reg_tex0,  gp_tex0);
     c = gs_pack_pair(c, e->reg_tex1,  gp_tex1);
@@ -105,7 +88,6 @@ int gs_draw_dual_env_packet(const gs_draw_env *ctx1, const gs_draw_env *ctx2, ui
     if (gs_vram_fba(ctx2->frame_byte, &f2) != 0) return -1;
     if (gs_vram_fba(ctx2->zbuf_byte, &z2) != 0) return -1;
 
-    /* Single GIF packet with NLOOP = 18 AD writes */
     c = gs_pack_pair(c, gs_pack_giftag(GS_DUAL_ENV_NREG, 1u, 0u, 0u, GS_FLG_PACKED, 1u),
                      gs_pack_regs(s_regs_ad, 1u));
 

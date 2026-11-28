@@ -374,6 +374,337 @@
             </div>
         </section>
 
+    <!-- µBTRON-SEGUI Toolkit UI Showcase -->
+        <section class="audit-card" id="segui-screens">
+            <h3><span>POCKET · BAND · CALC</span></h3>
+            <p>
+                320×320 未満は一つの帯レイアウトで描く。POCKET は掌の通信機、BAND は 128×160 に収まる帯、CALC は 100×100 未満の鍵である。下の画面は掌の基準パネル、PicoCalc の 320×320 である。320×320 自体は要求一覧に無い。帯の値は <code class="mono">segui_profile_picocalc</code>。伸長できる帯は BODY だけ。
+            </p>
+            <p style="font-size:0.9em; opacity:0.85; margin-top:0.6rem;">
+                Below 320×320, one band layout draws three shells. POCKET is the one-hand set, BAND is the strap that fits in 128×160, and CALC is the key panel under 100×100. The frames are the pocket reference, the PicoCalc 320×320 panel. 320×320 itself is not a requested mode. Band sizes are <code class="mono">segui_profile_picocalc</code>. Only BODY may stretch.
+            </p>
+
+            <style>
+                .segui-band-list {
+                    display: flex;
+                    flex-wrap: wrap;
+                    gap: 0.6rem;
+                    list-style: none;
+                    margin: 1.4rem 0 0 0;
+                    padding: 0;
+                }
+                .segui-band-list li {
+                    display: flex;
+                    align-items: baseline;
+                    gap: 0.5rem;
+                    background: #f1f5f9;
+                    border: 1px solid #cbd5e1;
+                    border-left: 4px solid #0057b7;
+                    border-radius: 8px;
+                    padding: 0.45rem 0.7rem;
+                    font-size: 0.82rem;
+                    color: #475569;
+                }
+                .segui-band-list li b {
+                    color: #003366;
+                    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+                    letter-spacing: 0.04em;
+                }
+                .segui-band-list li span {
+                    color: #0284c7;
+                    font-weight: 700;
+                    font-variant-numeric: tabular-nums;
+                }
+                .segui-gallery-grid {
+                    display: grid;
+                    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+                    gap: 1.8rem;
+                    margin-top: 1.8rem;
+                }
+                .segui-card {
+                    background: #f8fafc;
+                    border: 1px solid #cbd5e1;
+                    border-radius: 16px;
+                    padding: 1.2rem;
+                    display: flex;
+                    flex-direction: column;
+                    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.04);
+                    transition: transform 0.2s ease, box-shadow 0.2s ease;
+                }
+                .segui-card:hover {
+                    transform: translateY(-3px);
+                    box-shadow: 0 8px 24px rgba(0, 87, 183, 0.12);
+                    border-color: #0057b7;
+                }
+                .segui-frame {
+                    background: #000;
+                    border: 4px solid #1e293b;
+                    border-radius: 12px;
+                    overflow: hidden;
+                    box-shadow: inset 0 0 10px rgba(0,0,0,0.5), 0 4px 12px rgba(0,0,0,0.15);
+                    display: flex;
+                    justify-content: center;
+                }
+                .segui-img {
+                    width: 100%;
+                    max-width: 320px;
+                    height: auto;
+                    display: block;
+                    image-rendering: pixelated;
+                }
+                .segui-card-info {
+                    width: 100%;
+                    margin-top: 1rem;
+                    text-align: left;
+                }
+                .segui-card-title {
+                    font-size: 1.05rem;
+                    font-weight: 700;
+                    color: #003366;
+                    margin-bottom: 0.2rem;
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: 0.6rem;
+                }
+                .segui-card-sub {
+                    font-size: 0.78rem;
+                    color: #64748b;
+                    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+                    margin-bottom: 0.45rem;
+                }
+                .segui-badge {
+                    font-size: 0.75rem;
+                    background: #e0f2fe;
+                    color: #0284c7;
+                    border: 1px solid #bae6fd;
+                    padding: 0.15rem 0.5rem;
+                    border-radius: 999px;
+                    font-weight: 600;
+                    white-space: nowrap;
+                }
+                .segui-card-desc {
+                    font-size: 0.88rem;
+                    color: #475569;
+                    line-height: 1.6;
+                }
+            </style>
+
+            <ul class="segui-band-list">
+                    <li><b>STATUS</b><span>22 px</span><em>clock and battery</em></li>
+                    <li><b>TABBAR</b><span>22 px</span><em>omitted when the form has one tab</em></li>
+                    <li><b>BODY</b><span>stretch</span><em>the only stretchable band</em></li>
+                    <li><b>SOFTKEY</b><span>26 px</span><em>three captions</em></li>
+            </ul>
+
+            <div class="segui-gallery-grid">
+
+                <!-- 1. Home / Launcher -->
+                <div class="segui-card">
+                    <div class="segui-frame">
+                        <img src="../img/segui/picocalc_launcher.png"
+                             alt="1. PicoCalc Palm OS Launcher (Home / Launcher)"
+                             class="segui-img" width="320" height="320">
+                    </div>
+                    <div class="segui-card-info">
+                        <div class="segui-card-title">
+                            <span>1. PicoCalc Palm OS Launcher</span>
+                            <span class="segui-badge">320x320 3x3</span>
+                        </div>
+                        <div class="segui-card-sub">Home / Launcher</div>
+                        <div class="segui-card-desc">Red Dot industrial retro 3x3 Palm OS 5 HiRes launcher grid with bespoke 12x12 pixel-art icons.</div>
+                    </div>
+                </div>
+
+                <!-- 2. 1. Terminal -->
+                <div class="segui-card">
+                    <div class="segui-frame">
+                        <img src="../img/segui/picocalc_terminal.png"
+                             alt="2. B-System Terminal (1. Terminal)"
+                             class="segui-img" width="320" height="320">
+                    </div>
+                    <div class="segui-card-info">
+                        <div class="segui-card-title">
+                            <span>2. B-System Terminal</span>
+                            <span class="segui-badge">Shell</span>
+                        </div>
+                        <div class="segui-card-sub">1. Terminal</div>
+                        <div class="segui-card-desc">SEGUI_W_TEXT dark console ring mirrored to PL011 UART0.</div>
+                    </div>
+                </div>
+
+                <!-- 3. 2. Editor -->
+                <div class="segui-card">
+                    <div class="segui-frame">
+                        <img src="../img/segui/picocalc_editor.png"
+                             alt="3. B-System Editor (2. Editor)"
+                             class="segui-img" width="320" height="320">
+                    </div>
+                    <div class="segui-card-info">
+                        <div class="segui-card-title">
+                            <span>3. B-System Editor</span>
+                            <span class="segui-badge">TAD / Text</span>
+                        </div>
+                        <div class="segui-card-sub">2. Editor</div>
+                        <div class="segui-card-desc">Zero-heap scratchpad editor with cursor and RAM /SYS storage.</div>
+                    </div>
+                </div>
+
+                <!-- 4. 3. Browser -->
+                <div class="segui-card">
+                    <div class="segui-frame">
+                        <img src="../img/segui/picocalc_browser.png"
+                             alt="4. TAD / Manual Browser (3. Browser)"
+                             class="segui-img" width="320" height="320">
+                    </div>
+                    <div class="segui-card-info">
+                        <div class="segui-card-title">
+                            <span>4. TAD / Manual Browser</span>
+                            <span class="segui-badge">Hypertext</span>
+                        </div>
+                        <div class="segui-card-sub">3. Browser</div>
+                        <div class="segui-card-desc">2-Form local hypertext index and reader.</div>
+                    </div>
+                </div>
+
+                <!-- 5. 4. Cabinet -->
+                <div class="segui-card">
+                    <div class="segui-frame">
+                        <img src="../img/segui/picocalc_cabinet.png"
+                             alt="5. Real-Object Cabinet (4. Cabinet)"
+                             class="segui-img" width="320" height="320">
+                    </div>
+                    <div class="segui-card-info">
+                        <div class="segui-card-title">
+                            <span>5. Real-Object Cabinet</span>
+                            <span class="segui-badge">Volumes</span>
+                        </div>
+                        <div class="segui-card-sub">4. Cabinet</div>
+                        <div class="segui-card-desc">Browse /SYS RAM and SPI0 SDHC volumes.</div>
+                    </div>
+                </div>
+
+                <!-- 6. 5. GLGears -->
+                <div class="segui-card">
+                    <div class="segui-frame">
+                        <img src="../img/segui/picocalc_glgears.png"
+                             alt="6. GLGears 3D Benchmark (5. GLGears)"
+                             class="segui-img" width="320" height="320">
+                    </div>
+                    <div class="segui-card-info">
+                        <div class="segui-card-title">
+                            <span>6. GLGears 3D Benchmark</span>
+                            <span class="segui-badge">3D Banded Z</span>
+                        </div>
+                        <div class="segui-card-sub">5. GLGears</div>
+                        <div class="segui-card-desc">3-gear Lambertian software rasterizer using 10 KiB banded 16-bit Z-buffer.</div>
+                    </div>
+                </div>
+
+                <!-- 7. 6. Contacts -->
+                <div class="segui-card">
+                    <div class="segui-frame">
+                        <img src="../img/segui/picocalc_contacts.png"
+                             alt="7. Contacts (6. Contacts)"
+                             class="segui-img" width="320" height="320">
+                    </div>
+                    <div class="segui-card-info">
+                        <div class="segui-card-title">
+                            <span>7. Contacts</span>
+                            <span class="segui-badge">Directory</span>
+                        </div>
+                        <div class="segui-card-sub">6. Contacts</div>
+                        <div class="segui-card-desc">Palm OS Address Book directory opening directly into Chat.</div>
+                    </div>
+                </div>
+
+                <!-- 8. 7. Phone -->
+                <div class="segui-card">
+                    <div class="segui-frame">
+                        <img src="../img/segui/picocalc_phone.png"
+                             alt="8. Phone Dialer & Recents (7. Phone)"
+                             class="segui-img" width="320" height="320">
+                    </div>
+                    <div class="segui-card-info">
+                        <div class="segui-card-title">
+                            <span>8. Phone Dialer & Recents</span>
+                            <span class="segui-badge">Dialer</span>
+                        </div>
+                        <div class="segui-card-sub">7. Phone</div>
+                        <div class="segui-card-desc">Dedicated Palm-style 3x4 numeric dialer keypad and call log.</div>
+                    </div>
+                </div>
+
+                <!-- 9. 8. Chat -->
+                <div class="segui-card">
+                    <div class="segui-frame">
+                        <img src="../img/segui/picocalc_chat.png"
+                             alt="9. LoRa Mesh Chat (8. Chat)"
+                             class="segui-img" width="320" height="320">
+                    </div>
+                    <div class="segui-card-info">
+                        <div class="segui-card-title">
+                            <span>9. LoRa Mesh Chat</span>
+                            <span class="segui-badge">LoRa Chat</span>
+                        </div>
+                        <div class="segui-card-sub">8. Chat</div>
+                        <div class="segui-card-desc">Dedicated 2-Form LoRa Chat thread and Circles communicator.</div>
+                    </div>
+                </div>
+
+                <!-- 10. 9. Preferences -->
+                <div class="segui-card">
+                    <div class="segui-frame">
+                        <img src="../img/segui/picocalc_prefs.png"
+                             alt="10. PicoCalc Preferences (9. Preferences)"
+                             class="segui-img" width="320" height="320">
+                    </div>
+                    <div class="segui-card-info">
+                        <div class="segui-card-title">
+                            <span>10. PicoCalc Preferences</span>
+                            <span class="segui-badge">Hardware</span>
+                        </div>
+                        <div class="segui-card-sub">9. Preferences</div>
+                        <div class="segui-card-desc">Custom PicoCalc Preference window: LCD/Kbd backlight, Theme, Battery, SRAM, BOOTSEL, Power-Off.</div>
+                    </div>
+                </div>
+
+                <!-- 11. XMB -->
+                <div class="segui-card">
+                    <div class="segui-frame">
+                        <img src="../img/segui/picocalc_xmb.png"
+                             alt="11. XMB (XMB)"
+                             class="segui-img" width="320" height="320">
+                    </div>
+                    <div class="segui-card-info">
+                        <div class="segui-card-title">
+                            <span>11. XMB</span>
+                            <span class="segui-badge">Opened</span>
+                        </div>
+                        <div class="segui-card-sub">XMB</div>
+                        <div class="segui-card-desc">Pico XMB painter: cosine ribbon, category icons at the passive half size, the open column at full size on the selected row. Applications labels are the window titles. Host capture of xmb_pico_paint.</div>
+                    </div>
+                </div>
+
+                <!-- 12. Quake -->
+                <div class="segui-card">
+                    <div class="segui-frame">
+                        <img src="../img/segui/picocalc_quake.png"
+                             alt="12. Quake e1m1 (Quake)"
+                             class="segui-img" width="320" height="320">
+                    </div>
+                    <div class="segui-card-info">
+                        <div class="segui-card-title">
+                            <span>12. Quake e1m1</span>
+                            <span class="segui-badge">e1m1</span>
+                        </div>
+                        <div class="segui-card-sub">Quake</div>
+                        <div class="segui-card-desc">The PicoCalc Quake app. start_sim renders the e1m1 cook through PicoGL into the 128x96 target and the shell blits it. The boot menu has DRONE highlighted.</div>
+                    </div>
+                </div>
+
+            </div>
+        </section>
     </main>
 
     <footer>

@@ -31,7 +31,7 @@
 #   debug-gdb     QEMU + GDB stub on Pi 2B
 
 COMMON_INCLUDES = -Iinclude -Iinclude/rt -Iinclude/graphics -Iinclude/drivers -Iinclude/drivers/broadcom -Isrc/kernel -Isrc/cores \
-                  -Isrc/desktop -Isrc/desktop/graphics -Isrc/desktop/graphics/gles \
+                  -Isrc/desktop -Isrc/desktop/display -Isrc/desktop/graphics -Isrc/desktop/graphics/gles \
                   -Isrc/desktop/graphics/virgl -Isrc/desktop/graphics/v3d \
                   -Isrc/desktop/graphics/eegs -Isrc/desktop/graphics/tinygl \
                   -Isrc/desktop/window -Isrc/desktop/font -Isrc/desktop/tip \
@@ -50,10 +50,6 @@ CC ?= gcc
 CXX ?= c++
 CFLAGS ?= -O2 -Wall -Wextra -std=c99 $(COMMON_INCLUDES)
 
-# Feature-test macros for hosted POSIX targets.
-# _DARWIN_C_SOURCE is a superset of POSIX.1-2008 and exposes BSD
-# extensions (SIGWINCH, etc.) that strict _POSIX_C_SOURCE=200809L hides on macOS.
-# On BSDs we expose __BSD_VISIBLE, _XOPEN_SOURCE, and _NETBSD_SOURCE.
 UNAME_S := $(shell uname -s)
 ifeq ($(UNAME_S), Darwin)
     CFLAGS += -D_DARWIN_C_SOURCE
@@ -83,11 +79,6 @@ QEMU_M68K    ?= qemu-system-m68k
 QEMU_MIPS    ?= qemu-system-mipsel
 QEMU_MIPS64  ?= qemu-system-mips64el
 PCSX2_BIN    ?= /Applications/PCSX2.app/Contents/MacOS/PCSX2
-# PCSX2 keeps every setting it has in one data directory, and -datapath names the
-# parent of it: the emulator appends its own program name, so passing pcsx2/ puts
-# the configuration at pcsx2/PCSX2/inis/PCSX2.ini.  That file is tracked here, so
-# a run gets these settings rather than whatever the user-level config has drifted
-# to.  BIOS images are the one thing kept outside the repo, symlinked file by file.
 PCSX2_DATADIR ?= $(CURDIR)/pcsx2
 PCSX2_DATA    := $(PCSX2_DATADIR)/PCSX2
 PCSX2_BIOS    ?= $(HOME)/Library/Application Support/PCSX2/bios
@@ -112,29 +103,6 @@ endif
 
 # MIPS / PS2 Freestanding (Target 8: PS2 EE, Target 9: Malta / Magnum)
 MIPS_CC     ?= $(LLVM_CLANG) --target=mipsel-unknown-elf -march=mips32r2 -mabi=32 -ffreestanding -nostdlib
-# -march=mips2, not mips3: one O32 calling convention across the whole image, and
-# still a subset of the R5900's MIPS III.  The ABI note under PS2_OBJS is the law.
-# -msoft-float, likewise for the whole image and likewise an ABI question: the
-# R5900 FPU is single-precision, so a hardware .d instruction is not merely slow, it
-# is illegal and does nothing at all.  Under this flag a floating value travels in
-# integer registers, so mixing it with a build that uses the FPU would corrupt every
-# float argument that crosses the boundary -- and src/drivers/playstation2/ps2_builtins.c
-# supplies the runtime the link then needs.
-# Three objects take the FPU switched back on (see PS2_FP near %.pbench.o), chosen for the
-# same reason: no float ever crosses into or out of them.  ps2_builtins.c *is* the
-# soft-float runtime, so a bit pattern in an integer register is its argument by
-# definition; vertex_stage.c is the geometry kernel, reached only by pointer, and the one
-# conversion it needs is spelled through that runtime's own calling convention;
-# xmb_wave.c is the launcher's waving surface, which takes the effect clock as IEEE-754 bits
-# in an integer and hands the sheet out through memory, and whose two operations this CPU has
-# no instruction for go back to the soft unit the same way -- xb_sinf_far_u32()/
-# xb_cosf_far_u32(), bits in and bits out.  They take the flag because the EE's
-# single-precision unit is what those files are for: 460,861 float operations in an XMB
-# frame, at 28 cycles a libcall, was the price of applying the .d law to code that has never
-# used a double.  Nothing else may take it: an object whose entry points take a float would
-# move the ABI boundary rather than stay inside it, and gate row 57 is the check.  The law
-# *inside* such a unit is a second thing again, and it is not about instructions -- see the
-# register-allocation paragraph by PS2_WAVE_OBJ below.
 PS2_CC      ?= $(LLVM_CLANG) --target=mipsel-unknown-elf -march=mips2 -mabi=32 -msoft-float -ffreestanding -nostdlib
 MIPS_LD ?= $(if $(shell command -v mipsel-linux-gnu-ld 2>/dev/null),mipsel-linux-gnu-ld,$(LLD_BIN) -EL)
 
@@ -269,11 +237,11 @@ BE_DASM_SRCS = src/apps/clu/be/native_dasm.c \
                src/apps/clu/be/arch/mips/mips-rsp.c \
                src/apps/clu/be/arch/pdp11/pdp11.c
 
-COMMON_SRCS = src/desktop/graphics/dp_core.c   \
-              src/desktop/graphics/image_decode.c \
-              src/desktop/graphics/icons_bundle.c \
+COMMON_SRCS = src/desktop/display/dp_core.c   \
+              src/desktop/display/image_decode.c \
+              src/desktop/display/icons_bundle.c \
               src/desktop/window/dnd.c         \
-              src/desktop/graphics/dp_sdl.c    \
+              src/desktop/display/dp_sdl.c    \
               src/desktop/font/troncode.c      \
               src/desktop/font/jis_fonts.c     \
               src/desktop/font/tibetan_fonts.c \
@@ -415,7 +383,6 @@ DEMO_SRCS = \
     src/media/sdk/mars.c \
     src/drivers/playstation2/ps2_vu0_kernel.c
 
-
 VIRGL_SRCS = \
     src/desktop/graphics/gles/gl_dispatch.c \
     src/desktop/graphics/gles/gl_backend_choice.c \
@@ -498,7 +465,6 @@ UEFI_STARTUP = src/cores/core_boot.c src/cores/core_smp.c
 UEFI_SRCS    = $(UEFI_STARTUP)          \
                src/cores/core_init.c   \
                src/kernel/libstr.c      \
-               src/kernel/libint64.c    \
                src/drivers/vesa/vesa.c  \
                src/drivers/uefi/ps2_mouse.c \
                src/drivers/virtio/virtio_gpu.c \
@@ -512,7 +478,6 @@ PC98_SRCS    = $(PC98_STARTUP)          \
                src/cores/core_boot.c   \
                src/cores/core_init.c   \
                src/kernel/libstr.c      \
-               src/kernel/libint64.c    \
                src/drivers/vesa/vesa.c  \
                src/drivers/pc98/pc98_mouse.c \
                src/drivers/pc98/pc98_kbd.c \
@@ -589,9 +554,9 @@ FOMA_SRCS = $(FOMA_STARTUP)             \
             src/drivers/virtio/virtio.c \
             src/cores/core_init.c       \
             $(TKERNEL_SAKAMURA_SRCS)     \
-            src/desktop/graphics/dp_core.c      \
-            src/desktop/graphics/icons_bundle.c \
-            src/desktop/graphics/dp_sdl.c       \
+            src/desktop/display/dp_core.c      \
+            src/desktop/display/icons_bundle.c \
+            src/desktop/display/dp_sdl.c       \
             src/desktop/font/troncode.c         \
             src/desktop/font/jis_fonts.c        \
             src/desktop/font/tibetan_fonts.c    \
@@ -603,9 +568,9 @@ FOMA_SRCS = $(FOMA_STARTUP)             \
             src/apps/terminal/gterm.c            \
             src/apps/editor/t_editor.c         \
             src/desktop/settings/terminal.c     \
-            src/apps/workbench/desktop_mobile.c \
-            src/apps/workbench/workbench_mobile.c \
-            src/apps/workbench/main_mobile.c   \
+            src/desktop/industrial/handheld/handheld_desktop.c \
+            src/desktop/industrial/handheld/handheld_workbench.c \
+            src/desktop/industrial/handheld/handheld_main.c   \
             src/fs/blk_mem.c            \
             src/fs/blk_file.c           \
             src/fs/blk_part.c           \
@@ -616,9 +581,9 @@ FOMA_SRCS = $(FOMA_STARTUP)             \
 
 # Bare-metal: SDL-free subset only
 COMMON_NO_SDL_SRCS = \
-    src/desktop/graphics/dp_core.c \
-    src/desktop/graphics/dp_accel.c \
-    src/desktop/graphics/icons_bundle.c \
+    src/desktop/display/dp_core.c \
+    src/desktop/display/dp_accel.c \
+    src/desktop/display/icons_bundle.c \
     src/desktop/font/troncode.c    \
     src/desktop/font/jis_fonts.c   \
     src/desktop/font/tibetan_fonts.c \
@@ -643,6 +608,7 @@ COMMON_NO_SDL_SRCS = \
     src/rt/common/scalar/fix16.c      \
     src/rt/common/scalar/math.c       \
     src/rt/common/scalar/math_int.c   \
+    src/rt/common/scalar/softfp.c     \
     src/languages/bsf/bsf_vm.c        \
     src/media/dsp/dsp_bsf.c       \
     src/media/dsp/dsp_task.c       \
@@ -654,7 +620,7 @@ COMMON_NO_SDL_SRCS = \
     src/apps/clarity/clarity_render.c \
     src/apps/clarity/clarity_export.c \
     src/apps/clarity/clarity_book.c \
-    src/desktop/graphics/image_decode.c \
+    src/desktop/display/image_decode.c \
     src/desktop/font/font_mgr.c     \
     src/media/orchestra/orchestra.c   \
     src/media/orchestra/orchestra_stage.c \
@@ -695,12 +661,6 @@ COMMON_NO_SDL_SRCS = \
 
 BAREMETAL_STARTUP  = src/drivers/broadcom/startup_arm.c
 BAREMETAL_LD       = src/drivers/broadcom/link.ld
-# src/kernel/libaeabi.c is named here and not folded into COMMON_NO_SDL_SRCS: it
-# answers the conversion libcalls only a 32-bit register file asks for, so the
-# AArch64 lane -- which converts a 64-bit integer in one instruction -- must not
-# link it, and the house rule is to name a runtime only in the lanes measured
-# against it.  `make test-arm-aeabi` grades it against the host FPU.
-# Full B-System applications suite for Pi 400 & raspi4b bare-metal (Cortex-A72 / AArch64)
 ARM64_APPS_SRCS = \
     src/apps/chokanji/cab.c         \
     src/languages/microscript/microscript.c \
@@ -751,7 +711,7 @@ ARM64_APPS_SRCS = \
     src/media/sdk/lilcu64_demo.c \
     $(QUAKE_SRCS)
 
-ARM32_BAREMETAL_SRCS = src/cores/core_init.c src/cores/core_yoko.c $(TKERNEL_SAKAMURA_SRCS) $(ARCH_BCM_SRCS) $(BAREMETAL_STARTUP) $(COMMON_NO_SDL_SRCS) $(LILCU64_ENGINE_SRCS) src/kernel/libaeabi.c
+ARM32_BAREMETAL_SRCS = src/cores/core_init.c src/cores/core_yoko.c $(TKERNEL_SAKAMURA_SRCS) $(ARCH_BCM_SRCS) $(BAREMETAL_STARTUP) $(COMMON_NO_SDL_SRCS) $(LILCU64_ENGINE_SRCS) src/rt/common/scalar/aeabi.c
 ARM64_BAREMETAL_SRCS = src/cores/core_init.c src/cores/core_arm64.c $(TKERNEL_SAKAMURA_SRCS) $(ARCH_BCM64_SRCS) $(BAREMETAL_STARTUP) $(COMMON_NO_SDL_SRCS) $(LILCU64_ENGINE_SRCS) $(ARM64_APPS_SRCS)
 
 # ── Object lists ─────────────────────────────────────────────────
@@ -765,11 +725,6 @@ FOMA_OBJS      = $(FOMA_SRCS:.c=.foma.o)
 UEFI_OBJS      = $(UEFI_SRCS:.c=.uefi.o)
 PC98_OBJS      = $(PC98_SRCS:.c=.pc98.o)
 
-# Object files are host-toolchain specific. In particular, a QEMU object
-# produced by MinGW is a COFF file and cannot be linked by a Linux compiler.
-# Keep a host/compiler stamp as a prerequisite so moving one checkout between
-# hosts triggers a one-time rebuild without penalizing normal incremental
-# builds.
 POSIX_BUILD_TAG   := $(shell uname -s 2>/dev/null || echo unknown)-$(shell $(CC) -dumpmachine 2>/dev/null || echo unknown)
 POSIX_BUILD_STAMP := .build/posix-$(POSIX_BUILD_TAG).stamp
 $(POSIX_OBJS): $(POSIX_BUILD_STAMP) Makefile
@@ -817,9 +772,7 @@ check-structure:
 list-%:
 	@for f in $($*); do echo $$f; done
 
-# ═══════════════════════════════════════════════════════════════════
 # POSIX Desktop
-# ═══════════════════════════════════════════════════════════════════
 posix: $(POSIX_TARGET) $(SYS_VOL) $(ANDERS_VOL) $(DISK_IMG)
 	@ln -sf ../$(POSIX_TARGET) $(DEFAULT_TARGET)
 	@echo "=========================================================="
@@ -843,14 +796,10 @@ run-posix: $(POSIX_TARGET) $(SYS_VOL) $(ANDERS_VOL) $(DISK_IMG) tad_bin
 run-sakamura: $(SAKAMURA_TARGET) $(SYS_VOL) $(ANDERS_VOL) $(DISK_IMG)
 	./$(SAKAMURA_TARGET)
 
-# ══════════════════════════════════════════════════════════════════════
 # FS Library (host/POSIX build) — blk_mem, blk_file, vol, file, clu
-# ══════════════════════════════════════════════════════════════════════
 FS_SRCS  = src/fs/blk_mem.c src/fs/blk_file.c src/fs/blk_qcow2.c src/fs/blk_part.c src/fs/vol.c src/fs/file.c
 FS_OBJS  = $(FS_SRCS:.c=.host.o) src/kernel/libstr.host.o
 
-# Host tools need tkl_strscpy / tkl_strpad. The full libstr heap is the image
-# allocator; this object only has to export the string functions.
 src/kernel/libstr.host.o: src/kernel/libstr.c include/rt/libstr.h
 	$(CC) $(CFLAGS) -DBTRON_TARGET=0 -DBTRON_LIBSTR_NO_HEAP -MMD -MP -c $< -o $@
 
@@ -861,21 +810,12 @@ src/kernel/libstr.tgl.o: src/kernel/libstr.c include/rt/libstr.h
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -DBTRON_LIBSTR_NO_HEAP -DBTRON_GL_BACKEND_TINYGL \
 	      -DXMB_OUT_DIR='"./.build/tgl/"' -MMD -MP -c $< -o $@
 
-# -MMD is not optional here.  Host objects are linked straight from .o files, so
-# without a header dependency an edit to e.g. src/apps/clu/vfs.h or
-# src/apps/clu/sc/sokhatsky.h rebuilds only the .c files a target happens to name, and
-# the link mixes objects that disagree on struct layout -- sc then reads a File's
-# is_dir from where size used to be and draws an empty pane that looks like an
-# empty directory.
 %.host.o: %.c
 	$(CC) $(CFLAGS) -DBTRON_TARGET=0 -MMD -MP -c $< -o $@
 
 src/apps/clu/clu.host.o: src/apps/clu/clu.c
 	$(CC) $(CFLAGS) -DBTRON_TARGET=0 -MMD -MP -c $< -o $@
 
-# Header dependencies recorded by the -MMD flags above: editing src/apps/clu/vfs.h or
-# src/apps/clu/sc/sokhatsky.h must rebuild every object that included it, or a link
-# mixes objects that disagree on struct layout.
 -include $(shell find src verify -name '*.host.d' -o -name '*.posix.d' -o -name '*.test.d' -o -name '*.tgl.d' 2>/dev/null)
 
 # ── mkbtronfs — host image builder ────────────────────────────────────
@@ -883,9 +823,9 @@ mkbtronfs: tools/mkbtronfs.c $(FS_OBJS)
 	$(CC) $(CFLAGS) -Isrc $^ -o mkbtronfs
 	@echo "[FS] mkbtronfs built."
 
-# Host album encoder. Not linked into btron. Writes assets/music/*.orch and assets/music/*.mid.
 album_encode: tools/album_encode.c src/media/dsp/dsp_shims.c \
 		src/media/dsp/dsp_wa.c src/media/dsp/dsp_insert.c \
+		src/rt/common/scalar/math.c \
 		src/media/orchestra/orchestra_session.c src/media/orchestra/orchestra_smf.c \
 		src/media/orchestra/orch_rt.c src/media/sdk/lukhash_score.c
 	$(CC) $(CFLAGS) -Werror -Isrc/media/sdk -Isrc/media/dsp $^ -lm -o album_encode
@@ -895,18 +835,6 @@ music-assets: album_encode
 	@mkdir -p assets/music
 	./album_encode
 
-# The manifest's payloads are prerequisites and not merely its input: with only the manifest and
-# the tool listed, make rebuilds btron_sys.vol when either changes and *never* when a document the
-# volume copies changes, so the image an ELF carries is the volume some other target happened to
-# build last -- the stale-artifact disease this Makefile already cures twice for PS2_GL and PS2_FP,
-# arrived at from the other side, where the content moved and the flags did not.
-#
-# mkbtronfs names those prerequisites itself, through --deps, in the same idiom the compiler's
-# -MMD lines above use.  It used to be an awk pass over the manifest here, which was a second
-# grammar for one file and could not read the first one: it took the last field of a line as the
-# payload (so every entry that names a parent drawer, like a cartridge in /SYS/msx, dropped out)
-# and it stopped at the first space (so `Dynamite Go! Go! - Demo (2021) (Rutubo Gameworks).ROM` was never a file make
-# knew about).  One reader of a manifest is the tool that builds from it.
 $(SYS_VOL): mkbtronfs tools/manifest.txt
 	@mkdir -p $(dir $@) .build
 	./mkbtronfs tools/manifest.txt -o $@ -n 512 -b 4096 --deps .build/btron_sys.vol.d
@@ -934,12 +862,9 @@ btron_anders.vol: $(ANDERS_VOL)
 btron_msx.vol: $(MSX_VOL)
 btron_disk.img: $(DISK_IMG)
 
-# Written by the recipe above, so the first build after a clean has no payload dependencies and
-# every one after it does -- exactly the trade `-include *.d` already makes for C headers.
 -include .build/btron_sys.vol.d
 -include .build/btron_anders.vol.d
 -include .build/btron_msx.vol.d
-
 
 # ── FS unit tests ──────────────────────────────────────────────────────
 TEST_FS_BIN = ./.build/test_fs
@@ -952,7 +877,7 @@ test-fs: $(TEST_FS_BIN) btron_sys.vol
 
 # ── SPS (Secure PostScript & Forth VM) unit tests ──────────────────────
 TEST_SPS_BIN = ./.build/test_sps
-$(TEST_SPS_BIN): verify/tests/test_sps.c src/apps/clu/ps_vm.posix.o src/apps/clu/sps.posix.o src/desktop/font/schrift.posix.o src/apps/browser/pdf_reader.posix.o src/apps/review/review.posix.o src/desktop/graphics/dp_core.posix.o
+$(TEST_SPS_BIN): verify/tests/test_sps.c src/apps/clu/ps_vm.posix.o src/apps/clu/sps.posix.o src/desktop/font/schrift.posix.o src/apps/browser/pdf_reader.posix.o src/apps/review/review.posix.o src/desktop/display/dp_core.posix.o
 	@mkdir -p .build
 	$(CC) $(CFLAGS) $^ -o $@ -lm
 
@@ -1019,13 +944,6 @@ test-mars-capture: $(TEST_MARS_CAPTURE_BIN)
 
 test-forth: test-clu-forth test-forth16 test-forth-perf test-tfw-forth test-mars-capture
 
-# ── Cho-Kanji (B-right/V 4.02) QCOW2 tests ───────────────────────────
-# The read-write tests create, append to and delete records, so they must never
-# open the golden disk. Each run clones a fresh scratch image and the suite points
-# every test at it through BTRON_CHOKANJI_IMAGE. The clone is made in the recipe,
-# not as a file target, because a file target keeps an old scratch disk once it
-# exists -- and a disk a previous run already wrote to is exactly what hides a
-# read/write regression.
 CHOKANJI_GOLDEN   ?= $(if $(wildcard hda.golden),hda.golden,hda.qcow2)
 CHOKANJI_RW_IMAGE  = ./.build/hda.rw.qcow2
 
@@ -1043,7 +961,7 @@ test-chokanji: $(TEST_CHOKANJI_BIN)
 
 # ── Cho-Kanji Tier 1 & PMC NASA-Standard Apps verification ────────────
 TEST_CHOKANJI_APPS_BIN = ./.build/test_chokanji_apps
-$(TEST_CHOKANJI_APPS_BIN): verify/tests/test_chokanji_apps.c src/apps/chokanji/pmc.posix.o src/apps/chokanji/cab.posix.o src/apps/chokanji/clock.posix.o src/languages/microscript/microscript.posix.o src/apps/chokanji/kconv.posix.o src/apps/chokanji/xfconv.posix.o src/apps/chokanji/bpk_core.posix.o src/apps/chokanji/unpack.posix.o src/apps/browser/pdf_reader.posix.o src/apps/chokanji/cab.posix.o src/languages/microscript/microscript.posix.o src/apps/chokanji/clock.posix.o src/apps/chokanji/kconv.posix.o src/apps/chokanji/xfconv.posix.o src/apps/chokanji/bpk_core.posix.o src/apps/chokanji/unpack.posix.o src/apps/chokanji/bpk_core.posix.o src/apps/chokanji/unpack.posix.o src/desktop/window/wnd.posix.o src/desktop/graphics/dp_core.posix.o src/desktop/graphics/dp_sdl.posix.o src/desktop/font/troncode.posix.o src/desktop/font/jis_fonts.posix.o src/desktop/font/tibetan_fonts.posix.o src/desktop/font/font_mgr.posix.o src/desktop/window/event.posix.o src/desktop/window/app_menu.posix.o src/apps/cabinet/vobj.posix.o src/fs/vol.posix.o src/fs/file.posix.o src/fs/blk_mem.posix.o src/fs/blk_file.posix.o src/fs/blk_qcow2.posix.o src/fs/blk_part.posix.o
+$(TEST_CHOKANJI_APPS_BIN): verify/tests/test_chokanji_apps.c src/apps/chokanji/pmc.posix.o src/apps/chokanji/cab.posix.o src/apps/chokanji/clock.posix.o src/languages/microscript/microscript.posix.o src/apps/chokanji/kconv.posix.o src/apps/chokanji/xfconv.posix.o src/apps/chokanji/bpk_core.posix.o src/apps/chokanji/unpack.posix.o src/apps/browser/pdf_reader.posix.o src/apps/chokanji/cab.posix.o src/languages/microscript/microscript.posix.o src/apps/chokanji/clock.posix.o src/apps/chokanji/kconv.posix.o src/apps/chokanji/xfconv.posix.o src/apps/chokanji/bpk_core.posix.o src/apps/chokanji/unpack.posix.o src/apps/chokanji/bpk_core.posix.o src/apps/chokanji/unpack.posix.o src/desktop/window/wnd.posix.o src/desktop/display/dp_core.posix.o src/desktop/display/dp_sdl.posix.o src/desktop/font/troncode.posix.o src/desktop/font/jis_fonts.posix.o src/desktop/font/tibetan_fonts.posix.o src/desktop/font/font_mgr.posix.o src/desktop/window/event.posix.o src/desktop/window/app_menu.posix.o src/apps/cabinet/vobj.posix.o src/fs/vol.posix.o src/fs/file.posix.o src/fs/blk_mem.posix.o src/fs/blk_file.posix.o src/fs/blk_qcow2.posix.o src/fs/blk_part.posix.o
 	$(CC) $(CFLAGS) -Isrc -Iinclude $^ -o $@ $(LDFLAGS) $(SDL_LIBS)
 
 test-chokanji-apps: $(TEST_CHOKANJI_APPS_BIN)
@@ -1077,16 +995,13 @@ $(TEST_TERMIOS_BIN): verify/tests/test_termios_clu.c $(CLU_CORE_OBJS) src/apps/c
 	@mkdir -p .build
 	$(CC) $(CFLAGS) -Isrc -Iinclude $^ -o $@
 
-
 test-termios: $(TEST_TERMIOS_BIN) btron_sys.vol btron_anders.vol
 	./$(TEST_TERMIOS_BIN)
 	@echo "[CLU] All termios, TV, and SC tests passed."
 
-
-
 # ── Clarity DTP Frame & Control tests ────────────────────────────────
 TEST_CLARITY_BIN = ./.build/test_clarity_frames
-$(TEST_CLARITY_BIN): verify/tests/test_clarity_frames.c src/apps/clarity/clarity_book.posix.o src/kernel/libstr.posix.o src/desktop/window/pmc.posix.o src/media/sdk/lukhash_score.posix.o src/apps/review/review.posix.o src/apps/chokanji/launchers.posix.o src/apps/chokanji/pmc.posix.o src/apps/chokanji/cab.posix.o src/apps/chokanji/clock.posix.o src/languages/microscript/microscript.posix.o src/apps/chokanji/kconv.posix.o src/apps/chokanji/xfconv.posix.o src/apps/chokanji/bpk_core.posix.o src/apps/chokanji/unpack.posix.o src/apps/browser/pdf_reader.posix.o src/desktop/graphics/image_decode.posix.o src/desktop/window/dnd.posix.o src/apps/clarity/clarity.posix.o src/apps/clarity/clarity_layout.posix.o src/apps/clarity/clarity_render.posix.o src/apps/clarity/clarity_export.posix.o src/desktop/window/wnd.posix.o src/desktop/window/app_menu.posix.o src/desktop/window/event.posix.o src/desktop/graphics/dp_core.posix.o src/desktop/graphics/icons_bundle.posix.o src/desktop/font/troncode.posix.o src/desktop/font/jis_fonts.posix.o src/desktop/font/tibetan_fonts.posix.o src/desktop/font/font_mgr.posix.o src/cores/core_posix.posix.o src/cores/core_init.posix.o src/drivers/virtio/virtio.posix.o src/drivers/virtio/virtio_blk.posix.o src/apps/cabinet/vobj.posix.o src/apps/workbench/desktop.posix.o src/apps/workbench/workbench.posix.o src/apps/workbench/tracker.posix.o src/apps/workbench/about.posix.o src/apps/workbench/global_menu.posix.o src/apps/cabinet/vobj_manager.posix.o src/apps/browser/tad_browser.posix.o src/apps/terminal/gterm.posix.o src/apps/editor/t_editor.posix.o src/media/player/audio_player.posix.o src/apps/volumes/b_drivesetup.posix.o src/media/orchestra/orchestra.posix.o src/media/orchestra/orchestra_stage.posix.o src/media/orchestra/orchestra_arrange.posix.o src/media/orchestra/orchestra_piano.posix.o src/media/orchestra/orchestra_score.posix.o src/media/orchestra/orchestra_mix.posix.o src/media/orchestra/orchestra_insert.posix.o src/media/orchestra/orchestra_about.posix.o src/media/orchestra/orchestra_session.posix.o src/media/orchestra/orchestra_smf.posix.o src/media/orchestra/orch_rt.posix.o src/media/dsp/dsp_wa.posix.o src/media/dsp/dsp_shims.posix.o src/media/dsp/dsp_synth.posix.o src/media/dsp/dsp_insert.posix.o src/apps/chat/chat.posix.o src/apps/chat/chat_xml.posix.o src/desktop/settings/language.posix.o src/desktop/settings/control_panel.posix.o src/desktop/settings/appearance.posix.o src/desktop/settings/desktop.posix.o src/desktop/settings/display.posix.o src/desktop/settings/input.posix.o src/desktop/settings/sound.posix.o src/desktop/settings/network.posix.o src/desktop/settings/media.posix.o src/desktop/settings/security.posix.o src/desktop/settings/system.posix.o src/desktop/settings/terminal.posix.o src/desktop/industrial/hmi/hmi_core.posix.o src/desktop/industrial/hmi/hmi_switch.posix.o src/desktop/industrial/hmi/hmi_selector.posix.o src/desktop/industrial/hmi/hmi_volume.posix.o src/desktop/industrial/hmi/hmi_meter.posix.o src/desktop/industrial/hmi/hmi_controller.posix.o src/desktop/industrial/hmi/hmi_panel.posix.o src/desktop/tip/japanese/mozc_kkc.posix.o src/desktop/tip/tip_ife.posix.o src/desktop/tip/tip_task.posix.o src/desktop/tip/tip_vobj.posix.o src/desktop/tip/tibetan/wylie.posix.o src/desktop/tip/tibetan/tibetan_dict.posix.o src/fs/blk_mem.posix.o src/fs/blk_file.posix.o src/fs/blk_qcow2.posix.o src/fs/blk_part.posix.o src/fs/vol.posix.o src/fs/file.posix.o $(CLU_APPS_POSIX_OBJS) src/apps/clu/clu.posix.o
+$(TEST_CLARITY_BIN): verify/tests/test_clarity_frames.c src/apps/clarity/clarity_book.posix.o src/kernel/libstr.posix.o src/desktop/window/pmc.posix.o src/media/sdk/lukhash_score.posix.o src/apps/review/review.posix.o src/apps/chokanji/launchers.posix.o src/apps/chokanji/pmc.posix.o src/apps/chokanji/cab.posix.o src/apps/chokanji/clock.posix.o src/languages/microscript/microscript.posix.o src/apps/chokanji/kconv.posix.o src/apps/chokanji/xfconv.posix.o src/apps/chokanji/bpk_core.posix.o src/apps/chokanji/unpack.posix.o src/apps/browser/pdf_reader.posix.o src/desktop/display/image_decode.posix.o src/desktop/window/dnd.posix.o src/apps/clarity/clarity.posix.o src/apps/clarity/clarity_layout.posix.o src/apps/clarity/clarity_render.posix.o src/apps/clarity/clarity_export.posix.o src/desktop/window/wnd.posix.o src/desktop/window/app_menu.posix.o src/desktop/window/event.posix.o src/desktop/display/dp_core.posix.o src/desktop/display/icons_bundle.posix.o src/desktop/font/troncode.posix.o src/desktop/font/jis_fonts.posix.o src/desktop/font/tibetan_fonts.posix.o src/desktop/font/font_mgr.posix.o src/cores/core_posix.posix.o src/cores/core_init.posix.o src/drivers/virtio/virtio.posix.o src/drivers/virtio/virtio_blk.posix.o src/apps/cabinet/vobj.posix.o src/apps/workbench/desktop.posix.o src/apps/workbench/workbench.posix.o src/apps/workbench/tracker.posix.o src/apps/workbench/about.posix.o src/apps/workbench/global_menu.posix.o src/apps/cabinet/vobj_manager.posix.o src/apps/browser/tad_browser.posix.o src/apps/terminal/gterm.posix.o src/apps/editor/t_editor.posix.o src/media/player/audio_player.posix.o src/apps/volumes/b_drivesetup.posix.o src/media/orchestra/orchestra.posix.o src/media/orchestra/orchestra_stage.posix.o src/media/orchestra/orchestra_arrange.posix.o src/media/orchestra/orchestra_piano.posix.o src/media/orchestra/orchestra_score.posix.o src/media/orchestra/orchestra_mix.posix.o src/media/orchestra/orchestra_insert.posix.o src/media/orchestra/orchestra_about.posix.o src/media/orchestra/orchestra_session.posix.o src/media/orchestra/orchestra_smf.posix.o src/media/orchestra/orch_rt.posix.o src/media/dsp/dsp_wa.posix.o src/media/dsp/dsp_shims.posix.o src/media/dsp/dsp_synth.posix.o src/media/dsp/dsp_insert.posix.o src/apps/chat/chat.posix.o src/apps/chat/chat_xml.posix.o src/desktop/settings/language.posix.o src/desktop/settings/control_panel.posix.o src/desktop/settings/appearance.posix.o src/desktop/settings/desktop.posix.o src/desktop/settings/display.posix.o src/desktop/settings/input.posix.o src/desktop/settings/sound.posix.o src/desktop/settings/network.posix.o src/desktop/settings/media.posix.o src/desktop/settings/security.posix.o src/desktop/settings/system.posix.o src/desktop/settings/terminal.posix.o src/desktop/industrial/hmi/hmi_core.posix.o src/desktop/industrial/hmi/hmi_switch.posix.o src/desktop/industrial/hmi/hmi_selector.posix.o src/desktop/industrial/hmi/hmi_volume.posix.o src/desktop/industrial/hmi/hmi_meter.posix.o src/desktop/industrial/hmi/hmi_controller.posix.o src/desktop/industrial/hmi/hmi_panel.posix.o src/desktop/tip/japanese/mozc_kkc.posix.o src/desktop/tip/tip_ife.posix.o src/desktop/tip/tip_task.posix.o src/desktop/tip/tip_vobj.posix.o src/desktop/tip/tibetan/wylie.posix.o src/desktop/tip/tibetan/tibetan_dict.posix.o src/fs/blk_mem.posix.o src/fs/blk_file.posix.o src/fs/blk_qcow2.posix.o src/fs/blk_part.posix.o src/fs/vol.posix.o src/fs/file.posix.o $(CLU_APPS_POSIX_OBJS) src/apps/clu/clu.posix.o
 	$(CC) $(CFLAGS) -Iinclude -Isrc $^ -o $@ $(LDFLAGS) $(SDL_LIBS)
 
 test-clarity: $(TEST_CLARITY_BIN)
@@ -1095,7 +1010,7 @@ test-clarity: $(TEST_CLARITY_BIN)
 
 # ── Clarity Hypermedia & DND tests ──────────────────────────────────
 TEST_CLARITY_HYPERMEDIA_BIN = ./.build/test_clarity_hypermedia
-$(TEST_CLARITY_HYPERMEDIA_BIN): verify/tests/test_clarity_hypermedia.c src/apps/clarity/clarity_book.posix.o src/kernel/libstr.posix.o src/desktop/window/pmc.posix.o src/media/sdk/lukhash_score.posix.o src/apps/review/review.posix.o src/apps/chokanji/launchers.posix.o src/apps/chokanji/pmc.posix.o src/apps/chokanji/cab.posix.o src/apps/chokanji/clock.posix.o src/languages/microscript/microscript.posix.o src/apps/chokanji/kconv.posix.o src/apps/chokanji/xfconv.posix.o src/apps/chokanji/bpk_core.posix.o src/apps/chokanji/unpack.posix.o src/apps/browser/pdf_reader.posix.o src/desktop/graphics/image_decode.posix.o src/desktop/window/dnd.posix.o src/apps/clarity/clarity.posix.o src/apps/clarity/clarity_layout.posix.o src/apps/clarity/clarity_render.posix.o src/apps/clarity/clarity_export.posix.o src/desktop/window/wnd.posix.o src/desktop/window/app_menu.posix.o src/desktop/window/event.posix.o src/desktop/graphics/dp_core.posix.o src/desktop/graphics/icons_bundle.posix.o src/desktop/font/troncode.posix.o src/desktop/font/jis_fonts.posix.o src/desktop/font/tibetan_fonts.posix.o src/desktop/font/font_mgr.posix.o src/cores/core_posix.posix.o src/cores/core_init.posix.o src/drivers/virtio/virtio.posix.o src/drivers/virtio/virtio_blk.posix.o src/apps/cabinet/vobj.posix.o src/apps/workbench/desktop.posix.o src/apps/workbench/workbench.posix.o src/apps/workbench/tracker.posix.o src/apps/workbench/about.posix.o src/apps/workbench/global_menu.posix.o src/apps/cabinet/vobj_manager.posix.o src/apps/browser/tad_browser.posix.o src/apps/terminal/gterm.posix.o src/apps/editor/t_editor.posix.o src/media/player/audio_player.posix.o src/apps/volumes/b_drivesetup.posix.o src/media/orchestra/orchestra.posix.o src/media/orchestra/orchestra_stage.posix.o src/media/orchestra/orchestra_arrange.posix.o src/media/orchestra/orchestra_piano.posix.o src/media/orchestra/orchestra_score.posix.o src/media/orchestra/orchestra_mix.posix.o src/media/orchestra/orchestra_insert.posix.o src/media/orchestra/orchestra_about.posix.o src/media/orchestra/orchestra_session.posix.o src/media/orchestra/orchestra_smf.posix.o src/media/orchestra/orch_rt.posix.o src/media/dsp/dsp_wa.posix.o src/media/dsp/dsp_shims.posix.o src/media/dsp/dsp_synth.posix.o src/media/dsp/dsp_insert.posix.o src/apps/chat/chat.posix.o src/apps/chat/chat_xml.posix.o src/desktop/settings/language.posix.o src/desktop/settings/control_panel.posix.o src/desktop/settings/appearance.posix.o src/desktop/settings/desktop.posix.o src/desktop/settings/display.posix.o src/desktop/settings/input.posix.o src/desktop/settings/sound.posix.o src/desktop/settings/network.posix.o src/desktop/settings/media.posix.o src/desktop/settings/security.posix.o src/desktop/settings/system.posix.o src/desktop/settings/terminal.posix.o src/desktop/industrial/hmi/hmi_core.posix.o src/desktop/industrial/hmi/hmi_switch.posix.o src/desktop/industrial/hmi/hmi_selector.posix.o src/desktop/industrial/hmi/hmi_volume.posix.o src/desktop/industrial/hmi/hmi_meter.posix.o src/desktop/industrial/hmi/hmi_controller.posix.o src/desktop/industrial/hmi/hmi_panel.posix.o src/desktop/tip/japanese/mozc_kkc.posix.o src/desktop/tip/tip_ife.posix.o src/desktop/tip/tip_task.posix.o src/desktop/tip/tip_vobj.posix.o src/desktop/tip/tibetan/wylie.posix.o src/desktop/tip/tibetan/tibetan_dict.posix.o src/fs/blk_mem.posix.o src/fs/blk_file.posix.o src/fs/blk_qcow2.posix.o src/fs/blk_part.posix.o src/fs/vol.posix.o src/fs/file.posix.o $(CLU_APPS_POSIX_OBJS) src/apps/clu/clu.posix.o
+$(TEST_CLARITY_HYPERMEDIA_BIN): verify/tests/test_clarity_hypermedia.c src/apps/clarity/clarity_book.posix.o src/kernel/libstr.posix.o src/desktop/window/pmc.posix.o src/media/sdk/lukhash_score.posix.o src/apps/review/review.posix.o src/apps/chokanji/launchers.posix.o src/apps/chokanji/pmc.posix.o src/apps/chokanji/cab.posix.o src/apps/chokanji/clock.posix.o src/languages/microscript/microscript.posix.o src/apps/chokanji/kconv.posix.o src/apps/chokanji/xfconv.posix.o src/apps/chokanji/bpk_core.posix.o src/apps/chokanji/unpack.posix.o src/apps/browser/pdf_reader.posix.o src/desktop/display/image_decode.posix.o src/desktop/window/dnd.posix.o src/apps/clarity/clarity.posix.o src/apps/clarity/clarity_layout.posix.o src/apps/clarity/clarity_render.posix.o src/apps/clarity/clarity_export.posix.o src/desktop/window/wnd.posix.o src/desktop/window/app_menu.posix.o src/desktop/window/event.posix.o src/desktop/display/dp_core.posix.o src/desktop/display/icons_bundle.posix.o src/desktop/font/troncode.posix.o src/desktop/font/jis_fonts.posix.o src/desktop/font/tibetan_fonts.posix.o src/desktop/font/font_mgr.posix.o src/cores/core_posix.posix.o src/cores/core_init.posix.o src/drivers/virtio/virtio.posix.o src/drivers/virtio/virtio_blk.posix.o src/apps/cabinet/vobj.posix.o src/apps/workbench/desktop.posix.o src/apps/workbench/workbench.posix.o src/apps/workbench/tracker.posix.o src/apps/workbench/about.posix.o src/apps/workbench/global_menu.posix.o src/apps/cabinet/vobj_manager.posix.o src/apps/browser/tad_browser.posix.o src/apps/terminal/gterm.posix.o src/apps/editor/t_editor.posix.o src/media/player/audio_player.posix.o src/apps/volumes/b_drivesetup.posix.o src/media/orchestra/orchestra.posix.o src/media/orchestra/orchestra_stage.posix.o src/media/orchestra/orchestra_arrange.posix.o src/media/orchestra/orchestra_piano.posix.o src/media/orchestra/orchestra_score.posix.o src/media/orchestra/orchestra_mix.posix.o src/media/orchestra/orchestra_insert.posix.o src/media/orchestra/orchestra_about.posix.o src/media/orchestra/orchestra_session.posix.o src/media/orchestra/orchestra_smf.posix.o src/media/orchestra/orch_rt.posix.o src/media/dsp/dsp_wa.posix.o src/media/dsp/dsp_shims.posix.o src/media/dsp/dsp_synth.posix.o src/media/dsp/dsp_insert.posix.o src/apps/chat/chat.posix.o src/apps/chat/chat_xml.posix.o src/desktop/settings/language.posix.o src/desktop/settings/control_panel.posix.o src/desktop/settings/appearance.posix.o src/desktop/settings/desktop.posix.o src/desktop/settings/display.posix.o src/desktop/settings/input.posix.o src/desktop/settings/sound.posix.o src/desktop/settings/network.posix.o src/desktop/settings/media.posix.o src/desktop/settings/security.posix.o src/desktop/settings/system.posix.o src/desktop/settings/terminal.posix.o src/desktop/industrial/hmi/hmi_core.posix.o src/desktop/industrial/hmi/hmi_switch.posix.o src/desktop/industrial/hmi/hmi_selector.posix.o src/desktop/industrial/hmi/hmi_volume.posix.o src/desktop/industrial/hmi/hmi_meter.posix.o src/desktop/industrial/hmi/hmi_controller.posix.o src/desktop/industrial/hmi/hmi_panel.posix.o src/desktop/tip/japanese/mozc_kkc.posix.o src/desktop/tip/tip_ife.posix.o src/desktop/tip/tip_task.posix.o src/desktop/tip/tip_vobj.posix.o src/desktop/tip/tibetan/wylie.posix.o src/desktop/tip/tibetan/tibetan_dict.posix.o src/fs/blk_mem.posix.o src/fs/blk_file.posix.o src/fs/blk_qcow2.posix.o src/fs/blk_part.posix.o src/fs/vol.posix.o src/fs/file.posix.o $(CLU_APPS_POSIX_OBJS) src/apps/clu/clu.posix.o
 	$(CC) $(CFLAGS) -Iinclude -Isrc $^ -o $@ $(LDFLAGS) $(SDL_LIBS)
 
 test-clarity-hypermedia: $(TEST_CLARITY_HYPERMEDIA_BIN)
@@ -1104,17 +1019,14 @@ test-clarity-hypermedia: $(TEST_CLARITY_HYPERMEDIA_BIN)
 
 # ── Clarity Tibetan Osal Book & Legal TAD tests ─────────────────────
 TEST_CLARITY_BOOK_BIN = ./.build/test_clarity_osal_book
-$(TEST_CLARITY_BOOK_BIN): verify/tests/test_clarity_osal_book.c src/apps/clarity/clarity_book.posix.o src/apps/clarity/clarity.posix.o src/apps/clarity/clarity_layout.posix.o src/apps/clarity/clarity_render.posix.o src/apps/clarity/clarity_export.posix.o src/apps/browser/tad_browser.posix.o src/desktop/tip/tibetan/wylie.posix.o src/desktop/font/troncode.posix.o src/desktop/font/tibetan_fonts.posix.o src/desktop/font/jis_fonts.posix.o src/desktop/graphics/dp_core.posix.o src/desktop/window/wnd.posix.o src/desktop/window/app_menu.posix.o src/desktop/window/event.posix.o src/kernel/libstr.posix.o src/fs/file.posix.o src/fs/vol.posix.o src/fs/blk_file.posix.o src/fs/blk_mem.posix.o src/fs/blk_part.posix.o src/fs/blk_qcow2.posix.o src/cores/core_posix.posix.o src/cores/core_init.posix.o src/drivers/virtio/virtio.posix.o src/drivers/virtio/virtio_blk.posix.o src/apps/cabinet/vobj.posix.o src/apps/cabinet/vobj_manager.posix.o src/apps/workbench/desktop.posix.o src/apps/workbench/workbench.posix.o src/apps/workbench/tracker.posix.o src/apps/workbench/about.posix.o src/apps/workbench/global_menu.posix.o src/desktop/graphics/icons_bundle.posix.o src/desktop/graphics/image_decode.posix.o src/desktop/window/dnd.posix.o src/desktop/window/pmc.posix.o src/media/sdk/lukhash_score.posix.o src/apps/review/review.posix.o src/apps/chokanji/launchers.posix.o src/apps/chokanji/pmc.posix.o src/apps/chokanji/cab.posix.o src/apps/chokanji/clock.posix.o src/languages/microscript/microscript.posix.o src/apps/chokanji/kconv.posix.o src/apps/chokanji/xfconv.posix.o src/apps/chokanji/bpk_core.posix.o src/apps/chokanji/unpack.posix.o src/apps/browser/pdf_reader.posix.o src/desktop/font/font_mgr.posix.o src/apps/terminal/gterm.posix.o src/apps/editor/t_editor.posix.o src/media/player/audio_player.posix.o src/apps/volumes/b_drivesetup.posix.o src/media/orchestra/orchestra.posix.o src/media/orchestra/orchestra_stage.posix.o src/media/orchestra/orchestra_arrange.posix.o src/media/orchestra/orchestra_piano.posix.o src/media/orchestra/orchestra_score.posix.o src/media/orchestra/orchestra_mix.posix.o src/media/orchestra/orchestra_insert.posix.o src/media/orchestra/orchestra_about.posix.o src/media/orchestra/orchestra_session.posix.o src/media/orchestra/orchestra_smf.posix.o src/media/orchestra/orch_rt.posix.o src/media/dsp/dsp_wa.posix.o src/media/dsp/dsp_shims.posix.o src/media/dsp/dsp_synth.posix.o src/media/dsp/dsp_insert.posix.o src/apps/chat/chat.posix.o src/apps/chat/chat_xml.posix.o src/desktop/settings/language.posix.o src/desktop/settings/control_panel.posix.o src/desktop/settings/appearance.posix.o src/desktop/settings/desktop.posix.o src/desktop/settings/display.posix.o src/desktop/settings/input.posix.o src/desktop/settings/sound.posix.o src/desktop/settings/network.posix.o src/desktop/settings/media.posix.o src/desktop/settings/security.posix.o src/desktop/settings/system.posix.o src/desktop/settings/terminal.posix.o src/desktop/industrial/hmi/hmi_core.posix.o src/desktop/industrial/hmi/hmi_switch.posix.o src/desktop/industrial/hmi/hmi_selector.posix.o src/desktop/industrial/hmi/hmi_volume.posix.o src/desktop/industrial/hmi/hmi_meter.posix.o src/desktop/industrial/hmi/hmi_controller.posix.o src/desktop/industrial/hmi/hmi_panel.posix.o src/desktop/tip/japanese/mozc_kkc.posix.o src/desktop/tip/tip_ife.posix.o src/desktop/tip/tip_task.posix.o src/desktop/tip/tip_vobj.posix.o src/desktop/tip/tibetan/tibetan_dict.posix.o $(CLU_APPS_POSIX_OBJS) src/apps/clu/clu.posix.o
+$(TEST_CLARITY_BOOK_BIN): verify/tests/test_clarity_osal_book.c src/apps/clarity/clarity_book.posix.o src/apps/clarity/clarity.posix.o src/apps/clarity/clarity_layout.posix.o src/apps/clarity/clarity_render.posix.o src/apps/clarity/clarity_export.posix.o src/apps/browser/tad_browser.posix.o src/desktop/tip/tibetan/wylie.posix.o src/desktop/font/troncode.posix.o src/desktop/font/tibetan_fonts.posix.o src/desktop/font/jis_fonts.posix.o src/desktop/display/dp_core.posix.o src/desktop/window/wnd.posix.o src/desktop/window/app_menu.posix.o src/desktop/window/event.posix.o src/kernel/libstr.posix.o src/fs/file.posix.o src/fs/vol.posix.o src/fs/blk_file.posix.o src/fs/blk_mem.posix.o src/fs/blk_part.posix.o src/fs/blk_qcow2.posix.o src/cores/core_posix.posix.o src/cores/core_init.posix.o src/drivers/virtio/virtio.posix.o src/drivers/virtio/virtio_blk.posix.o src/apps/cabinet/vobj.posix.o src/apps/cabinet/vobj_manager.posix.o src/apps/workbench/desktop.posix.o src/apps/workbench/workbench.posix.o src/apps/workbench/tracker.posix.o src/apps/workbench/about.posix.o src/apps/workbench/global_menu.posix.o src/desktop/display/icons_bundle.posix.o src/desktop/display/image_decode.posix.o src/desktop/window/dnd.posix.o src/desktop/window/pmc.posix.o src/media/sdk/lukhash_score.posix.o src/apps/review/review.posix.o src/apps/chokanji/launchers.posix.o src/apps/chokanji/pmc.posix.o src/apps/chokanji/cab.posix.o src/apps/chokanji/clock.posix.o src/languages/microscript/microscript.posix.o src/apps/chokanji/kconv.posix.o src/apps/chokanji/xfconv.posix.o src/apps/chokanji/bpk_core.posix.o src/apps/chokanji/unpack.posix.o src/apps/browser/pdf_reader.posix.o src/desktop/font/font_mgr.posix.o src/apps/terminal/gterm.posix.o src/apps/editor/t_editor.posix.o src/media/player/audio_player.posix.o src/apps/volumes/b_drivesetup.posix.o src/media/orchestra/orchestra.posix.o src/media/orchestra/orchestra_stage.posix.o src/media/orchestra/orchestra_arrange.posix.o src/media/orchestra/orchestra_piano.posix.o src/media/orchestra/orchestra_score.posix.o src/media/orchestra/orchestra_mix.posix.o src/media/orchestra/orchestra_insert.posix.o src/media/orchestra/orchestra_about.posix.o src/media/orchestra/orchestra_session.posix.o src/media/orchestra/orchestra_smf.posix.o src/media/orchestra/orch_rt.posix.o src/media/dsp/dsp_wa.posix.o src/media/dsp/dsp_shims.posix.o src/media/dsp/dsp_synth.posix.o src/media/dsp/dsp_insert.posix.o src/apps/chat/chat.posix.o src/apps/chat/chat_xml.posix.o src/desktop/settings/language.posix.o src/desktop/settings/control_panel.posix.o src/desktop/settings/appearance.posix.o src/desktop/settings/desktop.posix.o src/desktop/settings/display.posix.o src/desktop/settings/input.posix.o src/desktop/settings/sound.posix.o src/desktop/settings/network.posix.o src/desktop/settings/media.posix.o src/desktop/settings/security.posix.o src/desktop/settings/system.posix.o src/desktop/settings/terminal.posix.o src/desktop/industrial/hmi/hmi_core.posix.o src/desktop/industrial/hmi/hmi_switch.posix.o src/desktop/industrial/hmi/hmi_selector.posix.o src/desktop/industrial/hmi/hmi_volume.posix.o src/desktop/industrial/hmi/hmi_meter.posix.o src/desktop/industrial/hmi/hmi_controller.posix.o src/desktop/industrial/hmi/hmi_panel.posix.o src/desktop/tip/japanese/mozc_kkc.posix.o src/desktop/tip/tip_ife.posix.o src/desktop/tip/tip_task.posix.o src/desktop/tip/tip_vobj.posix.o src/desktop/tip/tibetan/tibetan_dict.posix.o $(CLU_APPS_POSIX_OBJS) src/apps/clu/clu.posix.o
 	$(CC) $(CFLAGS) -Iinclude -Isrc $^ -o $@ $(LDFLAGS) $(SDL_LIBS)
 
 test-clarity-book: $(TEST_CLARITY_BOOK_BIN)
 	./$(TEST_CLARITY_BOOK_BIN)
 	@echo "[CLARITY-BOOK] All Clarity Tibetan Osal Book tests passed."
 
-
-# ═══════════════════════════════════════════════════════════════════
 # QEMU VirtIO Desktop
-# ═══════════════════════════════════════════════════════════════════
 qemu: tad_bin $(QEMU_TARGET)
 	@echo "=========================================================="
 	@echo " B-System QEMU VirtIO Desktop built!"
@@ -1134,9 +1046,7 @@ run-qemu: $(QEMU_TARGET)
 test-qemu: $(QEMU_TARGET)
 	@./$(QEMU_TARGET)
 
-# ═══════════════════════════════════════════════════════════════════
 # T-Kernel SDL2 host build (development / debug on host)
-# ═══════════════════════════════════════════════════════════════════
 kernel: tad_bin $(TKERNEL_TARGET)
 	@echo "=========================================================="
 	@echo " Sakamura T-Kernel 2.0 Engine built: $(TKERNEL_TARGET)"
@@ -1157,7 +1067,6 @@ src/drivers/broadcom/%.tkernel.o: src/drivers/broadcom/%.c
 $(TKERNEL_TARGET): $(TKERNEL_OBJS)
 	$(CC) $(TKERNEL_OBJS) -o $@ $(LDFLAGS) $(SDL_LIBS)
 
-# ===================================================================
 sakamura: tad_bin $(SAKAMURA_TARGET)
 	@echo "=========================================================="
 	@echo " Sakamura T-Kernel 2.0 Engine (UART/VirtIO Mode) built: $(SAKAMURA_TARGET)"
@@ -1179,9 +1088,7 @@ $(SAKAMURA_TARGET): $(SAKAMURA_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(SAKAMURA_OBJS) -o $@ $(LDFLAGS) $(SDL_LIBS)
 
-# ═══════════════════════════════════════════════════════════════════
 # µBTRON-FOMA Mobile Engine (Target 10: AArch32 UMTS Mobile Profile)
-# ═══════════════════════════════════════════════════════════════════
 foma: tad_bin $(FOMA_TARGET)
 	@echo "=========================================================="
 	@echo " µBTRON-FOMA Mobile Engine built: $(FOMA_TARGET)"
@@ -1348,9 +1255,7 @@ test-uefi-storage: $(UEFI_TARGET) storage-images
 	@echo " Media: Live USB, Installed HDD, Bootable CD-ROM"
 	@echo "=========================================================="
 	@bash scripts/test_uefi_storage.sh
-# ═══════════════════════════════════════════════════════════════════
 # NEC PC-98 Kernel Desktop (Honoring Awe Morris — zedBSD Pioneer)
-# ═══════════════════════════════════════════════════════════════════
 PC98_CFLAGS = -O2 -Wall -Wextra -std=c99 -mno-sse -mno-mmx -mno-sse2 -DBTRON_TARGET=5 -DBTRON_PC98_TARGET $(COMMON_INCLUDES)
 
 %.pc98.o: %.c
@@ -1395,9 +1300,7 @@ test-pc98: $(PC98_TARGET)
 	@echo "=========================================================="
 	@bash scripts/test_pc98.sh
 
-# ═══════════════════════════════════════════════════════════════════
 # Motorola 68040 Macintosh Quadra 800 Kernel (q800)
-# ═══════════════════════════════════════════════════════════════════
 M68K_TARGET     = downloads/quadra-800/btron-m68k.elf
 M68K_LD_SCRIPT  = src/drivers/m68k/m68k_q800.ld
 M68K_CFLAGS     = -O2 -Wall -Wextra -std=c99 -mcpu=68040 -ffreestanding -nostdlib -DBTRON_TARGET=7 -DBTRON_M68K_TARGET $(COMMON_INCLUDES)
@@ -1450,9 +1353,7 @@ test-m68k: $(M68K_TARGET)
 	@echo "=========================================================="
 	@bash scripts/test_m68k.sh
 
-# ═══════════════════════════════════════════════════════════════════
 # Sony PlayStation 2 Emotion Engine Kernel (ps2 / PCSX2) [Target 8]
-# ═══════════════════════════════════════════════════════════════════
 AUTO_GUI       ?= 1
 # HIDTRACE=1: Trace per-keypress and USB control-transfers on console (0: disabled)
 HIDTRACE       ?= 0
@@ -1515,8 +1416,6 @@ PS2_GL_SRCS    = src/desktop/graphics/gles/gl_dispatch.c     \
                  src/media/sdk/glgears.c       \
                  $(DEMO_SRCS)             \
                  $(PS2_QUAKE_SRCS)
-# PS2_MSX=1: Link B-MSX (7.5 MB heap).  Default on so gterm `msx` is a real
-# window, not the weak stub.  PS2_MSX=0 parks the core and restores 11 MB heap.
 PS2_MSX         ?= 1
 PS2_MSX_SRCS    = $(if $(filter 1,$(PS2_MSX)),$(MSX_SRCS) src/emulators/msx/msx_app.c,)
 # PS2_QUAKE=1: Link Quake Light Sport (256 KiB hunk; one BSP at a time, PAK on media).
@@ -1565,7 +1464,6 @@ PS2_SRCS       = $(PS2_STARTUP)           \
                  $(TINYGL_SRCS)           \
                  $(PS2_GL_SRCS)           \
                  src/kernel/libstr.c      \
-                 src/kernel/libint64.c    \
                  $(COMMON_NO_SDL_SRCS)    \
                  src/apps/workbench/ps2_tile.c
 PS2_OBJS       = src/drivers/playstation2/boot_ps2.ps2.o         \
@@ -1573,7 +1471,6 @@ PS2_OBJS       = src/drivers/playstation2/boot_ps2.ps2.o         \
                  $(PS2_SYS_VOL_OBJ)                    \
                  $(PS2_SRCS:.c=.ps2.o)
 
-# Built-in 1 MiB /SYS RAM volume embedded in PS2 image .data (full /SYS with Osal stays on ISO)
 PS2_SYS_VOL_IMG     = .build/ps2_sys.vol
 PS2_SYS_VOL_OBJ     = src/drivers/playstation2/ps2_sys_vol.ps2.o
 PS2_SYS_VOL_SOURCE  = src/drivers/playstation2/ps2_sys_vol.s
@@ -1584,7 +1481,6 @@ $(PS2_SYS_VOL_IMG): mkbtronfs tools/manifest_ps2.txt
 $(PS2_SYS_VOL_OBJ): $(PS2_SYS_VOL_SOURCE) $(PS2_SYS_VOL_IMG)
 	$(PS2_CC) -I. -c $< -o $@
 
-# MIPS O32 calling convention rules: mips2 ISA ensures consistent varargs and 32-bit GPR ABI
 %.ps2.o: %.s
 	$(PS2_CC) -c $< -o $@
 
@@ -1639,10 +1535,7 @@ BENCH_APP      ?= 0
 BENCH_APP_FRAMES ?= 60
 # BENCH_LAUNCH_FRAMES: Frames for launcher-by-key cycle (default: 3)
 BENCH_LAUNCH_FRAMES ?= 3
-# BENCH_GS: GS hardware census (1: stage 1 readback, 2: live desktop, 6: PSMCT16 plate, 7: rotation)
 BENCH_GS       ?= 0
-# BENCH_TEX: Texture plane before/after title-tick differential census
-# BENCH_ORDER: Execution ordering (1: lilcu demo before XMB, 0: XMB first)
 BENCH_TEX      ?= 0
 BENCH_ORDER    ?= 0
 $(PS2_BENCH_OBJ): PS2_CFLAGS += -DBTRON_PS2_BENCH=1 -DBTRON_PS2_PROBE=1 -DBTRON_PS2_BENCH_APP=$(BENCH_APP) \
@@ -1653,8 +1546,6 @@ $(PS2_BENCH_OBJ): PS2_CFLAGS += -DBTRON_PS2_BENCH=1 -DBTRON_PS2_PROBE=1 -DBTRON_
                                 -DBTRON_PS2_BENCH_GS=$(BENCH_GS)
 
 PS2_BGS_STAMP = .build/ps2-bgs.stamp
-# The frame budget is IN the key: it is a -D of this same object, and a loop that re-runs with
-# BENCH_APP_FRAMES=12 after a run at 60 would otherwise silently reuse the 60-frame image.
 PS2_BGS_KEY := $(BENCH_APP):$(BENCH_GS):$(BENCH_LAUNCH_FRAMES):$(BENCH_APP_FRAMES):$(BENCH_TEX):$(BENCH_ORDER)
 PS2_BGS_PREV := $(shell cat $(PS2_BGS_STAMP) 2>/dev/null)
 ifneq ($(PS2_BGS_PREV),$(PS2_BGS_KEY))
@@ -1664,7 +1555,6 @@ endif
 %.pbench.o: %.c
 	$(PS2_CC) $(PS2_CFLAGS) -MMD -MP -c $< -o $@
 
-# PS2_FP: Floating-point mode (hw: COP1 hardware with CSR cost penalty; soft: software libcalls)
 PS2_FP ?= hw
 PS2_FP_OBJ     = src/drivers/playstation2/ps2_builtins.ps2.o
 PS2_KERNEL_OBJ = src/desktop/graphics/tinygl/vertex_stage.ps2.o
@@ -1725,9 +1615,6 @@ $(PS2_TARGET): $(PS2_OBJS) $(PS2_LD_SCRIPT)
 	@echo "[PS2-ELF] Built: $@"
 	@file $@
 
-# Package bootable ISO (SYSTEM.CNF, BTRON.ELF, SYS.VOL, ANDERS.VOL, QUAKE assets).
-# Retail PS2 model: the ELF is the RAM working set; PAK/ROMs live on the
-# disc (CD ~700 MiB, DVD ~4 GiB).  Do not incbin pak0 into the ELF.
 $(PS2_ISO): $(PS2_TARGET) mkbtronfs tools/manifest.txt tools/manifest_anders.txt $(wildcard assets/quake/pak/pak0.pak) $(wildcard assets/quake/drone1m*.dem)
 	@mkdir -p $(dir $@)
 	@echo "=========================================================="
@@ -1790,8 +1677,6 @@ ps2-cfg:
 	    if [ ! -e "$(PCSX2_DATA)/bios/$$n" ] && [ ! -L "$(PCSX2_DATA)/bios/$$n" ]; then \
 	        ln -s "$$f" "$(PCSX2_DATA)/bios/$$n"; fi; done
 
-# Default boots the ISO so CDVD/FILEIO see PAK0.PAK.  ELF=1 is host: ELF
-# with an empty tray (Quake stays on the slipgate stub).
 run-ps2: $(PS2_TARGET) $(if $(filter 1,$(ELF)),,$(PS2_ISO)) ps2-cfg
 	@echo "=========================================================="
 	@echo " Launching B-System PS2 on PCSX2 Emulator"
@@ -1840,17 +1725,10 @@ test-ps2-softfloat: $(TEST_PSFLOAT_BIN)
 	@echo "=========================================================="
 	@./$(TEST_PSFLOAT_BIN)
 
-$(TEST_PSFLOAT_BIN): $(TEST_PSFLOAT_OBJS) src/drivers/playstation2/ps2_builtins.c
+$(TEST_PSFLOAT_BIN): $(TEST_PSFLOAT_OBJS) src/drivers/playstation2/ps2_builtins.c src/rt/common/scalar/softfp.c src/rt/common/scalar/math_int.c
 	@mkdir -p ./.build
-	$(CC) $(TEST_PSFLOAT_OBJS) -o $@ $(LDFLAGS) -lm
+	$(CC) $(CFLAGS) -Iinclude $(TEST_PSFLOAT_OBJS) src/rt/common/scalar/softfp.c -o $@ $(LDFLAGS) -lm
 
-# The ARM32 spelling of the same instrument.  VFPv4 converts a *32-bit* core
-# register to or from a floating one and nothing wider, and the Pi 2B image links
-# -nostdlib, so the DAW's 64-bit sample/nanosecond arithmetic reaches the runtime
-# only through names clang invents -- __aeabi_l2d, __aeabi_ul2d, __aeabi_l2f,
-# __aeabi_ul2f, __aeabi_d2lz, __aeabi_f2ulz.  `make arm-elf` proves they exist; only
-# this proves they are right, because a conversion that is 1 ulp off shows up as an
-# audio glitch on a monitor and as nothing on a host.
 TEST_ARMAEABI_SRCS = verify/tests/test_arm_aeabi.c
 TEST_ARMAEABI_OBJS = $(TEST_ARMAEABI_SRCS:.c=.test.o)
 TEST_ARMAEABI_BIN  = ./.build/test_arm_aeabi
@@ -1861,9 +1739,9 @@ test-arm-aeabi: $(TEST_ARMAEABI_BIN)
 	@echo "=========================================================="
 	@./$(TEST_ARMAEABI_BIN)
 
-$(TEST_ARMAEABI_BIN): $(TEST_ARMAEABI_OBJS) src/kernel/libaeabi.c
+$(TEST_ARMAEABI_BIN): $(TEST_ARMAEABI_OBJS) src/rt/common/scalar/aeabi.c src/rt/common/scalar/softfp.c src/rt/common/scalar/math_int.c
 	@mkdir -p ./.build
-	$(CC) $(TEST_ARMAEABI_OBJS) -o $@ $(LDFLAGS) -lm
+	$(CC) $(CFLAGS) -Iinclude $(TEST_ARMAEABI_OBJS) src/rt/common/scalar/softfp.c src/rt/common/scalar/math_int.c -o $@ $(LDFLAGS) -lm
 
 TEST_HDMI_AUDIO_SRCS = verify/tests/test_hdmi_audio.c src/drivers/broadcom/bcm2711_hdmi_audio.c src/drivers/broadcom/usb_audio_uac1.c
 TEST_HDMI_AUDIO_OBJS = $(TEST_HDMI_AUDIO_SRCS:.c=.test.o)
@@ -1982,9 +1860,6 @@ $(TEST_FSSPAN_BIN): $(TEST_FSSPAN_SRC) include/btron/span.h
 	$(CC) -std=c99 -Wall -Wextra -Wformat=2 -O1 -g -fsanitize=undefined \
 		-fno-omit-frame-pointer -Iinclude $(TEST_FSSPAN_SRC) -o $@
 
-# Kernel and record-file copies. A 79-byte name must come back as 63 bytes
-# plus a NUL, and the caller's next byte must stay put. An unbounded copy
-# walks off g_sys_name[64].
 TEST_KCOPY_SRC = verify/tests/test_kcopy.c
 TEST_KCOPY_BIN = ./.build/test_kcopy
 TEST_KCOPY_OBJS = src/kernel/sys_mgmt.c src/kernel/dev_mgr.c src/kernel/fs_record.c src/kernel/libstr.c
@@ -2001,10 +1876,6 @@ $(TEST_KCOPY_BIN): $(TEST_KCOPY_SRC) $(TEST_KCOPY_OBJS) include/rt/libstr.h
 		-fno-omit-frame-pointer -DBTRON_LIBSTR_NO_HEAP $(CFLAGS) \
 		$(TEST_KCOPY_SRC) $(TEST_KCOPY_OBJS) -o $@ -lpthread
 
-# Sized copy, freestanding assert record, and the local static-analysis gate.
-# clang --analyze is the scanner OpenBSD drives with scan-build / CodeChecker.
-# flawfinder (OpenBSD port devel/flawfinder) and cppcheck are optional: a missing
-# one prints its brew line and does not fail the sanitized contract test.
 TEST_LIBSTR_SRC = verify/tests/test_libstr_bounds.c
 TEST_LIBSTR_BIN = ./.build/test_libstr_bounds
 TEST_LIBSTR_ASAN = ./.build/test_libstr_bounds_asan
@@ -2304,7 +2175,6 @@ $(TEST_PS2ROUTING_BIN): verify/tests/test_ps2_opengl_routing.c $(FS_OBJS) src/ap
 	@mkdir -p ./.build
 	$(CC) $(CFLAGS) -Isrc verify/tests/test_ps2_opengl_routing.c $(FS_OBJS) src/apps/clu/clu.host.o $(CLU_APPS_HOST_OBJS) src/desktop/graphics/eegs/backend_eegs.c src/drivers/playstation2/ps2_gs_rec.c src/drivers/playstation2/ps2_gs_tex.c -o $@ $(LDFLAGS) -lm
 
-
 # LANE 9b: flat-color SPRITE batch packet generation and NLOOP overflow verification.
 TEST_GSPOSTER_SRCS = verify/tests/test_ps2_gs_poster.c
 TEST_GSPOSTER_OBJS = $(TEST_GSPOSTER_SRCS:.c=.test.o)
@@ -2341,7 +2211,6 @@ $(TEST_GSTEX_BIN): $(TEST_GSTEX_OBJS) src/drivers/playstation2/ps2_gs_tex.c \
 	@mkdir -p ./.build
 	$(CC) $(TEST_GSTEX_OBJS) -o $@ $(LDFLAGS)
 
-# LANE 19 rung 2: Local->Host VRAM read request packet formatting and alignment verification.
 TEST_GSREAD_SRCS = verify/tests/test_ps2_gs_read.c
 TEST_GSREAD_OBJS = $(TEST_GSREAD_SRCS:.c=.test.o)
 TEST_GSREAD_BIN  = ./.build/test_ps2_gs_read
@@ -2383,7 +2252,7 @@ $(TEST_PTRSTROKE_BIN): $(TEST_PTRSTROKE_OBJS) verify/tests/ps2_ptr_stroke.h
 	@mkdir -p ./.build
 	$(CC) $(TEST_PTRSTROKE_OBJS) -o $@ $(LDFLAGS)
 
-$(TEST_PTRACCUM_OBJ): verify/tests/test_ps2_ptr_accum.c src/desktop/graphics/dp_accel.c include/btron/dp_accel.h
+$(TEST_PTRACCUM_OBJ): verify/tests/test_ps2_ptr_accum.c src/desktop/display/dp_accel.c include/btron/dp_accel.h
 	$(CC) $(CFLAGS) -DBTRON_PS2_TARGET -MMD -MP -c $< -o $@
 
 $(TEST_PTRACCUM_BIN): $(TEST_PTRACCUM_OBJ)
@@ -2415,7 +2284,6 @@ $(TEST_FUSEDROW_DIAL_BIN): $(TEST_FUSEDROW_DIAL_OBJ) include/btron/fused_row.h
 	@mkdir -p ./.build
 	$(CC) $(TEST_FUSEDROW_DIAL_OBJ) -o $@ $(LDFLAGS)
 
-# Increment 5a: EE/GS raster stage primitive dispatch and vertex color channel ordering.
 TEST_EEGSR_SRCS = verify/tests/test_eegs_raster.c
 TEST_EEGSR_OBJS = $(TEST_EEGSR_SRCS:.c=.test.o)
 TEST_EEGSR_BIN  = ./.build/test_eegs_raster
@@ -2597,7 +2465,6 @@ test-picogl-quake-fps: .build/test_picogl_quake_fps
 test-picogl-cores: .build/test_picogl_cores
 	@./.build/test_picogl_cores
 
-# LANE 12f gate (a): batch grid map projection bit-identical check vs TinyGL vertex walk.
 TEST_GRIDMAP_SRCS = verify/tests/test_grid_map.c src/desktop/graphics/gles/gl_dispatch.c src/desktop/graphics/gles/backend_tinygl.c \
                     src/desktop/graphics/virgl/backend_virgl.c $(TINYGL_SRCS) src/media/xmb/xmb_wave.c
 TEST_GRIDMAP_OBJS = $(TEST_GRIDMAP_SRCS:.c=.gm.o)
@@ -2636,7 +2503,6 @@ $(TEST_EEGSP_BIN): $(TEST_EEGSP_OBJS) src/desktop/graphics/eegs/eegs_present.c s
 	@mkdir -p ./.build
 	$(CC) $(TEST_EEGSP_OBJS) -o $@ $(LDFLAGS)
 
-# LANE 10: hardware GIF DMA writer ring non-blocking queue capacity and completion tracking.
 TEST_GIFRING_SRCS = verify/tests/test_ps2_gif_ring.c
 TEST_GIFRING_OBJS = $(TEST_GIFRING_SRCS:.c=.test.o)
 TEST_GIFRING_BIN  = ./.build/test_ps2_gif_ring
@@ -2734,12 +2600,7 @@ $(TEST_GLMATH_BIN): verify/tests/test_gl_math_float.test.o verify/tests/gl_math_
 	@mkdir -p ./.build
 	$(CC) $^ -o $@ $(LDFLAGS) -lm
 
-
-# ═══════════════════════════════════════════════════════════════════
-# PS2 canvas byte order -- one scene, both PIXEL domains, twice built
-# ═══════════════════════════════════════════════════════════════════
-# PS2 canvas byte order verification: COLOR-order build vs canvas-order build.
-TEST_FBORDER_SRCS = verify/tests/test_fb_order.c src/desktop/graphics/dp_core.c \
+TEST_FBORDER_SRCS = verify/tests/test_fb_order.c src/desktop/display/dp_core.c \
                     src/desktop/font/troncode.c src/desktop/font/jis_fonts.c src/desktop/font/tibetan_fonts.c \
                     src/desktop/graphics/gles/gl_dispatch.c src/desktop/graphics/virgl/backend_virgl.c \
                     src/desktop/graphics/gles/gl_backend_choice.c \
@@ -2788,10 +2649,7 @@ $(TEST_FBORDER_PBIN): $(TEST_FBORDER_POBJS)
 
 -include $(TEST_FBORDER_COBJS:.o=.d) $(TEST_FBORDER_POBJS:.o=.d)
 
-
-# ═══════════════════════════════════════════════════════════════════
 # Bare-Metal MIPS Malta / Magnum Kernel (mips / QEMU) [Target 9]
-# ═══════════════════════════════════════════════════════════════════
 MIPS_TARGET     = downloads/mips64/btron-mips.elf
 MIPS_LD_SCRIPT  = src/drivers/mips/mips_qemu.ld
 MIPS_CFLAGS     = -O2 -Wall -Wextra -std=c99 -ffreestanding -nostdlib \
@@ -2846,9 +2704,7 @@ test-mips: $(MIPS_TARGET)
 	@echo "=========================================================="
 	@bash scripts/test_mips.sh
 
-# ═══════════════════════════════════════════════════════════════════
 # Bare-Metal ARM32 ELF — BCM283x Pi 2B (Cortex-A7 / ARMv7 / BCM2836)
-# ═══════════════════════════════════════════════════════════════════
 arm-elf: tad_bin $(ARM32_TARGET)
 
 %.arm32.o: %.c
@@ -2864,9 +2720,7 @@ $(ARM32_TARGET): $(ARM32_OBJS) $(BAREMETAL_LD)
 	@echo "[ARM-ELF] Built: $@"
 	@file $@
 
-# ═══════════════════════════════════════════════════════════════════
 # Bare-Metal AArch64 ELF — Pi 4B (Cortex-A72 / BCM2711)
-# ═══════════════════════════════════════════════════════════════════
 arm64-elf: tad_bin $(ARM64_TARGET)
 
 %.arm64.o: %.c
@@ -2882,16 +2736,6 @@ $(ARM64_TARGET): $(ARM64_OBJS) $(BAREMETAL_LD)
 	@echo "[ARM64-ELF] Built: $@"
 	@file $@
 
-# ═══════════════════════════════════════════════════════════════════
-# Raspberry Pi 400 — One-Shot SD Card Image & Flash
-# Target 6 (aarch64-bcm2711) Takanori Yokoyama — T-Kernel 2.0
-#
-# Usage:
-#   make pi400              — build downloads/pi-400/btron-pi400.img (64 MiB FAT32)
-#   make flash-pi400        — auto-detect SD card & flash with dd
-#   make flash-pi400 PI400_SDCARD=/dev/diskN  — explicit device
-#   make fetch-pi400-fw     — download start4.elf + fixup4.dat
-# ═══════════════════════════════════════════════════════════════════
 PI400_IMG      = downloads/pi-400/btron-pi400.img
 PI400_IMG_SIZE = 192
 PI400_FW_DIR   = third_party/pi400
@@ -2905,9 +2749,6 @@ LLVM_OBJCOPY  ?= $(shell for p in \
     llvm-objcopy; do \
     if command -v "$$p" >/dev/null 2>&1; then echo "$$p"; break; fi; done)
 
-# Auto-detect the SD card that has a FAT32 volume named PiBoot (or BTRON3PI4).
-# diskutil list -plist + grep is portable on any macOS version.
-# Produces e.g. /dev/disk16  (parent disk, not the partition slice).
 PI400_SDCARD ?= $(shell diskutil list | \
     awk '/PiBoot|BTRON3PI4/{print $$NF}' | \
     sed 's/s[0-9]*$$//' | head -1 | \
@@ -2919,8 +2760,6 @@ PI400_FIXUP4  = $(firstword $(wildcard $(PI400_FW_DIR)/fixup4.dat $(PI400_FW_DIR
 
 pi400: $(PI400_IMG)
 
-# EL3 armstub: runs at Secure EL3 before the kernel to set SCR_EL3 (no IRQ/FIQ
-# trap) and GICD_IGROUPR (Group 1) — both impossible from Non-secure EL1.
 PI400_ARMSTUB_BIN = .build/pi400/armstub8.bin
 
 $(PI400_ARMSTUB_BIN): src/drivers/broadcom/armstub8.S
@@ -2930,8 +2769,6 @@ $(PI400_ARMSTUB_BIN): src/drivers/broadcom/armstub8.S
 	$(LLVM_OBJCOPY) -O binary .build/pi400/armstub8.elf $@
 	@SZ=$$(wc -c < $@ | tr -d ' '); echo "[PI400] armstub8.bin: $$SZ bytes (EL3, linked @0x0)"
 
-# initramfs blob at 0x03000000.  A payload that stops after pak0 (~34 MiB) leaves
-# /MSX unmapped at RAM 0x05400000 and yoko4 reports "flash btron_payload.bin".
 $(PI400_PAYLOAD): $(SYS_VOL) $(MSX_VOL) scripts/tool_mk_pi400_payload.py
 	@mkdir -p .build/pi400
 	python3 scripts/tool_mk_pi400_payload.py $@
@@ -3060,10 +2897,6 @@ flash-pi400: $(PI400_IMG)
 	@echo "  Serial debug (GPIO 14/15, 115200 baud) — optional USB-UART adapter."
 	@echo "=========================================================="
 
-# ═══════════════════════════════════════════════════════════════════
-# Runs B-TRON on Raspberry Pi 2B (BCM2836, Cortex-A7, ARMv7 32-bit).
-# Supports both qemu-system-arm and qemu-system-aarch64.
-# ═══════════════════════════════════════════════════════════════════
 run-kernel: $(ARM32_TARGET)
 	@echo "=========================================================="
 	@echo " Launching T-Kernel on QEMU Raspberry Pi 2B (BCM2836)"
@@ -3163,9 +2996,7 @@ test-yoko4: $(ARM64_TARGET)
 	@echo "=========================================================="
 	@bash scripts/test_arm64_rpi4.sh
 
-# ═══════════════════════════════════════════════════════════════════
 # Debug
-# ═══════════════════════════════════════════════════════════════════
 debug-virtio: $(ARM64_TARGET)
 	$(QEMU_AARCH64) -M raspi4b -m 2G -trace "virtio_*" \
 	    -kernel $(ARM64_TARGET) -serial stdio
@@ -3177,12 +3008,10 @@ debug-gdb: $(ARM32_TARGET)
 	    $(QEMU_AARCH64) -M raspi2b -m 1G -s -S -kernel $(ARM32_TARGET) -serial stdio; \
 	fi
 
-# ═══════════════════════════════════════════════════════════════════
 # Mozc Kana-Kanji Conversion & TIP Unit Test Suite
-# ═══════════════════════════════════════════════════════════════════
 TEST_MOZC_SRCS = verify/tests/test_mozc.c src/desktop/tip/japanese/mozc_kkc.c src/desktop/tip/tip_ife.c src/desktop/tip/tibetan/wylie.c src/desktop/tip/tibetan/tibetan_dict.c \
                  src/desktop/font/troncode.c src/desktop/font/jis_fonts.c src/desktop/font/tibetan_fonts.c src/desktop/tip/tip_vobj.c src/desktop/window/wnd.c \
-                 src/desktop/graphics/dp_core.c src/apps/chokanji/pmc.c
+                 src/desktop/display/dp_core.c src/apps/chokanji/pmc.c
 TEST_MOZC_OBJS = $(TEST_MOZC_SRCS:.c=.test.o)
 TEST_MOZC_BIN  = ./.build/test_mozc
 
@@ -3198,12 +3027,10 @@ test-mozc: $(TEST_MOZC_BIN)
 $(TEST_MOZC_BIN): $(TEST_MOZC_OBJS)
 	$(CC) $(TEST_MOZC_OBJS) -o $@ $(LDFLAGS)
 
-# ═══════════════════════════════════════════════════════════════════
 # Editor UI & Internal Functions Test Suite
-# ═══════════════════════════════════════════════════════════════════
 TEST_EDITOR_SRCS = verify/tests/test_editor_ui.c src/apps/editor/t_editor.c src/desktop/window/app_menu.c src/desktop/tip/japanese/mozc_kkc.c src/desktop/tip/tip_ife.c src/desktop/tip/tibetan/wylie.c src/desktop/tip/tibetan/tibetan_dict.c \
                    src/desktop/font/troncode.c src/desktop/font/jis_fonts.c src/desktop/font/tibetan_fonts.c src/desktop/tip/tip_vobj.c src/desktop/window/wnd.c \
-                   src/desktop/graphics/dp_core.c src/apps/chokanji/pmc.c src/fs/blk_mem.c src/fs/blk_file.c src/fs/vol.c src/fs/file.c src/kernel/libstr.c
+                   src/desktop/display/dp_core.c src/apps/chokanji/pmc.c src/fs/blk_mem.c src/fs/blk_file.c src/fs/vol.c src/fs/file.c src/kernel/libstr.c
 TEST_EDITOR_OBJS = $(TEST_EDITOR_SRCS:.c=.test.o)
 TEST_EDITOR_BIN  = ./.build/test_editor
 
@@ -3216,12 +3043,10 @@ test-editor: $(TEST_EDITOR_BIN)
 $(TEST_EDITOR_BIN): $(TEST_EDITOR_OBJS)
 	$(CC) $(TEST_EDITOR_OBJS) -o $@ $(LDFLAGS)
 
-# ═══════════════════════════════════════════════════════════════════
 # TRON HMI Standard Library Test Suite
-# ═══════════════════════════════════════════════════════════════════
 TEST_HMI_SRCS = verify/tests/test_hmi.c src/desktop/industrial/hmi/hmi_core.c src/desktop/industrial/hmi/hmi_switch.c \
                 src/desktop/industrial/hmi/hmi_selector.c src/desktop/industrial/hmi/hmi_volume.c src/desktop/industrial/hmi/hmi_meter.c \
-                src/desktop/industrial/hmi/hmi_controller.c src/desktop/industrial/hmi/hmi_panel.c src/desktop/graphics/dp_core.c \
+                src/desktop/industrial/hmi/hmi_controller.c src/desktop/industrial/hmi/hmi_panel.c src/desktop/display/dp_core.c \
                 src/desktop/font/troncode.c src/desktop/font/jis_fonts.c src/desktop/font/tibetan_fonts.c src/desktop/window/wnd.c src/apps/chokanji/pmc.c
 TEST_HMI_OBJS = $(TEST_HMI_SRCS:.c=.test.o)
 TEST_HMI_BIN  = ./.build/test_hmi
@@ -3235,12 +3060,6 @@ test-hmi: $(TEST_HMI_BIN)
 $(TEST_HMI_BIN): $(TEST_HMI_OBJS)
 	$(CC) $(TEST_HMI_OBJS) -o $@ $(LDFLAGS) -lm
 
-# ═══════════════════════════════════════════════════════════════════
-# TAD packing — 5 canonical books in tad_bin/:
-#   b-book (doc/cores), b-media (doc/media), b-spec (doc/specs),
-#   b-system (apps, settings, doc/kernel/virtualization/conformance/verification),
-#   osal (assets/osal via .build/mkosalbook).
-# ═══════════════════════════════════════════════════════════════════
 PYTHON ?= $(shell for py in python3 python3.14 python3.13 python3.12 python3.11 python3.10; do if command -v $$py >/dev/null 2>&1; then echo "$$py"; break; fi; done)
 
 TAD_BOOK2TAD := $(shell \
@@ -3273,13 +3092,11 @@ html2tad:
 book2tad:
 	@$(TAD_BOOK2TAD)
 
-# ═══════════════════════════════════════════════════════════════════
 # Native TAD Document Browser & Cabinet Test Suite
-# ═══════════════════════════════════════════════════════════════════
 TEST_TAD_SRCS = verify/tests/test_tad_browser.c src/apps/browser/tad_browser.c src/apps/cabinet/vobj_manager.c src/desktop/window/dnd.c src/desktop/window/app_menu.c \
-                src/desktop/settings/appearance.c src/desktop/graphics/icons_bundle.c \
+                src/desktop/settings/appearance.c src/desktop/display/icons_bundle.c \
                 src/desktop/tip/japanese/mozc_kkc.c src/desktop/font/troncode.c src/desktop/font/jis_fonts.c src/desktop/font/tibetan_fonts.c src/desktop/tip/tip_vobj.c \
-                src/desktop/window/wnd.c src/desktop/graphics/dp_core.c src/apps/chokanji/pmc.c
+                src/desktop/window/wnd.c src/desktop/display/dp_core.c src/apps/chokanji/pmc.c
 TEST_TAD_OBJS = $(TEST_TAD_SRCS:.c=.test.o)
 TEST_TAD_BIN  = ./.build/test_tad_browser
 
@@ -3292,12 +3109,10 @@ test-tad: $(TEST_TAD_BIN) tad_bin
 $(TEST_TAD_BIN): $(TEST_TAD_OBJS)
 	$(CC) $(TEST_TAD_OBJS) -o $@ $(LDFLAGS) -lz
 
-# ═══════════════════════════════════════════════════════════════════
 # BeOS Chat & TRON IPC Pub/Sub Test Suite
-# ═══════════════════════════════════════════════════════════════════
 TEST_CHAT_SRCS = verify/tests/test_chat.c src/apps/chat/chat.c src/apps/chat/chat_xml.c \
                  src/desktop/tip/japanese/mozc_kkc.c src/desktop/font/troncode.c src/desktop/font/jis_fonts.c src/desktop/font/tibetan_fonts.c \
-                 src/desktop/window/wnd.c src/desktop/graphics/dp_core.c src/apps/chokanji/pmc.c
+                 src/desktop/window/wnd.c src/desktop/display/dp_core.c src/apps/chokanji/pmc.c
 TEST_CHAT_OBJS = $(TEST_CHAT_SRCS:.c=.test.o)
 TEST_CHAT_BIN  = ./.build/test_chat
 
@@ -3310,13 +3125,11 @@ test-chat: $(TEST_CHAT_BIN)
 $(TEST_CHAT_BIN): $(TEST_CHAT_OBJS)
 	$(CC) $(TEST_CHAT_OBJS) -o $@ $(LDFLAGS) -lz
 
-# ═══════════════════════════════════════════════════════════════════
 # BTRON Deskbar Tracker & Task Manager Test Suite
-# ═══════════════════════════════════════════════════════════════════
 TEST_TRACKER_SRCS = verify/tests/test_tracker.c src/apps/workbench/tracker.c src/apps/workbench/desktop.c src/desktop/settings/appearance.c \
                     src/apps/cabinet/vobj.c src/apps/workbench/about.c src/desktop/window/wnd.c src/apps/chokanji/pmc.c \
                     src/desktop/window/app_menu.c \
-                    src/desktop/graphics/dp_core.c src/desktop/graphics/icons_bundle.c src/desktop/font/troncode.c src/desktop/font/jis_fonts.c src/desktop/font/tibetan_fonts.c
+                    src/desktop/display/dp_core.c src/desktop/display/icons_bundle.c src/desktop/font/troncode.c src/desktop/font/jis_fonts.c src/desktop/font/tibetan_fonts.c
 TEST_TRACKER_OBJS = $(TEST_TRACKER_SRCS:.c=.test.o)
 TEST_TRACKER_BIN  = ./.build/test_tracker
 
@@ -3329,17 +3142,14 @@ test-tracker: $(TEST_TRACKER_BIN)
 $(TEST_TRACKER_BIN): $(TEST_TRACKER_OBJS)
 	$(CC) $(TEST_TRACKER_OBJS) -o $@ $(LDFLAGS) -lm
 
-# ═══════════════════════════════════════════════════════════════════
 # Desktop Banded-Present Losslessness (the PS2 present's contract, headless)
-# ═══════════════════════════════════════════════════════════════════
 TEST_CLIP_SRCS = verify/tests/test_desktop_clip.c verify/tests/test_desktop_clip_count_port.c \
                  src/apps/workbench/tracker.c src/apps/workbench/desktop.c src/desktop/settings/appearance.c \
                  src/apps/cabinet/vobj.c src/apps/workbench/about.c src/desktop/window/wnd.c src/apps/chokanji/pmc.c \
                  src/desktop/window/app_menu.c src/apps/workbench/global_menu.c src/apps/workbench/workbench.c \
-                 src/desktop/graphics/dp_core.c src/desktop/graphics/icons_bundle.c src/desktop/font/troncode.c src/desktop/font/jis_fonts.c src/desktop/font/tibetan_fonts.c
+                 src/desktop/display/dp_core.c src/desktop/display/icons_bundle.c src/desktop/font/troncode.c src/desktop/font/jis_fonts.c src/desktop/font/tibetan_fonts.c
 TEST_CLIP_OBJS = $(TEST_CLIP_SRCS:.c=.clip.o)
 TEST_CLIP_BIN  = ./.build/test_desktop_clip
-# LANE 12i rung (ii): banded presentation losslessness with counted tracker menu render.
 verify/tests/test_desktop_clip.clip.o:             CFLAGS += -Dtracker_render_menu=counted_tracker_render_menu
 src/apps/workbench/global_menu.clip.o:             CFLAGS += -Dtracker_render_menu=counted_tracker_render_menu
 src/apps/workbench/workbench.clip.o:               CFLAGS += -Dtracker_render_menu=counted_tracker_render_menu
@@ -3358,9 +3168,7 @@ $(TEST_CLIP_BIN): $(TEST_CLIP_OBJS)
 	@mkdir -p ./.build
 	$(CC) $(TEST_CLIP_OBJS) -o $@ $(LDFLAGS) -lm
 
-# ═══════════════════════════════════════════════════════════════════
 # ASYNC Real-Time Input & Cursor Budget Test Suite
-# ═══════════════════════════════════════════════════════════════════
 TEST_ASYNC_INPUT_BIN = ./.build/test_async_input_budget
 TEST_ASYNC_INPUT_SRCS = verify/tests/test_async_input_budget.c
 
@@ -3376,9 +3184,7 @@ test-async-input: $(TEST_ASYNC_INPUT_BIN)
 
 verify:
 	@$(MAKE) -C verify run
-# ═══════════════════════════════════════════════════════════════════
 # Unified Test Suite Runner
-# ═══════════════════════════════════════════════════════════════════
 
 TEST_SETTINGS_BIN = ./.build/test_settings
 TEST_SETTINGS_SRCS = verify/tests/test_language_settings.c \
@@ -3404,8 +3210,8 @@ TEST_SETTINGS_SRCS = verify/tests/test_language_settings.c \
                      src/desktop/window/wnd.c \
                      src/apps/chokanji/pmc.c \
                      src/desktop/window/app_menu.c \
-                     src/desktop/graphics/dp_core.c \
-                     src/desktop/graphics/icons_bundle.c \
+                     src/desktop/display/dp_core.c \
+                     src/desktop/display/icons_bundle.c \
                      src/desktop/tip/tip_vobj.c
 
 TEST_SETTINGS_OBJS = $(TEST_SETTINGS_SRCS:.c=.test.o)
@@ -3419,12 +3225,10 @@ test-settings: $(TEST_SETTINGS_BIN)
 	@echo "=========================================================="
 	./$(TEST_SETTINGS_BIN)
 
-# ═══════════════════════════════════════════════════════════════════
 # BTRON Global System Menu (Chokanji & Haiku) Test Suite
-# ═══════════════════════════════════════════════════════════════════
 TEST_GMENU_SRCS = verify/tests/test_global_menu.c src/apps/workbench/global_menu.c src/apps/workbench/tracker.c \
-                  src/desktop/window/app_menu.c src/desktop/graphics/icons_bundle.c \
-                  src/apps/workbench/about.c src/desktop/window/wnd.c src/apps/chokanji/pmc.c src/desktop/graphics/dp_core.c src/desktop/font/troncode.c \
+                  src/desktop/window/app_menu.c src/desktop/display/icons_bundle.c \
+                  src/apps/workbench/about.c src/desktop/window/wnd.c src/apps/chokanji/pmc.c src/desktop/display/dp_core.c src/desktop/font/troncode.c \
                   src/desktop/font/jis_fonts.c src/desktop/font/tibetan_fonts.c src/desktop/tip/tip_ife.c src/desktop/tip/japanese/mozc_kkc.c \
                   src/desktop/tip/tibetan/wylie.c src/desktop/tip/tibetan/tibetan_dict.c src/desktop/tip/tip_vobj.c
 TEST_GMENU_OBJS = $(TEST_GMENU_SRCS:.c=.test.o)
@@ -3439,9 +3243,7 @@ test-global-menu: $(TEST_GMENU_BIN)
 $(TEST_GMENU_BIN): $(TEST_GMENU_OBJS)
 	$(CC) $(TEST_GMENU_OBJS) -o $@ $(LDFLAGS) -lm
 
-# ═══════════════════════════════════════════════════════════════════
 # XMB (XrossMediaBar) OpenGL Render Verification — pixels, not promises
-# ═══════════════════════════════════════════════════════════════════
 TEST_XMB_SRCS = verify/tests/test_xmb_render.c src/media/xmb/xmb.c src/media/xmb/xmb_wave.c \
                 src/desktop/graphics/gles/gl_dispatch.c src/desktop/graphics/gles/egl_surface.c src/desktop/graphics/virgl/backend_virgl.c \
                 src/desktop/graphics/gles/gl_backend_choice.c \
@@ -3506,10 +3308,6 @@ $(TEST_GLCI_BIN): $(TEST_GLCI_OBJS)
 	@mkdir -p ./.build
 	$(CC) $(TEST_GLCI_OBJS) -o $@ $(LDFLAGS) -lm
 
-# ═══════════════════════════════════════════════════════════════════
-# XMB icon atlas: geometry on the host, sheet in the image
-# ═══════════════════════════════════════════════════════════════════
-# XMB icon atlas: geometry generation and static header validation.
 GEN_XMB_ATLAS_OBJS = verify/tests/gen_xmb_atlas.test.o
 GEN_XMB_ATLAS_BIN  = ./.build/gen_xmb_atlas
 
@@ -3528,11 +3326,9 @@ test-xmb-atlas: $(GEN_XMB_ATLAS_BIN)
 	    rm -f ./.build/xmb_atlas.h.new; exit 1; fi
 	@rm -f ./.build/xmb_atlas.h.new
 
-# ═══════════════════════════════════════════════════════════════════
 # Common Application Menu Subsystem Test Suite
-# ═══════════════════════════════════════════════════════════════════
 TEST_APP_MENU_SRCS = verify/tests/test_app_menu.c src/desktop/window/app_menu.c src/desktop/window/wnd.c src/apps/chokanji/pmc.c \
-                     src/desktop/graphics/dp_core.c src/desktop/font/troncode.c src/desktop/font/jis_fonts.c src/desktop/font/tibetan_fonts.c
+                     src/desktop/display/dp_core.c src/desktop/font/troncode.c src/desktop/font/jis_fonts.c src/desktop/font/tibetan_fonts.c
 TEST_APP_MENU_OBJS = $(TEST_APP_MENU_SRCS:.c=.test.o)
 TEST_APP_MENU_BIN  = ./.build/test_app_menu
 
@@ -3545,9 +3341,7 @@ test-app-menu: $(TEST_APP_MENU_BIN)
 $(TEST_APP_MENU_BIN): $(TEST_APP_MENU_OBJS)
 	$(CC) $(TEST_APP_MENU_OBJS) -o $@ $(LDFLAGS)
 
-# ═══════════════════════════════════════════════════════════════════
 # Review PDF & Marginalia Application Test Suite
-# ═══════════════════════════════════════════════════════════════════
 TEST_REVIEW_SRCS = verify/tests/test_review_ui.c \
                    src/apps/review/review.c \
                    src/apps/browser/pdf_reader.c \
@@ -3555,7 +3349,7 @@ TEST_REVIEW_SRCS = verify/tests/test_review_ui.c \
                    src/desktop/window/wnd.c \
                    src/desktop/window/app_menu.c \
                    src/desktop/window/event.c \
-                   src/desktop/graphics/dp_core.c \
+                   src/desktop/display/dp_core.c \
                    src/desktop/font/troncode.c \
                    src/desktop/font/jis_fonts.c \
                    src/desktop/font/tibetan_fonts.c \
@@ -3573,9 +3367,7 @@ test-review: $(TEST_REVIEW_BIN)
 $(TEST_REVIEW_BIN): $(TEST_REVIEW_OBJS)
 	$(CC) $(TEST_REVIEW_OBJS) -o $@ $(LDFLAGS) $(SDL_LIBS) -lm
 
-# ═══════════════════════════════════════════════════════════════════
 # Mouse Drivers Test Suite (UEFI PS/2 & PC-98 Bus Mouse)
-# ═══════════════════════════════════════════════════════════════════
 TEST_MOUSE_SRCS = verify/tests/test_mouse_drivers.c \
                   src/drivers/uefi/ps2_mouse.c \
                   src/drivers/pc98/pc98_mouse.c \
@@ -3592,9 +3384,7 @@ test-mouse: $(TEST_MOUSE_BIN)
 $(TEST_MOUSE_BIN): $(TEST_MOUSE_OBJS)
 	$(CC) $(TEST_MOUSE_OBJS) -o $@ $(LDFLAGS) -lm
 
-# ═══════════════════════════════════════════════════════════════════
 # B-System DriveSetup Test Suite
-# ═══════════════════════════════════════════════════════════════════
 TEST_DRIVESETUP_SRCS = verify/tests/test_b_drivesetup.c \
                        src/desktop/window/app_menu.c \
                        src/drivers/virtio/virtio_blk.c \
@@ -3641,9 +3431,7 @@ test-storage-images: $(TEST_STORAGE_IMAGES_BIN) storage-images
 $(TEST_STORAGE_IMAGES_BIN): verify/tests/test_storage_images.c src/fs/blk_file.c src/fs/blk_mem.c src/fs/blk_part.c src/fs/vol.c src/kernel/libstr.c
 	$(CC) $(CFLAGS) -Isrc/apps/volumes $^ -o $@ $(LDFLAGS) -lm
 
-# ═══════════════════════════════════════════════════════════════════
 # HD64180 — Hitachi HD64180 CPU exerciser (Hitachi HC-90/95)
-# ═══════════════════════════════════════════════════════════════════
 TEST_HD64180_SRCS = verify/tests/test_hd64180.c \
                     src/emulators/msx/hd64180.c \
                     src/emulators/msx/z80.c
@@ -3659,9 +3447,7 @@ test-hd64180: $(TEST_HD64180_BIN)
 $(TEST_HD64180_BIN): $(TEST_HD64180_OBJS)
 	$(CC) $(TEST_HD64180_OBJS) -o $@ $(LDFLAGS)
 
-# ═══════════════════════════════════════════════════════════════════
 # ZEXALL — Z80 instruction exerciser against the vendored MSX core
-# ═══════════════════════════════════════════════════════════════════
 TEST_ZEXALL_SRCS = src/emulators/msx/zexall.c \
                    src/emulators/msx/z80.c
 TEST_ZEXALL_OBJS = $(TEST_ZEXALL_SRCS:.c=.test.o)
@@ -3676,10 +3462,6 @@ test-zexall: $(TEST_ZEXALL_BIN)
 $(TEST_ZEXALL_BIN): $(TEST_ZEXALL_OBJS)
 	$(CC) $(TEST_ZEXALL_OBJS) -o $@ $(LDFLAGS)
 
-# ═══════════════════════════════════════════════════════════════════
-# tronMSX boot tracer — headless ROM frames and P/VDP/PSG traffic
-# Dev tool: msx-trace ROM=assets/msx/xxx.rom FRAMES=1300
-# ═══════════════════════════════════════════════════════════════════
 TEST_MSX_TRACE_SRCS = verify/tests/msx_trace.c $(MSX_SRCS)
 TEST_MSX_TRACE_OBJS = $(TEST_MSX_TRACE_SRCS:.c=.test.o)
 TEST_MSX_TRACE_BIN  = ./.build/msx_trace
@@ -3760,9 +3542,7 @@ $(TEST_BMSX_CFG_BIN): $(TEST_BMSX_CFG_OBJS) $(TBIOS_ROMS)
 	@mkdir -p ./.build
 	$(CC) $(TEST_BMSX_CFG_OBJS) -o $@ $(LDFLAGS)
 
-# ═══════════════════════════════════════════════════════════════════
 # T-BIOS & T-DOS Clean-Room Toolchain, ROMs, and Differential Tests
-# ═══════════════════════════════════════════════════════════════════
 PASMO_BIN    = ./.build/pasmo
 PASMO_SRCS   = third_party/pasmo/pasmo/asm.cxx \
                third_party/pasmo/pasmo/cpc.cxx \
@@ -3929,12 +3709,6 @@ test: test-tad test-editor test-chat test-mozc test-wylie test-hmi test-ski test
 	@echo " ALL B-SYSTEM TEST SUITES PASSED (100% SUCCESS)!"
 	@echo "=========================================================="
 
-# ═══════════════════════════════════════════════════════════════════
-# Clean
-# ═══════════════════════════════════════════════════════════════════
-# ═══════════════════════════════════════════════════════════════════
-# Ski Bootloader & Multi-Arch Boot Driver Test Suite
-# ═══════════════════════════════════════════════════════════════════
 TEST_SKI_SRCS = verify/tests/test_ski.c src/cores/core_smp.c \
                 src/drivers/pc98/boot_pc98.c src/drivers/broadcom/boot_arm_stub.c
 TEST_SKI_OBJS = $(TEST_SKI_SRCS:.c=.test.o)
@@ -3949,10 +3723,7 @@ test-ski: $(TEST_SKI_BIN)
 $(TEST_SKI_BIN): $(TEST_SKI_OBJS)
 	$(CC) $(TEST_SKI_OBJS) -o $@ $(LDFLAGS) -lm
 
-
-# ═══════════════════════════════════════════════════════════════════
 # Kernel TIP Extended Wylie (EWTS) Test Suite
-# ═══════════════════════════════════════════════════════════════════
 TEST_WYLIE_SRCS = verify/tests/test_wylie.c src/desktop/tip/tibetan/wylie.c
 TEST_WYLIE_OBJS = $(TEST_WYLIE_SRCS:.c=.test.o)
 TEST_WYLIE_BIN  = ./.build/test_wylie
@@ -3966,9 +3737,7 @@ test-wylie: $(TEST_WYLIE_BIN)
 $(TEST_WYLIE_BIN): $(TEST_WYLIE_OBJS)
 	$(CC) $(TEST_WYLIE_OBJS) -o $@ $(LDFLAGS) -lm
 
-# ═══════════════════════════════════════════════════════════════════
 # Quake Verification & Glitches Test Suite
-# ═══════════════════════════════════════════════════════════════════
 TEST_QUAKEC_SRCS = verify/tests/test_quakec_interpreter.c src/media/quake/core/pr_exec.c \
                    src/media/quake/sys/fs_btron.c src/media/quake/core/cmd.c src/media/quake/core/cvar.c \
                    src/media/quake/core/mem.c src/media/quake/core/mathlib.c \
@@ -4110,11 +3879,6 @@ $(TEST_QUAKE_DRONE_BIN): $(TEST_QUAKE_DRONE_OBJS)
 test-drone: $(TEST_QUAKE_DRONE_BIN)
 	@DRONE_MAP=$${DRONE_MAP:-maps/e1m1.bsp} ./$(TEST_QUAKE_DRONE_BIN)
 
-# "Footage for each level": record and re-read a track for every base episode map.
-# Each one writes assets/quake/drone<map>.dem and verifies it through the
-# player's own packet framing; a failure stops the run with that map's log.
-# The pak0.pak in the tree is the shareware one, so episodes 2-4 report SKIP and
-# start being recorded as soon as a registered pak is dropped in.
 test-drone-all: $(TEST_QUAKE_DRONE_BIN)
 	@for m in e1m1 e1m2 e1m3 e1m4 e1m5 e1m6 e1m7 e1m8 \
 	           e2m1 e2m2 e2m3 e2m4 e2m5 e2m6 e2m7 e2m8 \
@@ -4158,16 +3922,13 @@ clean:
 	rm -f ./verify/models/bfs_btree_model
 	rm -f ./verify/models/bfs_model
 
-
-# ===================================================================
 # Automated Headless Window Screenshot Capture Pipeline
-# ===================================================================
 CAPTURE_SCREENS_BIN = ./.build/capture_screens
 CAPTURE_SCREENS_SRCS = tools/capture_screens.c \
                        src/emulators/msx/msx_app.c \
                        $(MSX_SRCS) \
                        src/desktop/window/dnd.c \
-                       src/desktop/graphics/image_decode.c \
+                       src/desktop/display/image_decode.c \
                        src/apps/chokanji/pmc.c \
                        src/apps/workbench/desktop.c \
                        src/desktop/settings/language.c \
@@ -4221,8 +3982,8 @@ CAPTURE_SCREENS_SRCS = tools/capture_screens.c \
                        src/desktop/font/tibetan_fonts.c \
                        src/desktop/window/wnd.c \
                        src/desktop/window/app_menu.c \
-                       src/desktop/graphics/dp_core.c \
-                       src/desktop/graphics/icons_bundle.c \
+                       src/desktop/display/dp_core.c \
+                       src/desktop/display/icons_bundle.c \
                        src/fs/blk_mem.c \
                        src/fs/blk_file.c \
                        src/fs/blk_qcow2.c \
@@ -4272,11 +4033,9 @@ CAPTURE_SCREENS_OBJS = $(CAPTURE_SCREENS_SRCS:.c=.test.o)
 $(CAPTURE_SCREENS_BIN): $(CAPTURE_SCREENS_OBJS)
 	$(CC) $(CAPTURE_SCREENS_OBJS) -o $@ $(LDFLAGS) -lm -lz
 
-# ═══════════════════════════════════════════════════════════════════
 # µBTRON-FOMA Mobile UI Toolkit Test Suite
-# ═══════════════════════════════════════════════════════════════════
-TEST_FOMA_SRCS = verify/tests/test_foma_ui.c src/apps/workbench/desktop_mobile.c \
-                 src/desktop/graphics/dp_core.c src/desktop/font/troncode.c src/desktop/font/jis_fonts.c src/desktop/font/tibetan_fonts.c
+TEST_FOMA_SRCS = verify/tests/test_foma_ui.c src/desktop/industrial/handheld/handheld_desktop.c \
+                 src/desktop/display/dp_core.c src/desktop/font/troncode.c src/desktop/font/jis_fonts.c src/desktop/font/tibetan_fonts.c
 TEST_FOMA_OBJS = $(TEST_FOMA_SRCS:.c=.test.o)
 TEST_FOMA_BIN  = ./.build/test_foma_ui
 
@@ -4299,13 +4058,11 @@ screenshots: $(CAPTURE_SCREENS_BIN)
 
 sreenshots: screenshots
 
-# ═══════════════════════════════════════════════════════════════════
 # µBTRON-FOMA Automated Screen Capture & Documentation
-# ═══════════════════════════════════════════════════════════════════
 CAPTURE_FOMA_BIN  = ./.build/capture_foma
 CAPTURE_FOMA_SRCS = tools/capture_foma.c \
-                    src/apps/workbench/desktop_mobile.c \
-                    src/apps/workbench/workbench_mobile.c \
+                    src/desktop/industrial/handheld/handheld_desktop.c \
+                    src/desktop/industrial/handheld/handheld_workbench.c \
                     src/desktop/window/wnd.c \
                     src/apps/chokanji/pmc.c \
                     src/desktop/window/app_menu.c \
@@ -4316,8 +4073,8 @@ CAPTURE_FOMA_SRCS = tools/capture_foma.c \
                     src/desktop/tip/japanese/mozc_kkc.c \
                     src/desktop/tip/tibetan/wylie.c \
                     src/desktop/tip/tibetan/tibetan_dict.c \
-                    src/desktop/graphics/dp_core.c \
-                    src/desktop/graphics/icons_bundle.c \
+                    src/desktop/display/dp_core.c \
+                    src/desktop/display/icons_bundle.c \
                     src/desktop/font/troncode.c \
                     src/desktop/font/jis_fonts.c \
                     src/desktop/font/tibetan_fonts.c \
@@ -4341,13 +4098,11 @@ foma-screens: $(CAPTURE_FOMA_BIN)
 	@./$(CAPTURE_FOMA_BIN)
 	@python3 scripts/screen_update_foma.py
 
-# ═══════════════════════════════════════════════════════════════════
 # SegUI (Segmentation UI) Automated Screen Capture - 480x272 panel
-# ═══════════════════════════════════════════════════════════════════
 CAPTURE_SEGUI_BIN  = ./.build/capture_segui
 CAPTURE_SEGUI_SRCS = tools/capture_segui.c \
-                     src/desktop/industrial/segui/segui.c \
-                     src/desktop/industrial/segui/segui_palm.c \
+                     src/desktop/industrial/pocket/pocket.c \
+                     src/desktop/industrial/pocket/pocket_shell.c \
                      src/media/xmb/xmb_pico.c \
                      src/media/quake/sim/start_sim.c \
                      .build/quake-e1m1/start_blob.c \
@@ -4365,7 +4120,7 @@ CAPTURE_SEGUI_SRCS = tools/capture_segui.c \
                      src/apps/chat/chat_core.c \
                      src/apps/terminal/shell_core.c \
                      $(TINYGL_SRCS) \
-                     src/desktop/graphics/dp_core.c \
+                     src/desktop/display/dp_core.c \
                      src/desktop/font/troncode.c \
                      src/desktop/font/jis_fonts.c \
                      src/desktop/font/tibetan_fonts.c \
@@ -4374,7 +4129,7 @@ CAPTURE_SEGUI_SRCS = tools/capture_segui.c \
 
 CAPTURE_SEGUI_OBJS = $(CAPTURE_SEGUI_SRCS:.c=.test.o)
 
-src/desktop/industrial/segui/segui_palm.test.o: CFLAGS += -DBTRON_SEGUI_TINYGL=1 -DSEGUI_HOST_XMB -Isrc/media/quake/sim
+src/desktop/industrial/pocket/pocket_shell.test.o: CFLAGS += -DBTRON_SEGUI_TINYGL=1 -DSEGUI_HOST_XMB -Isrc/media/quake/sim
 tools/capture_segui.test.o: CFLAGS += -DSEGUI_HOST_XMB
 src/media/xmb/xmb_pico.test.o: CFLAGS += -DSEGUI_HOST_XMB
 src/media/quake/sim/start_sim.test.o: .build/quake-e1m1/start_blob.h
@@ -4410,9 +4165,7 @@ segui-screens: $(CAPTURE_SEGUI_BIN)
 	@rm -f img/segui/picocalc_launcher_xmb.png \
 		img/segui/picocalc_xmb_walk.png
 
-# ===================================================================
 # Quake Automated Screenshot Pipeline — 21:9 (672×288) ARGB frames
-# ===================================================================
 CAPTURE_QUAKE_BIN  = ./.build/capture_quake
 CAPTURE_QUAKE_SRCS = verify/tests/capture_quake.c \
                      src/media/quake/core/mathlib.c \
@@ -4476,12 +4229,6 @@ test-compositor:
 	@./.build/test_compositor
 .PHONY: test-compositor
 
-# ===================================================================
-# Raw Pico Series QEMU Kernel (RP2040 default | PICO_BOARD=rp2350)
-#   make pico        — build freestanding Cortex-M QEMU ELF
-#   make run-pico    — boot interactive btron-pico# in QEMU
-#   make test-pico   — headless CI gate (both RP2350 & RP2040 profiles)
-# ===================================================================
 PICO_BOARD ?= rp2040
 
 ifeq ($(PICO_BOARD),rp2040)
@@ -4500,8 +4247,6 @@ PICO_CFLAGS = -Os -std=c99 -Wall -Wextra -Werror \
               -Iinclude -Isrc/drivers/pico
 PICO_LDFLAGS = $(ARM_LLD_FLAG) -Wl,--gc-sections -Wl,--build-id=none
 
-# B-RT Cortex-M0 plane. One implementation of each libc call.
-# RP2350 keeps the local bodies in pico_aeabi.c and pico_tinygl_rt.c.
 PICO_RT_BUILD := .build/rt-m0
 PICO_RT_CFLAGS := $(PICO_CFLAGS) -Iinclude/rt -Wno-error
 ifeq ($(PICO_BOARD),rp2040)
@@ -4545,6 +4290,7 @@ PICO_QEMU_ELF   := $(PICO_QEMU_BUILD)/btron-pico-$(PICO_BOARD)-qemu.elf
 $(PICO_QEMU_ELF): src/drivers/pico/startup_pico.S \
                   src/drivers/pico/hal_qemu_mps2.c \
                   src/drivers/pico/pico_aeabi.c \
+                  src/rt/common/scalar/math_int.c \
                   src/cores/core_pico.c \
                   src/drivers/pico/pico_hal.h \
                   include/btron/pico_rtos.h \
@@ -4554,11 +4300,13 @@ $(PICO_QEMU_ELF): src/drivers/pico/startup_pico.S \
 	$(PICO_CC) $(PICO_CFLAGS) -c src/drivers/pico/startup_pico.S -o $(PICO_QEMU_BUILD)/startup_pico.o
 	$(PICO_CC) $(PICO_CFLAGS) -c src/drivers/pico/hal_qemu_mps2.c -o $(PICO_QEMU_BUILD)/hal_qemu_mps2.o
 	$(PICO_CC) $(PICO_CFLAGS) -c src/drivers/pico/pico_aeabi.c -o $(PICO_QEMU_BUILD)/pico_aeabi.o
+	$(PICO_CC) $(PICO_CFLAGS) -c src/rt/common/scalar/math_int.c -o $(PICO_QEMU_BUILD)/math_int.o
 	$(PICO_CC) $(PICO_CFLAGS) -c src/cores/core_pico.c -o $(PICO_QEMU_BUILD)/core_pico.o
 	$(PICO_CC) $(PICO_LDFLAGS) -Wl,-T,$(PICO_QEMU_LD) \
 	    $(PICO_QEMU_BUILD)/startup_pico.o \
 	    $(PICO_QEMU_BUILD)/hal_qemu_mps2.o \
 	    $(PICO_QEMU_BUILD)/pico_aeabi.o \
+	    $(PICO_QEMU_BUILD)/math_int.o \
 	    $(PICO_QEMU_BUILD)/core_pico.o \
 	    $(PICO_RT_OBJS) -o $@
 	@echo "[PICO-QEMU] Built ($@)"
@@ -4580,14 +4328,6 @@ test-pico:
 
 .PHONY: pico run-pico test-pico
 
-# ===================================================================
-# ClockworkPi PicoCalc Real Hardware (RP2040 Default | PICO_BOARD=rp2350)
-#   make picocalc        — build UF2 + SD-boot .bin for $(PICO_BOARD)
-#   make picocalc-all    — build all 4 binaries (RP2350 + RP2040 x UF2/SD)
-#   make flash-picocalc  — auto-detect /Volumes/RP2350 or /Volumes/RPI-RP2
-#                          (or PICOCALC_MODE=sdboot|uf2loader for SD card)
-#   make test-picocalc   — build & verify all 4 real-hardware artifacts
-# ===================================================================
 PICOCALC_BUILD      := .build/picocalc-$(PICO_BOARD)
 PICOCALC_UF2_ELF    := $(PICOCALC_BUILD)/btron-picocalc-$(PICO_BOARD).elf
 PICOCALC_UF2_BIN    := $(PICOCALC_BUILD)/btron-picocalc-$(PICO_BOARD).bin
@@ -4606,8 +4346,6 @@ PICOCALC_SDBOOT_ELF := $(PICOCALC_BUILD)/btron-picocalc-quake-$(PICO_BOARD)-sdbo
 PICOCALC_SDBOOT_BIN := downloads/picocalc/btron-picocalc-quake-$(PICO_BOARD)-sdboot.bin
 endif
 
-# make picocalc-tkernel links the T-Kernel syscall objects beside core_pico.
-# libstr.c stays off this link: string and memory calls come from B-RT.
 PICOCALC_TK_OBJS :=
 PICOCALC_TK_LDFLAGS :=
 PICOCALC_TK_SRC := \
@@ -4672,10 +4410,13 @@ PICOCALC_COMMON_C := src/drivers/pico/hal_rp2xxx.c \
                      src/drivers/pico/dp_pico.c \
                      src/drivers/pico/pico_aeabi.c \
                      src/drivers/pico/pico_tinygl_rt.c \
+                     src/rt/common/scalar/math.c \
+                     src/rt/common/scalar/math_int.c \
+                     src/rt/common/scalar/softfp.c \
                      src/cores/core_pico.c \
                      src/cores/core_segui.c \
-                     src/desktop/industrial/segui/segui.c \
-                     src/desktop/industrial/segui/segui_palm.c \
+                     src/desktop/industrial/pocket/pocket.c \
+                     src/desktop/industrial/pocket/pocket_shell.c \
                      src/apps/cabinet/cabinet_core.c \
                      src/apps/editor/teditor_core.c \
                      src/apps/browser/tad_parser.c \
@@ -4697,8 +4438,6 @@ PICOCALC_COMMON_C := src/drivers/pico/hal_rp2xxx.c \
                      src/desktop/tip/japanese/mozc_kkc.c \
                      src/desktop/tip/tibetan/wylie.c
 
-# Quake image: drop GLGears (112x96 color + iz) and XMB. The eight shell
-# apps stay. Their objects are not the SRAM that the start level needs.
 ifeq ($(PICOCALC_APP),quake)
 PICOCALC_COMMON_C := $(filter-out src/media/sdk/glgears_segui.c src/media/xmb/xmb_pico.c src/desktop/font/schrift.c src/media/matrix/matrix_atlas.c src/media/matrix/matrix_sim.c src/media/matrix/matrix_render.c src/media/matrix/matrix_segui.c,$(PICOCALC_COMMON_C))
 PICOCALC_COMMON_C += src/media/quake/sim/start_sim.c .build/quake-e1m1/start_blob.c
@@ -4780,6 +4519,18 @@ $(PICOCALC_BUILD)/pico_tinygl_rt.o: src/drivers/pico/pico_tinygl_rt.c
 	@mkdir -p $(PICOCALC_BUILD)
 	$(PICO_CC) $(PICOCALC_CFLAGS) -c $< -o $@
 
+$(PICOCALC_BUILD)/math.o: src/rt/common/scalar/math.c
+	@mkdir -p $(PICOCALC_BUILD)
+	$(PICO_CC) $(PICOCALC_CFLAGS) -c $< -o $@
+
+$(PICOCALC_BUILD)/math_int.o: src/rt/common/scalar/math_int.c
+	@mkdir -p $(PICOCALC_BUILD)
+	$(PICO_CC) $(PICOCALC_CFLAGS) -c $< -o $@
+
+$(PICOCALC_BUILD)/softfp.o: src/rt/common/scalar/softfp.c
+	@mkdir -p $(PICOCALC_BUILD)
+	$(PICO_CC) $(PICOCALC_CFLAGS) -c $< -o $@
+
 $(PICOCALC_BUILD)/glgears_segui.o: src/media/sdk/glgears_segui.c
 	@mkdir -p $(PICOCALC_BUILD)
 	$(PICO_CC) $(PICOCALC_CFLAGS) -O2 -Wno-unused-function -Isrc/drivers/pico/libc_shim -Isrc/desktop/graphics/picogl -c $< -o $@
@@ -4852,11 +4603,11 @@ $(PICOCALC_BUILD)/core_segui.o: src/cores/core_segui.c include/btron/segui_palm.
 	@mkdir -p $(PICOCALC_BUILD)
 	$(PICO_CC) $(PICOCALC_CFLAGS) -c $< -o $@
 
-$(PICOCALC_BUILD)/segui.o: src/desktop/industrial/segui/segui.c include/btron/segui.h
+$(PICOCALC_BUILD)/pocket.o: src/desktop/industrial/pocket/pocket.c include/btron/segui.h
 	@mkdir -p $(PICOCALC_BUILD)
 	$(PICO_CC) $(PICOCALC_CFLAGS) -Wno-unused-function -c $< -o $@
 
-$(PICOCALC_BUILD)/segui_palm.o: src/desktop/industrial/segui/segui_palm.c include/btron/segui_palm.h
+$(PICOCALC_BUILD)/pocket_shell.o: src/desktop/industrial/pocket/pocket_shell.c include/btron/segui_palm.h
 	@mkdir -p $(PICOCALC_BUILD)
 	$(PICO_CC) $(PICOCALC_CFLAGS) -c $< -o $@
 

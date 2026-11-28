@@ -1,9 +1,6 @@
 #include "msghandling.h"
 #include "zgl.h"
-/* gl_fill_stats_t, the shape this file's counters are read through, belongs to the
- * application's side of the backend boundary rather than to tinygl, so it is included here
- * instead of being written twice.  The macro shims are switched off because this file defines
- * GL-adjacent names of its own and has no use for a dispatch table. */
+
 #define BTRON_GL_NO_MACRO_SHIMS
 #include "../gles/gl_dispatch.h"
 
@@ -13,23 +10,6 @@
 #define CLIP_YMAX (1 << 3)
 #define CLIP_ZMIN (1 << 4)
 #define CLIP_ZMAX (1 << 5)
-
-/* What used to be here was `gl_transform_to_viewport_clip_c()`, the clipper's own copy of the
- * viewport map -- the same three projection lines, the same four colour lines and the same two
- * texture lines as `tgl_vertex_to_viewport()` in src/gl/tinygl/vertex_stage.c, differing only in
- * spelling `(GLint)` where that unit writes `TGL_TRUNC()`.  Two encodings of one law is what this
- * port does not keep, and here the copy was also the expensive one: it lives in a -msoft-float
- * unit, so its nine casts, twelve multiplies, nine adds and one divide are 31 runtime libcalls
- * per vertex the clipper creates, priced at 0.98 ms a frame by the [XMBT] census's fdiv= column
- * (one divide per call, so the column counts the calls).  The shared unit is the second
- * -mhard-float TU in the image, so the same arithmetic runs inline on COP1, and the boundary row 7
- * made legal is the one this crosses: a `GLVertex *` goes in and nothing comes back, which is what
- * makes the two spellings interchangeable rather than merely similar.  They also truncate through
- * the same ps2_sf_fixsfsi() on both sides of the FPU dial -- the cast in the soft-float unit is
- * `__fixsfsi`, the inline in the hard-float one is its body -- so no vertex moves by a pixel when
- * the duplicate dies.  See doc/txt/PS2.txt, LANE 12b. */
-
-
 
 #define clip_funcdef(name, sign, dir, dir1, dir2)                                                                                                              \
 	static GLfloat name(V4* c, V4* a, V4* b) {                                                                                                                 \
@@ -56,7 +36,7 @@ clip_funcdef(clip_xmin, -, X, Y, Z)
 		clip_funcdef(clip_ymin, -, Y, X, Z)
 
 			clip_funcdef(clip_ymax, +, Y, X, Z)
-			
+
 				clip_funcdef(clip_zmin, -, Z, X, Y)
 
 					clip_funcdef(clip_zmax, +, Z, X, Y)
@@ -115,15 +95,7 @@ static eegs_tri_state_t gs_state(const GLContext *c, int smooth, int textured, i
 	st.smooth = smooth ? 1u : 0u;
 	st.textured = textured ? 1u : 0u;
 	st.blended = blended ? 1u : 0u;
-	/* The LAW, not merely whether the stage is on.  ABE says "blend" and cannot say WHICH blend, and
-	 * the GS's two drawing contexts -- one ALPHA register each -- are the only place the two laws this
-	 * port actually meets can exist in the same frame: the icons and glyphs want src-over, the wave's
-	 * ribbon wants `dst * (1 + src)`.  Recognised by the same macro the span loops use, so the
-	 * software rasteriser and the hardware stream can never read one `glBlendFunc` two ways; see
-	 * `ps2_gsalpha_probe()`'s M box for the measurement that says the second law is programmatic.
-	 * Guarded on `blended` because a brighten flag on an unblended primitive would select a context
-	 * whose ALPHA register the hardware never consults -- harmless, but a state the census would
-	 * report and nothing drew with. */
+
 #if TGL_FEATURE_BLEND == 1
 	st.brighten = (blended && c != NULL && c->zb != NULL && TGL_BLEND_IS_BRIGHTEN(c->zb)) ? 1u : 0u;
 #else
@@ -177,11 +149,7 @@ void gl_draw_point(GLVertex* p0) {
 
 /* line */
 
-/*
- * Line Clipping
- */
-
-static void GLinterpolate(GLVertex* q, GLVertex* p0, GLVertex* p1, GLfloat t) { 
+static void GLinterpolate(GLVertex* q, GLVertex* p0, GLVertex* p1, GLfloat t) {
 	GLint i;
 	q->pc.X = p0->pc.X + (p1->pc.X - p0->pc.X) * t;
 	q->pc.Y = p0->pc.Y + (p1->pc.Y - p0->pc.Y) * t;
@@ -194,8 +162,6 @@ static void GLinterpolate(GLVertex* q, GLVertex* p0, GLVertex* p1, GLfloat t) {
 		q->color.v[i] = p0->color.v[i] + (p1->color.v[i] - p0->color.v[i]) * t;
 }
 
-/* Line Clipping algorithm from 'Computer Graphics', Principles and
-   Practice */
 static GLint ClipLine1(GLfloat denom, GLfloat num, GLfloat* tmin, GLfloat* tmax) {
 	GLfloat t;
 
@@ -301,32 +267,9 @@ void gl_draw_line(GLVertex* p1, GLVertex* p2) {
 	}
 }
 
-
-
-/* ── Where the faces go ────────────────────────────────────────────────────────────
- *
- * `gl_draw_triangle` is the one funnel every polygon face passes on its way to a fill, and the
- * four returns below are the only ways a face can be asked for and never drawn: zero area on
- * screen, culled by the winding, wholly outside the clip volume, or partly inside and handed to
- * the clipper.  A frame that spends its microseconds in the vertex stages and covers nothing is
- * separated by these six counts into which of those it did -- which is a question no amount of
- * reading the transform can answer, because all four look identical from the outside and each
- * has a different thing to fix.
- *
- * `clip_or` is the OR of every clip code the funnel saw: zero means nothing was outside, and a
- * bit that is always set (XMAX against a W of 1, say) names the plane the geometry never got
- * inside of, which is how an unapplied projection shows up without a float formatter.
- *
- * Counted like the fill totals above -- one integer increment at a decision the function was
- * already making, no register taken from a span loop -- and read by the PS2 bench's row, so a
- * shipped frame carries the cost and nothing else. */
 static unsigned s_face_total, s_face_degen, s_face_cull, s_face_out;
 static unsigned s_face_partial, s_face_drawn, s_face_clipor;
 
-/* A float as its own bits, for the rows below: the console has no float formatter to trust
- * (src/apps/xmb.c prints fixed-point for the same reason), and a reader of a bit pattern can
- * still see the sign, the exponent and whether the number is 1.0.  Moved through memcpy rather
- * than a cast, which is the same one instruction and is not a type-pun. */
 static unsigned tgl_bits(GLfloat f)
 {
     unsigned u;
@@ -334,14 +277,6 @@ static unsigned tgl_bits(GLfloat f)
     return u;
 }
 
-/* The counts say a face died; only the numbers say where it died.  The first faces through the
- * funnel are kept whole -- the coordinates the application asked for, the projected coordinates
- * the transform returned, the clip code it derived from them, and the viewport mapping it stored
- * beside them -- because `out=5406 clipor=0x2f` has exactly two readings that need different
- * fixes: pc.X/Y/Z are genuinely outside the volume, in which case the transform is the thing to
- * audit, or they are inside it and `gl_clipcode()` said so anyway, in which case the arithmetic
- * is fine and the comparisons on this CPU are not.  The input coordinates settle a third
- * possibility the pair cannot: that the vertex never carried what the app wrote. */
 #define TGL_FACE_DUMP_N 4
 #define TGL_FACE_DUMP_W 12
 static unsigned s_face_dump[TGL_FACE_DUMP_N][TGL_FACE_DUMP_W];
@@ -381,9 +316,6 @@ static void tgl_face_dump_one(const GLVertex *p0, GLint co)
     d[11] = (unsigned)p0->clip_code;
 }
 
-/* The context state that decides those exits, as raw words: the viewport's own scale and
- * translation, the three corners of the model-projection matrix that an ortho sets, and the
- * flags the funnel reads. */
 #define TGL_FACE_STATS_N 20
 
 void tgl_face_stats(unsigned *out, int reset)
@@ -422,16 +354,14 @@ void tgl_face_stats(unsigned *out, int reset)
 
 /*Triangles*/
 
-static void updateTmp(GLVertex* q, GLVertex* p0, GLVertex* p1, GLfloat t) { 
+static void updateTmp(GLVertex* q, GLVertex* p0, GLVertex* p1, GLfloat t) {
 	GLContext* c = gl_get_context();
 	{
 
 		q->color.v[0] = p0->color.v[0] + (p1->color.v[0] - p0->color.v[0]) * t;
 		q->color.v[1] = p0->color.v[1] + (p1->color.v[1] - p0->color.v[1]) * t;
 		q->color.v[2] = p0->color.v[2] + (p1->color.v[2] - p0->color.v[2]) * t;
-		/* Alpha too.  A clipped primitive is re-generated here rather than passed through,
-		 * so leaving this out would reset the fade of every edge vertex that crosses a clip
-		 * plane -- visible as a hard alpha seam on a triangle that is otherwise tweening. */
+
 		q->color.v[3] = p0->color.v[3] + (p1->color.v[3] - p0->color.v[3]) * t;
 	}
 
@@ -448,7 +378,7 @@ static void updateTmp(GLVertex* q, GLVertex* p0, GLVertex* p1, GLfloat t) {
 		tgl_vertex_to_viewport(q);
 }
 
-static void gl_draw_triangle_clip(GLVertex* p0, GLVertex* p1, GLVertex* p2, GLint clip_bit); 
+static void gl_draw_triangle_clip(GLVertex* p0, GLVertex* p1, GLVertex* p2, GLint clip_bit);
 
 void gl_draw_triangle(GLVertex* p0, GLVertex* p1, GLVertex* p2) {
 	GLContext* c = gl_get_context();
@@ -475,7 +405,7 @@ void gl_draw_triangle(GLVertex* p0, GLVertex* p1, GLVertex* p2) {
 		}
 
 		front = norm < 0.0;
-		front = front ^ c->current_front_face; 
+		front = front ^ c->current_front_face;
 
 		/* back face culling */
 		if (c->cull_face_enabled) {
@@ -517,9 +447,9 @@ void gl_draw_triangle(GLVertex* p0, GLVertex* p1, GLVertex* p2) {
 }
 
 static void gl_draw_triangle_clip(GLVertex* p0, GLVertex* p1, GLVertex* p2, GLint clip_bit) {
-	
+
 	GLint co, c_and, co1, cc[3], edge_flag_tmp, clip_mask;
-	
+
 	GLVertex* q[3];
 
 	cc[0] = p0->clip_code;
@@ -624,37 +554,13 @@ static void gl_draw_triangle_clip(GLVertex* p0, GLVertex* p1, GLVertex* p2, GLin
 void gl_draw_triangle_select(GLVertex* p0, GLVertex* p1, GLVertex* p2) { gl_add_select1(p0->zp.z, p1->zp.z, p2->zp.z); }
 void gl_draw_triangle_feedback(GLVertex* p0, GLVertex* p1, GLVertex* p2) { gl_add_feedback(GL_POLYGON_TOKEN, p0, p1, p2, 0); }
 
-/* Which fill path each triangle took, and how much of the screen it was asked to cover.
- *
- * A fill costs its setup once and its area per pixel, so these two counts are what tells a
- * stage bound by *pixels* from a stage bound by *triangles* -- which is the difference
- * between making the blend cheaper and making there be fewer of them.  They are counted
- * here, at the dispatch, rather than inside the span loops: an accumulator in ztriangle.h
- * takes a register from the very loop it is meant to be measuring, while the area of a
- * triangle is a handful of integer operations against a fill that is either hundreds of
- * thousands of pixels or hundreds of cycles of setup.
- *
- * The coordinates are viewport-clipped by the time a triangle reaches this function, so
- * each product is bounded by the canvas (800 x 600 = 480,000 against 2,147,483,647) and the
- * area stays 32-bit -- which matters here because a 64-bit product would need __muldi3, and
- * the PS2 image forbids every named undefined symbol. */
 static unsigned s_fill_tris, s_fill_covered;
 static unsigned s_fill_tex_tris, s_fill_tex_covered;
 static unsigned s_fill_blended;
 static unsigned s_fill_scanlines;
 
-/* Time is bracketed here rather than inside ztriangle.h's loops: two reads of the clock per
- * fill is some thousands of cycles across a stage of thousands of fills, while an
- * accumulator inside the span loop would take a register from the thing being timed.  What
- * it measures is the fill call including its per-triangle setup and its per-scanline edge
- * walk, so what the stage's own time leaves over is the vertex pipeline and the clipping.
- * The clock is this boundary's service (gl_dispatch.c), and it answers 0 where the target
- * has installed none, which leaves the sum at zero -- the absence is visible as zero, never
- * mistaken for an instant rasterizer. */
 static unsigned s_fill_us;
 
-/* The geometry pipeline is billed by vertices, which a strip shares out and a triangle count
- * does not see; incremented in vertex.c. */
 unsigned tgl_stat_verts;
 
 static unsigned tgl_tri_covered(const ZBufferPoint *a, const ZBufferPoint *b, const ZBufferPoint *c)
@@ -662,16 +568,9 @@ static unsigned tgl_tri_covered(const ZBufferPoint *a, const ZBufferPoint *b, co
     const long cross = (long)(b->x - a->x) * (long)(c->y - a->y)
                      - (long)(c->x - a->x) * (long)(b->y - a->y);
 
-    /* The exact covered count differs from the area by the half-pixel rules on each edge,
-     * which is at most the perimeter -- some 2,600 pixels against a full-screen quad's
-     * 384,000, and nothing the caller reads is a decision between two candidate costs. */
     return (unsigned)(cross < 0 ? -cross : cross) / 2u;
 }
 
-/* Copy the counts into the caller's window and, when reset is non-zero, start that window
- * again -- so the window is whatever the application brackets.  The struct is gl_fill_stats_t
- * from src/gl/gl_dispatch.h, which is the application's side of this boundary and is included
- * here rather than mirrored: the field names are written once. */
 void tgl_fill_stats(gl_fill_stats_t *out, int reset)
 {
     out->tris            = s_fill_tris;
@@ -765,7 +664,7 @@ static void gs_points(GLContext *c, GLVertex *p0, GLVertex *p1, GLVertex *p2)
 #endif /* BTRON_PS2_TARGET */
 
 /* see vertex.c to see how the draw functions are assigned.*/
-void gl_draw_triangle_fill(GLVertex* p0, GLVertex* p1, GLVertex* p2) { 
+void gl_draw_triangle_fill(GLVertex* p0, GLVertex* p1, GLVertex* p2) {
 	GLContext* c = gl_get_context();
 	GLImage* im = NULL;
 #if TGL_FEATURE_BLEND == 1
@@ -776,22 +675,15 @@ void gl_draw_triangle_fill(GLVertex* p0, GLVertex* p1, GLVertex* p2) {
 
 	if (c->texture_2d_enabled && c->current_texture != NULL) {
 		im = &c->current_texture->images[0];
-		/* A texture that is bound but was never uploaded has no plane.  Sampling it would
-		 * read through a NULL pixmap, so an absent plane is treated exactly like no texture
-		 * and the primitive takes the flat/smooth path it would have taken untextured. */
+
 		if (im->pixmap == NULL)
 			im = NULL;
 	}
 
-	/* Counted once, before the dispatch, with the same conditions the arms below read --
-	 * including here, where an absent plane has already been folded back to untextured. */
 	tgl_count_fill(&p0->zp, &p1->zp, &p2->zp, im != NULL, fill_blended);
 
 #if defined(BTRON_PS2_TARGET)
-	/* Counted above, then handed to the GS instead of filled here: the counters describe what the
-	 * rasteriser was asked to draw, and that question is the same whichever one draws it.  What
-	 * stops is the per-pixel work, so the fill's microseconds below are legitimately never
-	 * accumulated -- a GS frame reads its fill time as zero because there is no fill to time. */
+
 	if (gl_active_backend() == GL_BACKEND_EEGS) {
 		const int textured = (im != NULL);
 		const int smooth = (c->current_shade_model == GL_SMOOTH);
@@ -800,11 +692,6 @@ void gl_draw_triangle_fill(GLVertex* p0, GLVertex* p1, GLVertex* p2) {
 		eegs_tri_state_t st = gs_state(c, smooth, textured, fill_blended, depth_test);
 		eegs_vertex_t v[3];
 
-		/* 5b: the plane this triangle samples, if its bytes ever got a VRAM address.  Pointing the
-		 * stream at it is what makes `TEX0` name this sheet rather than the last one bound, and a
-		 * plane that is missing -- an upload the registry could not place -- reaches the stage as
-		 * 0, which clears `TME` and counts the primitive instead of sampling the page `TEX0`
-		 * happens to hold. */
 		if (textured) {
 			const gs_tex_t *tex = gs_tex_find(im->pixmap);
 			if (!tex)
@@ -841,13 +728,7 @@ void gl_draw_triangle_fill(GLVertex* p0, GLVertex* p1, GLVertex* p2) {
 #endif
 
 		ZB_setTexture(c->zb, im);
-		/* One comparison per triangle decides which texture mapper runs.  Equal
-		 * interpolated z at the three vertices means 1/z is constant over the whole area,
-		 * and there the affine path is the same interpolation without the per-scanline
-		 * float block, not an approximation of it.  That is the ordinary case for a 2D
-		 * interface, whose projection has no w divide, and the case the [XMBT] raster rows
-		 * price: glyph rows of about five pixels each, every scanline re-deriving its own
-		 * texture steps. */
+
 		const int z_const = p0->zp.z == p1->zp.z && p1->zp.z == p2->zp.z;
 #if TGL_FEATURE_BLEND == 1
 		if (c->zb->enable_blend) {

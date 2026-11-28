@@ -1,35 +1,6 @@
-/*
- * SegUI (Segmentation UI) Toolkit Core
- * src/segui/segui.c
- *
- * A lightweight, modular and scalable user interface toolkit for embedded
- * systems, home appliances, kiosks and retro machines.
- *
- * SegUI's premise is that a UI is not a pile of absolute coordinates but a
- * *budget*.  Every device screen is a fixed height, and that height is divided
- * into a short, ordered list of named segments (status, tab strip, title, body,
- * soft keys).  A device is therefore described by data - which segments it has,
- * how tall each is, and how the body segment divides its width - and never by a
- * conditional compilation branch.  The same widget code below paints a 480x800
- * handset, a 480x272 landscape appliance panel and a 640x480 retro desktop,
- * because each of those is only a different segment table.
- *
- * Three layers, each knowing the one below it only through plain data:
- *   1. SEGUI_PROFILE  which segments a device has, and its theme color table
- *   2. SEGUI_LAYOUT   the arithmetic that spends the budget on those segments
- *                     and then spends the body segment on the active tab
- *   3. widget draws   each receives an already-resolved RECT and knows nothing
- *                     about the device it is on
- *
- * Bounded state, zero post-boot heap: every structure is fixed-size and owned
- * by the caller, so this file needs no allocator and no libc.
- */
-
 #include <btron/segui.h>
 #include <btron/troncode.h>
 
-/* The glyph cell of the built-in TRONCODE font: 8x16 ASCII, 16 px wide for
- * Kanji.  Every vertical centring here is expressed against it. */
 #define SEGUI_FONT_W   8
 #define SEGUI_FONT_H  16
 
@@ -53,11 +24,6 @@ static void fill_rect(GDEV *dev, const RECT *r, COLOR c)
     if (rect_w(r) > 0 && rect_h(r) > 0) fill_rec(dev, r, c);
 }
 
-/* DP's point and line primitives carry no colour in this kernel - set_col() is
- * a stub and drw_pnt()/drw_lin()/drw_rec()/drw_ovl() always paint black - so
- * every mark SegUI draws in the theme's own colour is built from filled
- * rectangles here.  A 1 px rect is the same write the primitive would do.
- */
 static void dot(GDEV *dev, H x, H y, COLOR c)
 {
     const RECT p = { x, y, (H)(x + 1), (H)(y + 1) };
@@ -191,10 +157,6 @@ void segui_draw_bevel(GDEV *dev, const RECT *r, COLOR hi, COLOR sh, int depth)
     }
 }
 
-/* ── Icon glyph set: 8x8 monochrome bitmaps owned by SegUI ────────────────
- * A target with no font engine still gets recognisable controls, and a target
- * with one can put a caption beside the icon anyway.
- */
 static const UB ICON_BITS[SEGUI_ICON_COUNT][8] = {
     /* NONE     */ { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },
     /* BOLT     */ { 0x1C, 0x38, 0x70, 0xFC, 0x1C, 0x38, 0x70, 0x00 },
@@ -327,9 +289,6 @@ const SEGUI_THEME segui_theme_appliance = {
     ARGB(0xFF, 0x9F, 0xE0, 0x62)
 };
 
-/* Red Dot Industrial Retro Palm OS 5 HiRes Theme:
- * Warm alabaster paper, Deep Palm Cobalt title pill, brushed stone chrome,
- * ink charcoal typography, signal green toggles, and Red Dot vermilion pips. */
 #define SEGUI_RED_DOT  ARGB(0xFF, 0xD6, 0x3B, 0x2F)
 
 const SEGUI_THEME segui_theme_palm = {
@@ -350,11 +309,6 @@ const SEGUI_THEME segui_theme_palm = {
     ARGB(0xFF, 0xFF, 0xFE, 0xFA),   /* crisp field well                      */
     ARGB(0xFF, 0x2B, 0x8A, 0x4E)    /* Braun signal green toggle             */
 };
-
-/* ── Profiles: the device classes SegUI ships with ────────────────────────
- * Adding a device means adding a row to this table, not a branch elsewhere.
- * The order of `bands` IS the top-to-bottom stacking order.
- */
 
 const SEGUI_PROFILE segui_profile_handset = {
     "Handset 480x800",
@@ -383,8 +337,7 @@ const SEGUI_PROFILE segui_profile_tft272 = {
     /* The panel class stops at 359 px tall: 360 and above is desktop space. */
     320, 160, 1024, 359,
     SEGP_TAB_BOX,
-    /* No status band and a 24 px tab strip: on a 272 px panel the chrome
-     * budget is the design constraint, so SegUI spends 54 px of 272 on it. */
+
     { { SEG_TABBAR,  24, FALSE },
       { SEG_BODY,     0, TRUE  },
       { SEG_SOFTKEY, 30, FALSE } },
@@ -405,9 +358,7 @@ const SEGUI_PROFILE segui_profile_retro = {
     640, 480,
     560, 360, 2048, 1199,
     SEGP_WINDOWED | SEGP_TAB_BOX | SEGP_DOTTED_FOCUS,
-    /* A desktop window is a title segment over a body segment.  The status
-     * band and the tab strip are handset notions, so they simply are not in
-     * this table - which is why one paint loop serves both. */
+
     { { SEG_TITLE,   26, FALSE },
       { SEG_BODY,     0, TRUE  } },
     2,
@@ -422,9 +373,6 @@ const SEGUI_PROFILE segui_profile_retro = {
     { "", "", "" }
 };
 
-/* ClockworkPi PicoCalc: 320x320 square IPS, Palm OS 5 HiRes industrial model.
- * Single-form apps omit SEG_TABBAR automatically via SEGP_AUTO_TABBAR;
- * 9 Launcher tiles auto-grid into a symmetric 3x3 (96px wide x 74px tall). */
 const SEGUI_PROFILE segui_profile_picocalc = {
     "PicoCalc 320x320",
     320, 320,
@@ -458,10 +406,7 @@ const SEGUI_PROFILE *segui_profile_for(H w, H h)
 {
     int i;
     if (w == 320 && h == 320) return &segui_profile_picocalc;
-    /* Orientation is part of eligibility: 640x480 sits inside the handset's
-     * size box, and a phone layout on a desktop monitor is not a near miss.
-     * With that test applied the windows are disjoint, so the first match is
-     * the only match.  A screen outside every window still gets a layout. */
+
     for (i = 0; i < N_PROFILES; i++) {
         const SEGUI_PROFILE *p = PROFILES[i];
         BOOL portrait = (h > w);
@@ -663,12 +608,6 @@ const SEGUI_THEME *segui_active_theme(const SEGUI_APP *app)
     return theme_of(app);
 }
 
-/* ── Segment resolution ──────────────────────────────────────────────────
- * The fixed bands are paid for out of the screen height first and whatever is
- * left belongs to the stretch band.  When a panel is too short even for the
- * fixed bands they shrink by the same ratio instead of being clipped, so a
- * segment keeps its identity and its relative share.
- */
 static void resolve_segments(SEGUI_APP *app, GDEV *dev)
 {
     const SEGUI_PROFILE *p = app->prof;
@@ -740,14 +679,6 @@ static BOOL is_container(const SEGUI_CTRL *c)
            c->type == SEGUI_W_TEXT || c->type == SEGUI_W_CANVAS;
 }
 
-/* ── Body budget: labels, then a container or a grid plus stacked rows ───
- * A list or chat widget takes the whole body under the labels - that is what
- * makes a phone screen one widget per tab.  Otherwise the content flows from
- * the top: the grid is sized by the profile's preferred button height and is
- * never stretched, the stacked rows follow it at their own pitch, and whatever
- * is left stays at the bottom of the body.  A 272 px panel shows the same tab
- * as four narrow columns because a column may not go below min_col_w.
- */
 static void resolve_body(SEGUI_APP *app)
 {
     const SEGUI_PROFILE *p = app->prof;
@@ -791,10 +722,6 @@ static void resolve_body(SEGUI_APP *app)
         return;
     }
 
-    /* 2. The grid and the stacked rows flow from the top: the grid gets the
-     *    profile's button height, the rows take their own pitch under it, and
-     *    the leftover falls to the bottom of the body.  The rows are measured
-     *    first so a tall screen cannot let the grid push them off it. */
     row_block = n_row_w * (row_h + gap / 2);
     room = L->body.bottom - y - row_block;
     if (room < 0) room = 0;
@@ -865,8 +792,7 @@ void segui_draw_focus(GDEV *dev, const RECT *r, const SEGUI_THEME *th, UW flags)
     inset_rect(&o, -2, -2);
 
     if (flags & SEGP_DOTTED_FOCUS) {
-        /* A dotted rectangle reads on any face colour without knowing what is
-         * under it, which is why the desktop look asks for it. */
+
         for (x = o.left; x < o.right; x++) {
             if ((x & 1) == 0) dot(dev, (H)x, o.top, th->text);
             if ((x & 1) == 1) dot(dev, (H)x, (H)(o.bottom - 1), th->text);
@@ -924,9 +850,7 @@ void segui_draw_button(GDEV *dev, const RECT *r, const SEGUI_CTRL *c,
     }
 
     if (c->icon && rect_w(r) > SEGUI_FONT_W * 4) {
-        /* Icon over caption: the tall touch button and the desktop shortcut
-         * are the same composition, only the pitch differs.  The pair is
-         * centred as one group, so a short button cannot overlap the two. */
+
         H sz = (H)(SEGUI_FONT_H + (rect_h(r) >= 64 ? 16 : 0));
         int group = sz + 4 + SEGUI_FONT_H;
         int gy = r->top + (rect_h(r) - group) / 2;
@@ -954,8 +878,7 @@ void segui_draw_button(GDEV *dev, const RECT *r, const SEGUI_CTRL *c,
     }
 
     if (is_on(c) && !pressed && rect_h(r) >= 48) {
-        /* Selected tile keeps a marker line so state survives a repaint of an
-         * unfocused grid. */
+
         hline(dev, (H)(r->left + 10), (H)(r->right - 10),
               (H)(r->bottom - 6), th->accent);
     }
@@ -1059,8 +982,7 @@ void segui_draw_row(GDEV *dev, const RECT *r, const SEGUI_ROW *row, int row_h,
     tr = (RECT){ r->left, r->top, r->right, (H)(r->top + row_h) };
 
     if (row->type == SEGUI_ROW_PERSON) {
-        /* An initial disc stands in for an avatar: one circle and one glyph
-         * cost nothing and every contacts screen on a small phone needs one. */
+
         H d = (H)(row_h - 8);
         RECT disc = { (H)(r->left + 6), (H)(r->top + 4),
                       (H)(r->left + 6 + d), (H)(r->top + 4 + d) };
@@ -1096,8 +1018,7 @@ void segui_draw_row(GDEV *dev, const RECT *r, const SEGUI_ROW *row, int row_h,
         break;
     }
     case SEGUI_ROW_ARROW: {
-        /* The value carries the count ("Work  9"), so an arrow row reads as a
-         * screen that has something behind it rather than a bare command. */
+
         H ax = (H)(r->right - 16);
         if (row->value[0]) {
             int vw = text_w(row->value);
@@ -1158,8 +1079,6 @@ void segui_draw_chat(GDEV *dev, const SEGUI_CTRL *c, const SEGUI_THEME *th)
         top = y;
     }
 
-    /* Newest at the bottom, like every phone log; old bubbles that do not fit
-     * fall off the top rather than the bottom, so the latest is always seen. */
     for (i = c->n_msg - 1, y = c->box.bottom; i >= 0; i--) {
         const SEGUI_MSG *m = &c->msgs[i];
         int tw = text_w(m->text);
@@ -1212,9 +1131,7 @@ static void paint_status(SEGUI_APP *app, GDEV *dev, const SEGUI_THEME *th)
     RECT cell, cap;
 
     if (app->prof->flags & SEGP_PALM_CHROME) {
-        /* Authentic Palm OS 5 HiRes header: warm paper band, left inverted
-         * rounded-top-right Cobalt title pill, iconic 2px full-width rule,
-         * and right-aligned clock + Red-Dot-aware battery meter. */
+
         const char *ttl = app->title[0] ? app->title : app->radio;
         int tw = text_w(ttl);
         int pw = tw + 16;
@@ -1321,8 +1238,6 @@ static void paint_tabbar(SEGUI_APP *app, GDEV *dev, const SEGUI_THEME *th)
     }
 }
 
-/* Caption buttons of a desktop window: minimise, maximise, close - drawn as
- * geometry so they need no glyph coverage beyond ASCII. */
 static void paint_caption_buttons(GDEV *dev, const RECT *b, const SEGUI_THEME *th)
 {
     int i, bw = 18, bh = 14;
@@ -1478,8 +1393,7 @@ void segui_paint_body(SEGUI_APP *app, GDEV *dev)
                                idx == c->row_focus, th, app->prof->flags);
             }
             if (c->n_row > vis) {
-                /* Proportional scroll indicator: its length is the visible
-                 * share of the list, so a long contact list reads as long. */
+
                 int track = rect_h(&c->box);
                 int thumb = track * vis / c->n_row;
                 int span = c->n_row - vis;
@@ -1692,8 +1606,6 @@ void segui_move_focus(SEGUI_APP *app, int delta)
     if (!t || t->n_ctrl <= 0) return;
     c = &t->ctrl[t->focus >= 0 && t->focus < t->n_ctrl ? t->focus : 0];
 
-    /* A one-widget-per-screen tab is the phone shape: the rows are the focus
-     * chain, and stepping the tab's focus would do nothing. */
     if (c->type == SEGUI_W_LIST) { segui_list_move(app, delta); return; }
 
     normalise_focus(t);
@@ -1843,8 +1755,7 @@ BOOL segui_event(SEGUI_APP *app, GDEV *dev, const EVT *ev)
         if (ev->key == BTRON_KEY_F2) { segui_softkey(app, 1); return TRUE; }
         if (ev->key == BTRON_KEY_F3) { segui_softkey(app, 2); return TRUE; }
         if (ev->key >= '1' && ev->key <= '0' + SEGUI_TAB_MAX) {
-            /* The digit keys are the tab strip's shortcuts, exactly as a
-             * handset's soft keys are its F1-F3. */
+
             int idx = (int)(ev->key - '1');
             if (idx < app->n_tab) { segui_select_tab(app, idx); return TRUE; }
         }

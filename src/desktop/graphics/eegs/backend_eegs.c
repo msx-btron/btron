@@ -1,19 +1,3 @@
-/*
- * src/gl/backend_eegs.c -- PlayStation 2 GS (Graphics Synthesizer) rasterizer backend:
- * vertex packaging, GIF packet groups, and texture plane state switching.
- *
- * Implementation Details:
- * Connects TinyGL's geometry pipeline to the Sony PS2 Graphics Synthesizer (GS).
- * Performs two key tasks:
- * 1. Encodes primitives and device-space vertices into GIF packets (`ps2_gs_rec.c`).
- * 2. Emits texture plane configuration registers (`ps2_gs_pack.c`) dynamically when switching planes.
- *
- * Retained meshes are submitted as single PRIM strips or quad runs (`eegs_grid_strip()`),
- * bypassing immediate-mode looping.
- *
- * Copyright 2026 Synrc Research Center. MIT License.
- */
-
 #include "backend_eegs.h"
 
 #include "grid_map.h"                       /* TGL_GRID_REFUSE_*: the `why=` codes */
@@ -21,45 +5,16 @@
 #include "../../../drivers/playstation2/ps2_gs_pack.h"
 #include "../../../drivers/playstation2/ps2_gs_rec.h"
 
-/* The register set this port's primitives are drawn with, as the PRIM word's CTXT bit.
- *
- * Hardware Register Context Mapping:
- * The GS provides two register contexts (Context 1 and Context 2).
- * Environment registers emitted by `ps2_gs_env.c` target Context 1:
- * GS_GP_FRAME_1, GS_GP_SCISSOR_1, GS_GP_ALPHA_1, GS_GP_XYOFFSET_1.
- * In the GS GIF register addressing table, Context 1 registers are paired with index 0
- * (e.g. GS_REG_FRAME_1 is 4Ch, with CTXT=0).
- *
- * Thus, Context 1 corresponds to PRIM CTXT=0.
- * PRIM CTXT=1 routes to Context 2, which is configured for destination-brighten blending.
- */
 #define EEGS_CONTEXT 0u
 
-/* The largest window-local coordinate the vertex word carries, in pixels.  `gs_vertex_coord16()`
- * biases a whole-pixel coordinate by `GS_XYOFFSET_PAGE` and puts the sum in XYZ2's 16-bit field
- * unsigned, so `(px + 2048) * 16` has to stay inside 0..65535 -- exactly -2048 .. +2047 -- and a
- * point outside it does not get clipped, it folds and lands somewhere else on the canvas.  That is
- * the one geometry a whole-mesh batch has to refuse, and `eegs_grid_strip()` refuses it by name. */
 #define EEGS_GRID_XY_LIMIT ((int32_t)(GS_XYOFFSET_PAGE / 16u))
 
-/* The depth a recorded vertex carries.  The environment disables the depth test (TEST.ZTEN = 0),
- * so this field reaches no comparator, and the order a 2D layer's primitives reach the screen in is
- * the order the stream presents them in, which is the order the application drew them. */
 #define EEGS_Z 0u
 
 static uint64_t s_prim_live;
 static int      s_prim_valid;
 static uint32_t s_prims;
 
-/* Destination-brighten blending mode flag:
- * Set when the active PRIM word requests Context 2 (CTXT=1) destination-brighten blending.
- *
- * Evaluates the hardware equation:
- *     Color = (Cd - 0) * As >> 7 + Cd
- *
- * Because this equation modulates by the scalar alpha (As) rather than vertex RGB,
- * `emit_vertex()` relocates the vertex luminance into the alpha channel.
- */
 static uint32_t s_brighten_live;
 
 static const gs_tex_t *s_tex_live;
@@ -67,31 +22,16 @@ static uint32_t s_tex_switches;
 static uint32_t s_tex_missing;
 static int      s_depth_test_active;
 
-/* Vertex Colour Transition Diagnostics:
- * Tracks whether the stream contains varying vertex colours or a uniform flat colour.
- *
- * Compares each vertex colour against the previous vertex. For a gradient or dynamic wave
- * lattice, `colchg` scales with `verts`. A flat-shaded stream reports 0 transitions.
- * This diagnostic quickly identifies whether colour loss originates in the software pipeline
- * or in hardware rasterizer shading flags (IIP bit in PRIM).
- */
 static uint32_t s_colour_prev;
 static uint32_t s_colour_first;
 static uint32_t s_colour_last;
 static uint32_t s_colour_changes;
 static uint32_t s_colour_verts;
 
-/* PRIM Shading Mode Diagnostics:
- * Measures how many declared PRIM words requested Gouraud shading (IIP bit 3)
- * or texture mapping (TME bit 4). Verified against total declarations (`s_prim_decl`).
- */
 static uint32_t s_prim_iip;
 static uint32_t s_prim_tme;
 static uint32_t s_prim_decl;
 
-/* The frame's colour census, taken at the one place every vertex's colour passes: the RGBAQ word
- * is built from `v->rgba` here, so a colour that never reaches this line is not in the stream at
- * all, whatever the application asked for. */
 static void count_colour(uint32_t rgba)
 {
     if (s_colour_verts == 0u) s_colour_first = rgba;
@@ -101,14 +41,6 @@ static void count_colour(uint32_t rgba)
     s_colour_verts++;
 }
 
-/* Large Triangle & Geometric Area Diagnostics:
- * Distinguishes large full-screen backdrop / gradient quads from small UI elements by area.
- *
- * Evaluates the cross-product of edge vectors to compute doubled area.
- * `wide` counts triangles exceeding `EEGS_WIDE_TRI_PX` (doubled area >= 32,768).
- * `wideflat` counts large triangles with uniform vertex colors.
- * `big_*` records the single widest triangle: its doubled area, corner colors, and smooth flag.
- */
 #define EEGS_WIDE_TRI_PX 32768u    /* doubled area threshold: 256x128 pixel wedge */
 
 static uint32_t s_wide_tri;
@@ -140,28 +72,13 @@ static void count_wide(const eegs_vertex_t *a, const eegs_vertex_t *b, const eeg
     s_big_smooth = smooth;
 }
 
-/* PRIM Re-declaration & GIF Group Boundary Rate:
- * Counts transitions where `select_prim()` emits a distinct PRIM word, closing the active group.
- * Monitored against `EEGS_MAX_GROUPS` (256) to ensure the stage buffer is never overrun.
- */
 static uint32_t s_prim_moves;
 
-/* Retained Mesh Execution Metrics:
- * - `s_grid_batch`: Meshes batched and submitted directly as continuous strips or quad runs.
- * - `s_grid_slow`: Meshes refused (falling back to immediate-mode walk).
- * - `s_grid_why`: Reason code for refusal (`TGL_GRID_REFUSE_*` in `grid_map.h`).
- * - `s_grid_over`: Count of points lying outside the viewport rect that are scissored by hardware.
- */
 static uint32_t s_grid_batch;
 static uint32_t s_grid_slow;
 static uint32_t s_grid_why;
 static uint32_t s_grid_over;
 
-/* Dual-Context Blending Support:
- * Context 1 provides standard source-over blending: (Cs - Cd) * As >> 7 + Cd.
- * Context 2 provides destination-brighten blending: (Cd - 0) * As >> 7 + Cd.
- * Enabled by default to support both blending equations concurrently across drawing passes.
- */
 static int      s_dual_context_en = 1;
 
 void eegs_enable_dual_context(int enable)
@@ -174,12 +91,6 @@ int eegs_is_dual_context(void)
     return s_dual_context_en;
 }
 
-/* PRIM Chain Record Tracking:
- * Records drawing layers partitioned by distinct PRIM declarations.
- *
- * Each chain captures the PRIM state, vertex and primitive counts, bounding box,
- * and first/last vertex colors. Bounding box initializes with `l > r` to represent an empty chain.
- */
 #define EEGS_CHAIN_EMPTY ((int32_t)0x7FFFFFFF)
 
 static eegs_chain_rec s_chain[EEGS_CHAIN_MAX];
@@ -188,10 +99,6 @@ static uint32_t s_chain_n;
 static uint32_t s_chain_drop;
 static uint32_t s_chain_live;
 
-/* Diagnostic Chain Limit:
- * Restricts rendering to the first N chain declarations (0..N-1), discarding subsequent commands.
- * `s_chain_refusing` tracks whether the active chain exceeds the cutoff limit.
- */
 static uint32_t s_chain_limit;
 static uint32_t s_chain_opened;
 static uint32_t s_chain_refused;
@@ -232,10 +139,6 @@ static void chain_vertex(const eegs_vertex_t *v)
     s_chain_open.nverts++;
 }
 
-/* One primitive completed in the open chain.  Rung 24's flag is checked here rather than at the
- * three submitters because it is the chain's record that has to stay honest: a refused chain's
- * primitive counted into the last accepted one would print `verts=6 prims=2698`, and the reader
- * compares this column against `verts=` to decide whether the geometry arrived. */
 static void chain_prim(void)
 {
     if (s_chain_live && !s_chain_refusing) s_chain_open.nprims++;
@@ -251,13 +154,7 @@ const eegs_chain_rec *eegs_chain_at(uint32_t i)
 
 static uint64_t prim_word(uint32_t op, const eegs_tri_state_t st)
 {
-    /* Blending Context Selection:
-     * Context 1 provides standard source-over blending for UI icons and text.
-     * Context 2 provides destination-brighten blending for translucent waves/ribbons.
-     *
-     * Textured primitives remain in Context 1 to ensure correct sampling from `TEX0_1`.
-     * Untextured primitives requesting `brighten` are routed to Context 2 (CTXT=1).
-     */
+
     uint32_t ctxt = EEGS_CONTEXT;
     if (s_dual_context_en && st.brighten && !st.textured) {
         ctxt = 1u;
@@ -266,10 +163,6 @@ static uint64_t prim_word(uint32_t op, const eegs_tri_state_t st)
                         st.blended ? 1u : 0u, ctxt, 0u);
 }
 
-/* PRIM Word State Caching:
- * Closes the active group only when the PRIM word genuinely changes.
- * Avoids starting redundant DMA transfers when consecutive primitives share state.
- */
 static void select_prim(uint64_t prim)
 {
     /* Update brighten state from the PRIM word (ABE bit 6 and CTXT bit 9) */
@@ -297,10 +190,6 @@ static void select_prim(uint64_t prim)
     s_prim_moves++;
 }
 
-/* Vertex Packaging:
- * Emits vertex colour, texture coordinates, and XYZ2 position into the active GIF group.
- * The register order follows the open group's REGS sequence (RGBAQ, then ST, then XYZ2 kick).
- */
 static void emit_vertex(const eegs_vertex_t *v)
 {
     float s = v->s;
@@ -311,12 +200,6 @@ static void emit_vertex(const eegs_vertex_t *v)
     chain_vertex(v);
     rgba = v->rgba;
 
-    /* In Context 2 destination-brighten mode:
-     *     Color = (Cd - 0) * As >> 7 + Cd
-     *
-     * The hardware modulates destination colour by scalar alpha (As = b * 128 / 255).
-     * Relocate maximum colour luminance into As so that the hardware computes the intended brightness.
-     */
     if (s_brighten_live) {
         uint32_t r = rgba & 0xFFu;
         uint32_t g = (rgba >> 8) & 0xFFu;
@@ -369,9 +252,7 @@ void eegs_frame_begin(gs_rec_sink sink, void *user)
 void eegs_frame_end(void)
 {
     gs_rec_end();
-    /* The last chain has no following declaration to close it, and the present calls this before it
-     * hands the staged groups to the GIF, so a reader at the [GSTS] row sees every chain of the frame
-     * it is describing -- including this one. */
+
     if (s_chain_live) {
         if (s_chain_n < EEGS_CHAIN_MAX) s_chain[s_chain_n++] = s_chain_open;
         else s_chain_drop++;
@@ -381,22 +262,9 @@ void eegs_frame_end(void)
     s_tex_live = 0;
 }
 
-/* The plane the following primitives sample, or none.
- *
- * Three AD writes, one group: `TEX0` says where the plane is, `TEX1` how it is sampled and
- * `CLAMP` what a coordinate that leaves it does.  They travel as a group of their own because the
- * environment packet that could carry them is written once per frame and this port's frame binds
- * two sheets -- see ps2_gs_tex.h's three laws.
- *
- * Pointing at *nothing* sends nothing: `TME` is in the PRIM word, so an untextured primitive reads
- * no texture whatever `TEX0` holds, and the page it holds is the one the next switch names again.
- * What it does do is clear the stream's plane, because a textured primitive must never inherit one
- * it was not given. */
 void eegs_texture(const gs_tex_t *t)
 {
-    /* The trio in ps2_gs_env.c's order -- CLAMP, TEX0, TEX1 -- so that "the three texture
-     * registers travel in this order" has one answer in this port, in the frame's packet and
-     * between its groups alike. */
+
     static const uint32_t regs[3] = { GS_GP_CLAMP_1, GS_GP_TEX0_1, GS_GP_TEX1_1 };
     uint64_t words[3];
 
@@ -410,17 +278,10 @@ void eegs_texture(const gs_tex_t *t)
     words[2] = t->tex1;
     gs_rec_ad(words, regs, 3u);
 
-    /* gs_rec_ad() sent the open group, so the PRIM that group carried is no longer live state and
-     * the next vertex needs it re-declared -- which is the same reason select_prim() compares a
-     * word rather than trusting one. */
     s_prim_valid = 0;
     s_tex_switches++;
 }
 
-/* A textured primitive with no plane in the stream would read the page the last switch left in
- * `TEX0`: a different texture's pixels, drawn with no evidence attached anywhere.  So the state is
- * corrected here, where the PRIM word is built, and the correction counted -- a non-zero
- * `eegs_tex_missing()` is the bench saying an uploaded sheet drew flat. */
 static eegs_tri_state_t need_plane(eegs_tri_state_t st)
 {
     if (st.textured && s_tex_live == 0) {
@@ -430,15 +291,6 @@ static eegs_tri_state_t need_plane(eegs_tri_state_t st)
     return st;
 }
 
-/* One triangle, three vertices, in the group its state already carries.
- *
- * This is LANE 12e's measured PARK, written as one sentence in the shape the code has to be: asking
- * the GS to continue a strip saved 14% of the vertices and moved nothing the user can see, because
- * a continuation is only affordable inside a group and a missed continuation costs a group.  Read
- * `verts=`/`prims=` in the [GSTS] row against this function before re-living it -- the rung is worth
- * taking again only with a group that survives a PRIM change, and 12f's batch entry is the shape
- * that gets the ribbon's per-vertex cost down without needing one.  doc/txt/PS2.txt LANE 12e holds
- * the numbers, and ps2_gs_rec.c still implements the primitive itself. */
 void eegs_triangle(const eegs_vertex_t v[3], eegs_tri_state_t st)
 {
     if (st.depth_test) s_depth_test_active = 1;
@@ -452,9 +304,6 @@ void eegs_triangle(const eegs_vertex_t v[3], eegs_tri_state_t st)
     chain_prim();
 }
 
-/* One mapped mesh point, in the unit the recorder takes.  `s`/`t` are 0 because the map this call
- * consumes refuses a context with a texture enabled -- and 0 is what `gs_vertex()` puts in an
- * untextured vertex, so the ST register this writes is the ST register the walk would have written. */
 static void emit_point(const tgl_grid_pt_t *p)
 {
     eegs_vertex_t v;
@@ -468,20 +317,6 @@ static void emit_point(const tgl_grid_pt_t *p)
     emit_vertex(&v);
 }
 
-/* Retained Mesh Triangle Strip Submission:
- * Submits a precomputed vertex mesh (`rows` x `cols`) as a continuous zigzag triangle strip.
- *
- * Algorithm:
- * Traverses row pairs down columns, reversing odd rows to maintain winding order without
- * breaking the strip. The recorder (`ps2_gs_rec.c`) manages buffer partitioning and
- * strip continuation vertices (`reemit_continuation()`).
- *
- * Hardware Scissoring & Coordinate Range Validation:
- * Rather than clipping triangles in software, validates that all mesh points lie within
- * the hardware coordinate range (-2048 .. +2047 px, `EEGS_GRID_XY_LIMIT`).
- * Points outside the viewport are scissored in hardware by the GS SCISSOR register.
- * Any point outside the viewport is tallied in `over` to track hardware scissoring utilization.
- */
 int eegs_grid_strip(const tgl_grid_map_t *m, const tgl_grid_pt_t *pts, int rows, int cols)
 {
     eegs_tri_state_t st;
@@ -500,11 +335,6 @@ int eegs_grid_strip(const tgl_grid_map_t *m, const tgl_grid_pt_t *pts, int rows,
         return -1;
     }
 
-    /* Validate that all mesh points fit within the 12.4 fixed-point vertex field
-     * (-2048 .. +2047 px about the page origin). Points outside this range cannot be
-     * represented in XYZ2 and must be refused. Points within range but outside the
-     * active viewport are counted in `over` and clipped by hardware SCISSOR.
-     */
     for (i = 0; i < npts; i++) {
         if (pts[i].x_px < -EEGS_GRID_XY_LIMIT || pts[i].x_px >= EEGS_GRID_XY_LIMIT ||
             pts[i].y_px < -EEGS_GRID_XY_LIMIT || pts[i].y_px >= EEGS_GRID_XY_LIMIT) {
@@ -546,13 +376,6 @@ int eegs_grid_strip(const tgl_grid_map_t *m, const tgl_grid_pt_t *pts, int rows,
     return submitted;
 }
 
-/* Retained Textured Mesh Quad Run:
- * Submits an array of textured quads (`nquads` groups of four mapped points),
- * decomposing each quad into two triangles (v0, v1, v2) and (v0, v2, v3).
- *
- * Resolves the texture plane binding once for the entire batch.
- * Applies coordinate range validation and hardware scissoring identically to `eegs_grid_strip()`.
- */
 int eegs_tex_quads(const tgl_tex_map_t *m, const tgl_tex_pt_t *pts, int nquads)
 {
     eegs_tri_state_t st;
@@ -571,7 +394,6 @@ int eegs_tex_quads(const tgl_tex_map_t *m, const tgl_tex_pt_t *pts, int nquads)
         return -1;
     }
 
-    /* Validate 12.4 fixed-point coordinate bounds and accumulate hardware scissoring count */
     for (i = 0; i < npts; i++) {
         if (pts[i].x_px < -EEGS_GRID_XY_LIMIT || pts[i].x_px >= EEGS_GRID_XY_LIMIT ||
             pts[i].y_px < -EEGS_GRID_XY_LIMIT || pts[i].y_px >= EEGS_GRID_XY_LIMIT) {
@@ -585,8 +407,6 @@ int eegs_tex_quads(const tgl_tex_map_t *m, const tgl_tex_pt_t *pts, int nquads)
     }
     s_grid_over += over;
 
-    /* Bind texture plane for the quad batch.  A miss demotes to untextured
-     * inside eegs_triangle (need_plane); XMB refuses earlier via xb_tex_ask. */
     eegs_texture(gs_tex_find(m->pixmap));
 
     st.smooth   = m->g.smooth ? 1u : 0u;
@@ -620,9 +440,7 @@ int eegs_tex_quads(const tgl_tex_map_t *m, const tgl_tex_pt_t *pts, int nquads)
     }
 
     s_grid_batch++;
-    return nquads * 2;                   /* triangles, the unit the strip entry returned vertices
-                                          * in because it submits a vertex stream; this one submits
-                                          * through `eegs_triangle()` and counts prims there. */
+    return nquads * 2;
 }
 
 void eegs_line(const eegs_vertex_t v[2], const eegs_tri_state_t st)
@@ -656,11 +474,6 @@ void eegs_clear(int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint32_t rgba)
     st.brighten = 0u;                    /* a clear is a clear: it replaces, whatever the blend state */
     st.depth_test = 0u;
 
-    /* present_send programs one TEST for the whole stream.  If any later
-     * triangle sets s_depth_test_active, that env is ZTEN=1 GREATER_EQUAL,
-     * and a z=0 clear loses to leftover GS Z -- Lil Cu moving objects
-     * then stamp over the previous pose (trails).  Disable Z for the
-     * fill, write z=0 (far), restore GREATER_EQUAL for 3D. */
     test_off = gs_pack_test(0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
     test_on  = gs_pack_test(0u, 0u, 0u, 0u, 0u, 0u, 1u, 2u);
     gp_test  = GS_GP_TEST_1;

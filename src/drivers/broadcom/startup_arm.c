@@ -1,9 +1,3 @@
-/*
- * Freestanding ARM Bare-Metal Startup, PL011 UART & BCM283x Framebuffer Video Driver
- * Sakamura T-Kernel 2.0 Real-Time Engine Integration
- * Supports BCM2836 (Raspberry Pi 2B, Cortex-A7 / ARMv7) & BCM2711 (Pi 4B, AArch64)
- */
-
 #include <stdint.h>
 #include <stddef.h>
 #include <btron/dp.h>
@@ -125,13 +119,6 @@ void uart_hex32(uint32_t v) {
     uart_hex8( v        & 0xFF);
 }
 
-/*
- * Bare-metal heap: use a fixed high address (38MB) so it stays clear of:
- *   - kernel text/data/BSS at 0x80000..__bss_end
- *   - the non-cacheable DMA window (BTRON_NOCACHE_BASE..BTRON_NOCACHE_END, btron/arm64_mem.h)
- * 38MB gives us 10MB before the preloaded RAM volume skip window (48MB..208MB)
- * and 704MB after it up to HEAP_LIMIT (896MB).
- */
 #define HEAP_BASE ((uintptr_t)0x02600000)  /* 38 MB — clear of text, data, BSS, and .nocache */
 #define HEAP_LIMIT ((uintptr_t)0x38000000) /* 896 MB — safely below VideoCore GPU FB (~961MB) */
 uintptr_t heap_ptr = 0; /* initialized in btron_main before first use */
@@ -154,7 +141,7 @@ void __aeabi_memcpy8(void *dest, const void *src, size_t n) { tkl_memcpy(dest, s
 void* Imalloc(size_t sz) {
     if (heap_ptr == 0) heap_ptr = HEAP_BASE;
     uintptr_t aligned = (heap_ptr + 15) & ~(uintptr_t)15;
-    /* Skip RAM window 0x03000000 - 0x0CFFFFFF reserved for preloaded volumes (SYS, ANDERS, PAK0, MSX) & Quake hunk */
+
     if (aligned >= 0x03000000UL && aligned < 0x0D000000UL) {
         aligned = 0x0D000000UL;
     } else if (aligned < 0x03000000UL && aligned + sz > 0x03000000UL) {
@@ -180,7 +167,6 @@ void free(void *ptr) { Ifree(ptr); }
 
 void* IAmalloc(size_t sz, unsigned int attr) { (void)attr; return Imalloc(sz); }
 void IAfree(void *ptr, unsigned int attr) { (void)attr; (void)ptr; }
-
 
 /* Bit manipulation primitives for T-Kernel scheduler */
 void BitSet(uint32_t *base, int offset) {
@@ -410,10 +396,6 @@ void __aeabi_idivmod(void) {
 }
 #endif
 
-/* VideoCore property buffer.  It lives in the non-cacheable window rather than
- * .bss because the property channel writes its response back into this RAM,
- * which a cached read would miss once the MMU is on.  16-byte alignment is the
- * mailbox interface's requirement, satisfied by the window offset. */
 static volatile uint32_t * const mbox = (volatile uint32_t *)BTRON_NOCACHE_MBOX_BOOT;
 uint32_t *g_pi_fb_ptr = NULL;
 uint32_t  g_pi_fb_size = 0;   /* bytes the VideoCore actually allocated */
@@ -437,8 +419,7 @@ uint32_t* init_pi_framebuffer(uint32_t w, uint32_t h) {
     mbox[8] = 8;
     mbox[9] = 0;          /* request code */
     mbox[10] = w;
-    /* A single scanout page is deliberately used.  Full-frame page flipping
-     * via the mailbox can stall for hundreds of milliseconds on the Pi 400. */
+
     mbox[11] = h;            /* Physical height (1024x768) */
 
     mbox[12] = 0x00048005; /* set depth */
@@ -635,11 +616,7 @@ uint32_t bcm283x_get_board_revision(void) {
 __attribute__((section(".text"), aligned(2048)))
 void arm64_vector_table(void) {
     __asm__ volatile(
-        /* Current EL with SP0.  PSTATE.SPSel resets to 0 and _start never
-         * changes it, so the kernel actually runs here: exceptions vector to
-         * the SP0 group (0x000/0x080/...), NOT the SPx group below.  Route
-         * SP0 Sync -> shared fault-skip handler (95) and SP0 IRQ -> full
-         * stub (90); the SPx entries are kept mirrored for safety. */
+
         ".balign 128\n\tb 95f\n\t"   /* 0x000 SP0 Synchronous -> fault skip */
         ".balign 128\n\tb 90f\n\t"   /* 0x080 SP0 IRQ         -> dispatch  */
         ".balign 128\n\tb 90f\n\t"   /* 0x100 SP0 FIQ         -> dispatch  */
@@ -680,13 +657,8 @@ void arm64_vector_table(void) {
         ".balign 128\n\teret\n\t"
         ".balign 128\n\teret\n\t"
 
-        /* IRQ stub (outside the 128-byte vector slots): save the full GP
-         * register set, dispatch through the GIC-400 in C, restore, eret.
-         * Frame: 272 bytes = x0..x30 (248) + elr (248) + spsr (256). */
         "90:\n\t"
-        /* Stack-free entry breadcrumb: bump s_stub_entries and paint a white
-         * bar at fb row0 using only scratch regs (their interrupted values are
-         * spilled to s_stub_scratch first, so resume state stays intact). */
+
         "adrp x18, s_stub_scratch\n\t"
         "add  x18, x18, :lo12:s_stub_scratch\n\t"
         "stp  x16, x17, [x18]\n\t"
@@ -765,25 +737,12 @@ void arm64_vector_table(void) {
     );
 }
 
-/* ─────────────────────────────────────────────────────────────────
- * BCM2711 GIC-400 + ARM Generic Timer: real 1 kHz system IRQ
- *
- * ASYNC.txt requires a hardware periodic tick so the input plane is
- * driven by an interrupt, not by elapsed-time checks inside the
- * cooperative GUI loop.  The kernel runs at EL2, so we arm the EL2
- * physical timer (PPI 26) and move it to GIC Group 1 so it is
- * signaled as a plain IRQ (Group 0 would arrive as a masked FIQ).
- * ───────────────────────────────────────────────────────────────── */
-
 #define GICD_BASE_ADDR   0xFF841000UL
 #define GICC_BASE_ADDR   0xFF842000UL
 
 #define GICD_CTLR        (*(volatile uint32_t *)(GICD_BASE_ADDR + 0x000))
 #define GICD_TYPER       (*(volatile uint32_t *)(GICD_BASE_ADDR + 0x004))
-/* GICv2 resets every PPI/SGI to Group 0, which the CPU interface signals as
- * FIQ.  We only unmask DAIF.I, so the timer PPI must be moved to Group 1 to
- * arrive as a plain IRQ; otherwise the tick is swallowed by the empty FIQ
- * vector and arm64_irq_init() reports success while no tick is ever seen. */
+
 #define GICD_IGROUPR0    (*(volatile uint32_t *)(GICD_BASE_ADDR + 0x080))
 #define GICD_ISENABLER0  (*(volatile uint32_t *)(GICD_BASE_ADDR + 0x100))
 #define GICD_ISPENDR0    (*(volatile uint32_t *)(GICD_BASE_ADDR + 0x200))
@@ -796,18 +755,9 @@ void arm64_vector_table(void) {
 #define GICC_HPPIR       (*(volatile uint32_t *)(GICC_BASE_ADDR + 0x018))
 #define GICC_IIDR        (*(volatile uint32_t *)(GICC_BASE_ADDR + 0x0FC))
 
-/* The kernel drops EL2 -> EL1 in _start (firmware configures the GIC for a
- * Non-secure EL1 OS).  At EL1 the PHYSICAL timer/counter is not usable here:
- * CNTHCTL_EL2.EL1PCEN/EL1PCTEN writes do not take effect on this firmware, so
- * the physical counter/timer sysregs trap to EL2.  The VIRTUAL timer (CNTV,
- * PPI 27) is owned by EL1 and needs no CNTHCTL grant (as Haiku arm64 does), so
- * use it.  The EL2 physical timer (CNTHP, PPI 26) is kept for an EL2 boot. */
 #define ARM_TIMER_PPI_EL1 27
 #define ARM_TIMER_PPI_EL2 26
 
-/* Set by the kernel core (core_arm64.c) to rpi_timer_tick once the USB
- * host controller is fully enumerated.  Never call heavyweight code here:
- * the hook runs in IRQ context and must stay bounded (ASYNC.txt §4). */
 void (*g_arm64_timer_hook)(void) = 0;
 
 static uint32_t s_arm64_timer_reload = 0;
@@ -815,51 +765,24 @@ static uint32_t s_arm64_timer_intid  = 0;
 static int      s_arm64_at_el2       = 0;
 static uint32_t s_irq_cfg_idx        = 0;
 
-/* Incremented at the top of arm64_irq_dispatch() so the boot self-test can
- * tell "CPU never took the IRQ" apart from "timer never asserted its PPI". */
 volatile uint32_t g_arm64_irq_dispatch_hits = 0;
 /* 1 once a software-forced pending timer PPI was actually delivered. */
 static volatile uint32_t s_selftest_seen = 0;
-/* 1 once the masked probe confirmed an ack-able GIC config for the timer PPI;
- * gates the DAIF unmask at the end of arm64_irq_init(). */
+
 static volatile uint32_t s_irq_probe_ok = 0;
 
-/* Exception stack.  On entry to EL1 the CPU forces PSTATE.SPSel=1, so IRQ/FIQ/
- * sync handlers run on SP_EL1 even though the kernel thread itself is EL1t on
- * SP_EL0.  Without this the stub's frame push hits an uninitialized SP_EL1 and
- * faults recursively (the silent post-unmask hang).  32 KiB, 64-byte aligned. */
 uint64_t s_exc_stack[4096] __attribute__((aligned(64)));
 
-/* Stack-free IRQ-entry breadcrumb (temporary diagnostic).  g_irq_trace_fb is
- * mirrored from fb_log_enable(); the stub paints a white bar with scratch regs
- * and NO stack at its very first instruction, a green bar before bl dispatch
- * and a red bar after dispatch returns, so a stall can be trisected on HDMI:
- *   none        -> exception never reaches the stub (vector/VBAR)
- *   white only  -> dies in the register-save / elr-spsr region
- *   white+green -> dies inside arm64_irq_dispatch
- *   white+grn+red -> dispatch returned; stall is at eret or an IRQ storm
- * Stride hardcoded to 1024 px (BTRON_SCREEN_W); bars sit at rows 0/1/2. */
 volatile uint32_t *g_irq_trace_fb = 0;
 uint64_t s_stub_scratch[4] __attribute__((aligned(16)));
 volatile uint64_t s_stub_entries = 0;
 
-/* Framebuffer paint diagnostics REMOVED (2026-09-20): writing the console fb
- * from IRQ context corrupted the live console and ate log lines once the
- * armstub made interrupts partially live.  Entry counting now relies solely on
- * the s_stub_entries global, read out-of-band by the fallback dump. */
 void arm64_trace_pre_dispatch(void)  { }
 void arm64_trace_post_dispatch(void) { }
 
 void arm64_irq_dispatch(void) {
     g_arm64_irq_dispatch_hits++;
-    /* GICC_IAR / GICC_EOIR are suspected of locking the BCM2711 bus at NS EL1
-     * on this firmware: every silent hang traces to the first taken interrupt,
-     * and the masked probe only ever exercised HPPIR/PMR/CTLR reads and GICD
-     * stores — never IAR/EOIR (we already know this GIC bus-locks on some
-     * accesses, e.g. the GICD_ISPENDR0 store).  So the ISR uses only
-     * proven-safe accesses: HPPIR read for the intid, the cntv reload store,
-     * and a distributor ICPENDR0 store to drop the pending PPI so the edge
-     * line deasserts instead of re-storming.  Revisit IAR/EOIR once ticking. */
+
     uint32_t hppir = *(volatile uint32_t *)(GICC_BASE_ADDR + 0x018);
     uint32_t intid = hppir & 0x3FFu;
     if (intid == s_arm64_timer_intid) {
@@ -874,12 +797,7 @@ void arm64_irq_dispatch(void) {
         }
         GICD_ICPENDR0 = (1u << intid);  /* drop pending; no IAR/EOIR ack */
     } else if (intid < 1020u) {
-        /* Stray Group-1 source: the armstub moved EVERY interrupt to Group 1,
-         * so any peripheral line the firmware left enabled now reaches EL1.
-         * We never service it, and an un-acked level source would re-assert
-         * and storm the stub (starving the cooperative loop: dead keyboard,
-         * torn console).  Disable it at the distributor and drop its pending
-         * bit so the line goes idle. */
+
         uint32_t reg = intid / 32u, bit = intid % 32u;
         *(volatile uint32_t *)(GICD_BASE_ADDR + 0x180u + reg * 4u) = (1u << bit);
         *(volatile uint32_t *)(GICD_BASE_ADDR + 0x280u + reg * 4u) = (1u << bit);
@@ -930,8 +848,7 @@ void arm64_irq_get_diag(arm64_irq_diag_t *d) {
     if (d->el == 2u) {
         __asm__ volatile("mrs %0, cnthp_ctl_el2" : "=r"(v)); d->cnthp_ctl = (uint32_t)v;
     }
-    /* At EL1 the physical timer sysregs trap (CNTHCTL not granted), so report
-     * the virtual timer control we actually use; field name kept for ABI. */
+
     __asm__ volatile("mrs %0, cntv_ctl_el0"  : "=r"(v)); d->cntp_ctl  = (uint32_t)v;
     __asm__ volatile("mrs %0, cntfrq_el0"    : "=r"(v)); d->cntfrq    = (uint32_t)v;
 }
@@ -962,39 +879,12 @@ int arm64_irq_init(uint32_t hz) {
     fb_log(" intid=");  fb_log_dec(s_arm64_timer_intid);
     fb_log("\n");
 
-    /* KEEP IRQ/FIQ MASKED for the whole probe.  Every prior attempt unmasked
-     * here and armed the real timer, then hung silently right after "armed":
-     * the taken interrupt never reached arm64_irq_dispatch (no dispatch marker)
-     * and never returned to the observe loop, so the vector/entry path itself
-     * dies on this firmware.  To break that hang loop and get a decisive
-     * answer, the probe now arms the timer with DAIF MASKED and reads the GIC
-     * pending state back over MMIO instead of taking the interrupt:
-     *   GICD_ISPENDR0 bit27 set  => CNTV timer fired and latched at the GIC.
-     *   GICC_HPPIR == 27         => CPU interface sees it (delivery should
-     *                               work the moment DAIF is unmasked).
-     * This can never hang (no exception is taken) and tells us exactly whether
-     * the fault is timer->GIC, GIC->CPU, or the CPU vector entry path. */
     __asm__ volatile("msr daifset, #3");
 
-    /* The BCM2711 GIC's security configuration (which group the timer PPI
-     * lands in, and which GICD/GICC enable bits our access level may write)
-     * is not something we can deduce reliably from here: register writes to
-     * IGROUPR / EnableGrp1 were observed to be silently ignored on hardware.
-     * So probe a small set of known-good configurations and keep the first
-     * one whose software-forced pending PPI is actually taken by the CPU. */
     {
         void (*saved_hook)(void) = g_arm64_timer_hook;
         g_arm64_timer_hook = 0;   /* forced IRQs must not fake a real tick */
 
-        /* Config order matters: the probe keeps the FIRST entry whose timer
-         * PPI latches (ISPENDR bit27) AND is presented by the CPU interface
-         * (HPPIR==27).  Hardware proved that chain works, so the real fault is
-         * whether the selected config can be ACKNOWLEDGED at Non-secure EL1.
-         * A Group-0 interrupt (FIQ) needs GICC_CTLR.AckCtl (bit2) to be acked
-         * via IAR at NS EL1; without it IAR returns 1022, EOI never clears the
-         * interrupt, and it re-triggers forever (the old unmasked hang).  The
-         * clean NS-EL1 path is Group 1 -> IRQ with GICC EnableGrp1, so try the
-         * Group-1 configs first and keep Group-0+AckCtl / Haiku as fallbacks. */
         static const struct { uint32_t gicd, gicc, igroup, pmr, bpr; } cfgs[] = {
             { 0x3, 0x3, 0xFFFFFFFFu, 0xFF, 0x7 },  /* Group1 -> IRQ, EnableGrp0+1 */
             { 0x3, 0x7, 0xFFFFFFFFu, 0xFF, 0x7 },  /* Group1 -> IRQ, + AckCtl     */
@@ -1005,10 +895,7 @@ int arm64_irq_init(uint32_t hz) {
         int found = -1;
         fb_log("[IRQ] gic probe");
         for (uint32_t c = 0; c < (sizeof(cfgs)/sizeof(cfgs[0])) && found < 0; c++) {
-            /* Printed before anything is touched: a hang inside this
-             * iteration leaves "cfg=N" on the console with no result
-             * appended, which localises it for free.  One row, not one
-             * per breadcrumb. */
+
             fb_log(" cfg="); fb_log_dec(c); fb_log("=");
             GICD_CTLR = 0;
             GICC_CTLR = 0;
@@ -1028,9 +915,6 @@ int arm64_irq_init(uint32_t hz) {
             __asm__ volatile("dsb sy" : : : "memory");
             __asm__ volatile("isb");
 
-            /* Arm the REAL timer for this config.  We do NOT write
-             * GICD_ISPENDR0 (force pending): on hardware that store to the
-             * timer PPI never completes and locks the BCM2711 bus at EL1. */
             if (s_arm64_at_el2) {
                 __asm__ volatile("msr cnthp_tval_el2, %0"
                                  : : "r"((uint64_t)s_arm64_timer_reload));
@@ -1041,12 +925,7 @@ int arm64_irq_init(uint32_t hz) {
                 __asm__ volatile("msr cntv_ctl_el0, %0" : : "r"(1ULL));
             }
             __asm__ volatile("isb");
-            /* Wait ~10 ms via the BCM2835 system timer (1 MHz MMIO; a plain
-             * memory read that cannot trap), then read the GIC pending state
-             * back over MMIO.  DAIF is masked so no interrupt is taken and this
-             * cannot hang.  ISPENDR0 bit<intid> set => the timer fired and
-             * latched at the distributor; HPPIR == intid => the CPU interface
-             * recognizes it, so delivery should work once DAIF is unmasked. */
+
             {
                 volatile uint32_t *systimer_clo =
                     (volatile uint32_t *)(g_mmio_base + 0x00003004UL);
@@ -1057,10 +936,7 @@ int arm64_irq_init(uint32_t hz) {
             }
             uint32_t pend  = GICD_ISPENDR0;
             uint32_t hppir = *(volatile uint32_t *)(GICC_BASE_ADDR + 0x018);
-            /* Three outcomes, and they mean different faults: the PPI never
-             * reached the distributor (timer->GIC wiring/config), it latched
-             * but the CPU interface does not present it (GIC->CPU, group or
-             * enable), or the whole chain is live. */
+
             const int latched = (pend & (1u << s_arm64_timer_intid)) != 0;
             fb_log(latched ? (((hppir & 0x3FFu) == s_arm64_timer_intid)
                                   ? "live" : "held")
@@ -1082,9 +958,6 @@ int arm64_irq_init(uint32_t hz) {
         g_arm64_timer_hook = saved_hook;
         fb_log(found >= 0 ? " -> chain live\n" : " -> no config delivers\n");
 
-        /* Re-assert the chosen config's enables (the loop left GICD/GICC CTLR,
-         * IGROUPR, PMR, priority and ISENABLER at cfgs[found], but be explicit)
-         * so the unmask below delivers into a fully-programmed interface. */
         if (found >= 0) {
             GICD_IGROUPR0   = cfgs[found].igroup;
             GICC_PMR        = cfgs[found].pmr;
@@ -1109,22 +982,12 @@ int arm64_irq_init(uint32_t hz) {
         __asm__ volatile("msr cntv_ctl_el0, %0" : : "r"(1ULL)); /* ENABLE, !IMASK */
     }
     __asm__ volatile("isb");
-    /* Exception handlers run on SP_EL1 (entry to EL1 forces SPSel=1), but the
-     * EL1t thread stack is SP_EL0 and never provides SP_EL1.  Point it at the
-     * dedicated exception stack before unmasking, or the first taken interrupt
-     * faults on the stub's frame push.  Done here (not in _start) so early boot
-     * stays byte-identical to the last build that reached the console. */
+
     __asm__ volatile("msr sp_el1, %0"
                      : : "r"((uint64_t)(uintptr_t)s_exc_stack +
                              (uint64_t)sizeof(s_exc_stack)));
     __asm__ volatile("isb");
-    /* REVERTED 2026-09-20: the EL3 armstub route (SCR_EL3 + Group-1) made the
-     * board worse without delivering a tick — stripe-corrupted console and a
-     * dead keyboard even with every interrupt but the timer disabled, i.e.
-     * damage from the stub's non-interrupt effects, and still zero ticks.
-     * Leave the timer disarmed and DAIF masked (the known-good configuration
-     * that boots clean with working input); core_arm64's confirm loop sees
-     * zero ticks and drives the cooperative input path. */
+
     if (s_arm64_at_el2) {
         __asm__ volatile("msr cnthp_ctl_el2, %0" : : "r"(0ULL)); /* DISABLE */
     } else {
@@ -1136,9 +999,6 @@ int arm64_irq_init(uint32_t hz) {
     return 0;
 }
 
-/* Stop the timer PPI and re-mask IRQ.  Used when arm64_irq_init() reported
- * success but no tick is ever observed, so the caller can fall back to the
- * cooperative input path without leaving a half-armed interrupt behind. */
 void arm64_irq_disable(void) {
     if (s_arm64_at_el2) {
         __asm__ volatile("msr cnthp_ctl_el2, %0" : : "r"(0ULL)); /* DISABLE */
@@ -1152,20 +1012,9 @@ void arm64_irq_disable(void) {
     __asm__ volatile("isb");
 }
 
-/* ─────────────────────────────────────────────────────────────────
- * AArch64 MMU & L1/L2 Cache Identity Mapping
- *
- * Configures:
- *   - Normal Inner/Outer Write-Back Cacheable RAM (0 to 3GB) -> Full CPU speed!
- *   - Device-nGnRE for Framebuffer & MMIO (3GB to 4GB, 0xFD500000 PCIe, 0xFE000000 MMIO)
- *   - Device-nGnRE for Outbound PCIe Window (24GB = 0x600000000ULL)
- * ───────────────────────────────────────────────────────────────── */
 static uint64_t s_arm64_l1[512] __attribute__((aligned(4096)));
 static uint64_t s_arm64_l2[512] __attribute__((aligned(4096)));
 
-/* MAIR AttrIndx a virtual address resolves to, by walking the same identity
- * tables installed above.  Diagnostic: it names the attribute a buffer really
- * gets, which is the one thing the source text cannot show. */
 int arm64_mmu_attr_of(uintptr_t va) {
     uint64_t l1 = s_arm64_l1[(va >> 30) & 511u];
     if (!(l1 & 1u)) return -1;
@@ -1176,12 +1025,6 @@ int arm64_mmu_attr_of(uintptr_t va) {
     return -1;                                             /* no L3 mapped */
 }
 
-/* Non-zero while the static image, the bump heap and the .nocache output
- * section all stay inside/outside the non-cacheable window as intended.  It
- * used to sit inside .bss, which silently ran the tail of the segment uncached;
- * this is the invariant that must not regress.  The .nocache half guards the
- * other direction: objects there are shared with a caching-less bus master, so
- * drifting past the window end would put them back into write-back RAM. */
 int arm64_mmu_layout_ok(void) {
     extern char __bss_end[];
     extern char __nocache_start[];
@@ -1193,61 +1036,22 @@ int arm64_mmu_layout_ok(void) {
 }
 
 void arm64_mmu_init(uintptr_t fb_base, uint32_t fb_bytes) {
-    /* Invalidate the I-cache before M/C/I go to 1.  There is no all-lines
-     * D-cache invalidation available here (AArch64 has DC ISW by set/way only,
-     * and a hand-rolled CCSIDR walk is a worse failure mode than the hazard),
-     * so btron_main() stamps .bss/stack/heap words and reads them back after
-     * this call to prove no stale D-cache line survived. */
+
     __asm__ volatile("ic iallu\n\t"
                      "dsb sy\n\t"
                      "isb\n\t" ::: "memory");
 
-    /* Attr 0 = Device-nGnRE (0x04)
-     * Attr 1 = Normal Cacheable Inner/Outer Write-Back (0xFF)
-     * Attr 2 = Normal Non-Cacheable (0x44) for hardware DMA rings/buffers
-     */
     uint64_t mair = (0x44ULL << 16) | (0xFFULL << 8) | (0x04ULL << 0);
 
-    /* L2 Table: 512 entries of 2MB (covers 0 to 1GB)
-     * Code, data, .bss and the bump heap are all write-back cacheable.  The two
-     * RAM exceptions are the BTRON_NOCACHE_BASE window (2MB) shared by
-     * the xHCI / DMA / mailbox drivers, which sits in the gap between
-     * __bss_end and HEAP_BASE on purpose so no static object can land in it,
-     * and the scanout framebuffer itself: the VideoCore picks that address and
-     * reports it through the mailbox, so it is passed in rather than assumed.
-     * With the framebuffer cacheable the CPU's writes would never reach the
-     * display, so its whole 2MB-aligned span gets attr2.  Both addresses seen
-     * in practice -- 0x3C000000 on the Pi and 0x3C100000 in QEMU -- are 960MB,
-     * i.e. inside the 1GB this table covers; the guard below is only for a
-     * firmware that hands back an address above 1GB, where L1[3]'s 1GB Device
-     * block wins and an L2 entry would be dead weight that makes
-     * arm64_mmu_attr_of() lie.
-     */
     const uint64_t nocache_first = (uint64_t)BTRON_NOCACHE_BASE >> 21;
     const uint64_t nocache_last  = (uint64_t)BTRON_NOCACHE_END >> 21;
     uint64_t fb_first = 0, fb_last = 0;   /* L2 covers 0-1GB only */
     if (fb_base && fb_base < 0x40000000ULL) {
-        /* The 1GB Device block at L1[3] shadows L2 for anything at or above
-         * 0x40000000, so an attr2 entry written there would never be reached
-         * and would only make the attribute readback disagree with the walk. */
+
         fb_first = (uint64_t)fb_base >> 21;
         fb_last  = ((uint64_t)fb_base + fb_bytes + 0x1FFFFFull) >> 21;
     }
-    /* Block/section descriptor encoding (ARMv8-A, same field positions at every
-     * level; cross-checked against Linux's PMD_SECT_* / PTE_* macros):
-     *   bits[1:0] = 0b01        block
-     *   bits[4:2]   AttrIndx
-     *   bit[5]      RES0
-     *   bits[7:6]   AP[2:1]     0b00 = EL1 read/write, EL0 no access
-     *   bits[9:8]   SH          0b11 = Outer Shareable; 0b00 for Device
-     *   bit[10]     AF          must be preset: the CPU is not allowed to
-     *                           hardware-update it because TCR_EL1.HA is 0
-     *   bit[11]     nG          (RES0 in 1GB blocks)
-     *   bits[53]/[54] PXN/UXN   0 = executable, which the kernel needs
-     * Getting SH wrong here is not a benign mis-annotation: the previous
-     * (3 << 6) landed in AP[1:2] and made every RAM block read-only, so loads
-     * worked while stores took a level-2 permission fault (ESR 0x9600004e).
-     */
+
     const uint64_t sh_outer = (3ULL << 8);      /* SH=11, Outer Shareable */
     const uint64_t af       = (1ULL << 10);
 
@@ -1271,23 +1075,10 @@ void arm64_mmu_init(uintptr_t fb_base, uint32_t fb_bytes) {
     /* L1[2]: 2GB to 3GB RAM -> Normal Cacheable */
     s_arm64_l1[2] = 0x80000000ULL | af | sh_outer | (1ULL << 2) | 0x01ULL;
 
-    /* L1[3]: 3GB to 4GB (0xC0000000 - 0xFFFFFFFF) -> Device memory (MMIO + PCIe RC).
-     * Device blocks take SH=00 (0b11 is reserved for Device), AttrIndx=0. */
     s_arm64_l1[3] = 0xC0000000ULL | af | 0x01ULL;
 
-    /* L1[24]: 24GB (0x600000000ULL, 1GB window) -> Device memory (PCIe Outbound to VL805) */
     s_arm64_l1[24] = 0x600000000ULL | af | 0x01ULL;
 
-    /* _start normalises the boot state to EL1t whichever EL the loader entered
-     * at (EL2 on the Pi, EL3 under QEMU), so the EL1 regime is the only one
-     * this ever programs.  Writing the EL1 registers from a higher EL looks
-     * successful while SCTLR at the executing EL stays M=0, which is why the
-     * band reads back CurrentEL and SCTLR M/C/I instead of trusting this call.
-     *
-     * TCR_EL1: 39-bit VA (T0SZ=25) so the walk starts at level 1, 4KB granule
-     * (TG0=0), Inner/Outer Write-Back, Inner+Outer Shareable (SH0=11), 40-bit
-     * PA (IPS=2 at bits[34:32]), and EPD1 (bit 22) to park the never-initialised
-     * TTBR1 half of the address space. */
     const uint64_t tcr = (25ULL << 0) | (1ULL << 8) | (1ULL << 10) | (3ULL << 12) |
                          (0ULL << 14) | (1ULL << 22) | (2ULL << 32);
 
@@ -1325,13 +1116,6 @@ void _start(void) {
         "b 2b\n\t"
         "1:\n\t"
 
-        /* Drop EL3 -> Non-secure EL2h.  The Pi firmware hands kernel8.img to
-         * EL2, but QEMU's raspi4b machine enters at EL3, and skipping the
-         * drop there left the whole kernel running at a different EL than the
-         * one it ships on -- the EL3 MMU regime is not the hardware path, and
-         * exceptions there vector through VBAR_EL3=0.  Landing at EL2h makes
-         * both loaders run the identical, hardware-proven EL2 -> EL1t
-         * sequence below. */
         "mrs x0, CurrentEL\n\t"
         "lsr x0, x0, #2\n\t"
         "cmp x0, #3\n\t"
@@ -1347,19 +1131,13 @@ void _start(void) {
         "isb\n\t"
         "eret\n\t"
         "48:\n\t"
-        /* Now at Non-secure EL2h with an undefined SP_EL2; restore it before
-         * anything can take an exception here. */
+
         "adrp x0, __stack_top\n\t"
         "add  x0, x0, :lo12:__stack_top\n\t"
         "and  x0, x0, #~15\n\t"
         "mov  sp, x0\n\t"
         "46:\n\t"
 
-        /* Drop EL2 -> EL1 (AArch64).  Firmware configures the GIC-400 groups
-         * and the arch timer for a Non-secure EL1 OS (as Linux/Haiku run on
-         * the Pi 4); from EL2 the CPU-interface group/enable writes are
-         * ignored and no interrupt is ever delivered.  Land in EL1t so the
-         * kernel keeps the SP_EL0 stack set up above. */
         "mrs x0, CurrentEL\n\t"
         "lsr x0, x0, #2\n\t"
         "cmp x0, #2\n\t"
@@ -1371,8 +1149,7 @@ void _start(void) {
         "mov x0, #3\n\t"
         "msr cnthctl_el2, x0\n\t"          /* EL1PCTEN|EL1PCEN: EL1 counter/timer access */
         "msr cntvoff_el2, xzr\n\t"
-        /* Safety net: if anything still traps to EL2 (counter/timer/FP), land
-         * in the real vector table instead of VBAR_EL2=0 -> address 0. */
+
         "adr x0, arm64_vector_table\n\t"
         "msr vbar_el2, x0\n\t"
         "adr x0, 47f\n\t"
@@ -1383,8 +1160,6 @@ void _start(void) {
         "eret\n\t"
         "47:\n\t"
 
-        /* Re-establish SP at the current EL (EL1t uses SP_EL0; the EL2
-         * 'mov sp' above may have targeted SP_EL2). */
         "adrp x0, __stack_top\n\t"
         "add  x0, x0, :lo12:__stack_top\n\t"
         "and  x0, x0, #~15\n\t"
@@ -1427,10 +1202,6 @@ void _start(void) {
         "b 4b\n\t"
         "5:\n\t"
 
-        /* Zero .nocache too.  Its VMA is the non-cacheable window, above _end,
-         * so it is an image-less NOLOAD section that neither the ELF loader nor
-         * the .bss clear above reaches; without this a DWC2 setup packet starts
-         * life as whatever the previous boot left at that address. */
         "ldr x0, =__nocache_start\n\t"
         "ldr x1, =__nocache_end\n\t"
         "9: cmp x0, x1\n\t"

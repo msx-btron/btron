@@ -1,16 +1,3 @@
-/*
- * ps2_sif.c — Cleanroom poll-mode SIF CMD/RPC client
- *
- * Syscalls: FlushCache 0x64, SifDmaStat 0x76, SifSetDma 0x77,
- * SifSetDChain 0x78, SifSetReg 0x79, SifGetReg 0x7a, DisableDmac 0x17.
- * SIF0 completion is polled on D_STAT; leftover BOOT2 handlers are
- * masked so they cannot consume packets destined for our pktbuf.
- *
- * Protocol from public headers only.  No vendor SDK C.
- *
- * Copyright 2026 Synrc Research Center. MIT License.
- */
-
 #include "ps2_sif.h"
 #include "ps2_irq.h"
 #include "ps2_console.h"
@@ -297,7 +284,6 @@ int ps2_sif_init(void)
     ps2_sif_flush_dcache();
     s_pkt_uc = (volatile ps2_sif_hdr_t *)((uintptr_t)s_pktbuf | SIF_UNCACHED);
 
-    /* BOOT2 left a SIF0 DMAC handler on a pktbuf we overwrote.  Mask it. */
     (void)ps2_ee_syscall3(EE_SYS_DISABLE_DMAC, DMAC_SIF0, 0, 0);
     if (DMAC_STAT & STAT_SIF0)
         DMAC_STAT = STAT_SIF0;
@@ -439,8 +425,7 @@ int ps2_sif_call_rmode(ps2_sif_rpc_t *cli, int fno,
     c->send_size  = send_size;
     c->recvbuf    = recv;
     c->recv_size  = recv_size;
-    /* rmode 0 makes IOP DMA RPC_END to pkt_addr; our poll client only
-     * sees SIF_CMD_RPC_END on the CHANGE_SADDR pktbuf.  Always 1. */
+
     (void)rmode;
     c->rmode      = 1;
     c->sd         = cli->server;

@@ -37,12 +37,10 @@
  * file-static, and only the definitions of the libcalls are exported. */
 #include "../../src/drivers/playstation2/ps2_builtins.c"
 
-/* The same reason for the three integer libcalls, which moved to
- * src/kernel/libint64.c so the i386 lanes could link the ones the DAW asks for.
- * Including the source rather than linking it matters twice over here: the host
- * would otherwise resolve __udivdi3 from compiler-rt and grade that, and the
- * file's fast path and loop are static and unreachable from a link. */
-#include "../../src/kernel/libint64.c"
+/* Include scalar/math_int.c directly with RT_EXPORT_LIBINT64 so the host
+ * cannot resolve __udivdi3/__umoddi3/__divdi3 from compiler-rt. */
+#define RT_EXPORT_LIBINT64 1
+#include "../../src/rt/common/scalar/math_int.c"
 
 static uint64_t s_state = 0x20261009ABCDEFull;
 

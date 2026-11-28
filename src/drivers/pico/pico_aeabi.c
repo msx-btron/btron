@@ -18,282 +18,85 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <rt/math.h>
 
-typedef struct {
-    uint32_t quot;
-    uint32_t rem;
-} udivmod_t;
-
-/* One-bit shifts only. The quotient's high bit is aligned by walking the
- * divisor up, then each later bit is one compare. n < d is the common
- * reject and does not enter that walk. */
-static udivmod_t udivmod32(uint32_t n, uint32_t d)
-{
-    udivmod_t r;
-    uint32_t bit, q;
-    r.quot = 0u;
-    r.rem = 0u;
-    if (d == 0u) return r;
-    if (n < d) {
-        r.rem = n;
-        return r;
-    }
-    bit = 1u;
-    while ((d & 0x80000000u) == 0u) {
-        uint32_t nxt = d << 1;
-        if (nxt > n) break;
-        d = nxt;
-        bit <<= 1;
-    }
-    q = 0u;
-    while (bit != 0u) {
-        if (n >= d) {
-            n -= d;
-            q |= bit;
-        }
-        d >>= 1;
-        bit >>= 1;
-    }
-    r.quot = q;
-    r.rem = n;
-    return r;
-}
+/* Portable 32/64-bit limb divide and 64-bit multiply live in
+ * src/rt/common/scalar/math_int.c (rt_udivmod32, rt_udivmod64, rt_idivmod64,
+ * rt_mul_u64). This file provides only the ARM EABI calling-convention shims. */
 
 uint32_t __aeabi_uidiv(uint32_t n, uint32_t d)
 {
-    return udivmod32(n, d).quot;
+    return rt_udivmod32(n, d, NULL);
 }
 
 uint64_t __aeabi_uidivmod(uint32_t n, uint32_t d)
 {
-    udivmod_t r = udivmod32(n, d);
-    return ((uint64_t)r.rem << 32u) | (uint64_t)r.quot;
+    uint32_t rem = 0u;
+    uint32_t quot = rt_udivmod32(n, d, &rem);
+    return ((uint64_t)rem << 32u) | (uint64_t)quot;
 }
 
 int32_t __aeabi_idiv(int32_t n, int32_t d)
 {
     int neg = (n < 0) ^ (d < 0);
-    uint32_t un = (n < 0) ? (uint32_t)(-(int64_t)n) : (uint32_t)n;
-    uint32_t ud = (d < 0) ? (uint32_t)(-(int64_t)d) : (uint32_t)d;
-    uint32_t q  = udivmod32(un, ud).quot;
-    return neg ? -(int32_t)q : (int32_t)q;
+    uint32_t un = (n < 0) ? (0u - (uint32_t)n) : (uint32_t)n;
+    uint32_t ud = (d < 0) ? (0u - (uint32_t)d) : (uint32_t)d;
+    uint32_t q  = rt_udivmod32(un, ud, NULL);
+    return neg ? (int32_t)(0u - q) : (int32_t)q;
 }
 
 uint64_t __aeabi_idivmod(int32_t n, int32_t d)
 {
     int qneg = (n < 0) ^ (d < 0);
     int rneg = (n < 0);
-    uint32_t un = (n < 0) ? (uint32_t)(-(int64_t)n) : (uint32_t)n;
-    uint32_t ud = (d < 0) ? (uint32_t)(-(int64_t)d) : (uint32_t)d;
-    udivmod_t r = udivmod32(un, ud);
-    int32_t sq = qneg ? -(int32_t)r.quot : (int32_t)r.quot;
-    int32_t sr = rneg ? -(int32_t)r.rem  : (int32_t)r.rem;
-    return ((uint64_t)(uint32_t)sr << 32u) | (uint64_t)(uint32_t)sq;
-}
-
-typedef union {
-    int64_t s;
-    uint64_t u;
-    struct { uint32_t lo, hi; } p;
-} i64p;
-
-static uint32_t mul32(uint32_t a, uint32_t b)
-{
-    uint32_t r = b;
-    __asm__ volatile("muls %0, %1, %0" : "+l"(r) : "l"(a));
-    return r;
-}
-
-static void mul_wide(uint32_t a, uint32_t b, uint32_t *lo, uint32_t *hi)
-{
-    uint32_t a0 = a & 0xffffu, a1 = a >> 16;
-    uint32_t b0 = b & 0xffffu, b1 = b >> 16;
-    uint32_t p00 = mul32(a0, b0);
-    uint32_t p01 = mul32(a0, b1);
-    uint32_t p10 = mul32(a1, b0);
-    uint32_t p11 = mul32(a1, b1);
-    uint32_t mid = (p00 >> 16) + (p01 & 0xffffu) + (p10 & 0xffffu);
-    *lo = (p00 & 0xffffu) | (mid << 16);
-    *hi = p11 + (p01 >> 16) + (p10 >> 16) + (mid >> 16);
+    uint32_t un = (n < 0) ? (0u - (uint32_t)n) : (uint32_t)n;
+    uint32_t ud = (d < 0) ? (0u - (uint32_t)d) : (uint32_t)d;
+    uint32_t rem = 0u;
+    uint32_t quot = rt_udivmod32(un, ud, &rem);
+    uint32_t sq = qneg ? (0u - quot) : quot;
+    uint32_t sr = rneg ? (0u - rem)  : rem;
+    return ((uint64_t)sr << 32u) | (uint64_t)sq;
 }
 
 int64_t __aeabi_lmul(int64_t a, int64_t b)
 {
-    i64p aa, bb, rr;
-    uint32_t lo, hi;
-    aa.s = a;
-    bb.s = b;
-    mul_wide(aa.p.lo, bb.p.lo, &lo, &hi);
-    hi += mul32(aa.p.lo, bb.p.hi);
-    hi += mul32(aa.p.hi, bb.p.lo);
-    rr.p.lo = lo;
-    rr.p.hi = hi;
-    return rr.s;
-}
-
-static int limb_ge(uint32_t ah, uint32_t al, uint32_t bh, uint32_t bl)
-{
-    return (ah > bh) || (ah == bh && al >= bl);
-}
-
-static void limb_sub(uint32_t *h, uint32_t *l, uint32_t bh, uint32_t bl)
-{
-    uint32_t borrow = (*l < bl);
-    *l -= bl;
-    *h -= bh + borrow;
-}
-
-/* (nh:nl) / d with nh < d, so the quotient fits in 32 bits.
- * Bits come off the top of nl. A set carry is the 2^32 place the
- * 32-bit remainder cannot hold, and the subtract wraps it back. */
-static void div64_32(uint32_t nh, uint32_t nl, uint32_t d, uint32_t *q, uint32_t *r)
-{
-    uint32_t rem = nh;
-    uint32_t quot = 0;
-    int i;
-    for (i = 0; i < 32; i++) {
-        uint32_t bit = nl >> 31;
-        uint32_t carry = rem >> 31;
-        rem = (rem << 1) | bit;
-        nl <<= 1;
-        quot <<= 1;
-        if (carry || rem >= d) {
-            rem -= d;
-            quot |= 1u;
-        }
-    }
-    *q = quot;
-    *r = rem;
-}
-
-static void udivmod64(uint32_t nl, uint32_t nh, uint32_t dl, uint32_t dh,
-                      uint32_t *ql, uint32_t *qh, uint32_t *rl, uint32_t *rh)
-{
-    uint32_t rq_l = 0, rq_h = 0, rr_l = 0, rr_h = 0;
-    int i;
-    if ((dl | dh) == 0u) {
-        *ql = *qh = *rl = *rh = 0;
-        return;
-    }
-    if (dh == 0u && nh == 0u) {
-        udivmod_t u = udivmod32(nl, dl);
-        *ql = u.quot;
-        *qh = 0;
-        *rl = u.rem;
-        *rh = 0;
-        return;
-    }
-    if (dh == 0u && nh < dl) {
-        uint32_t q, r;
-        div64_32(nh, nl, dl, &q, &r);
-        *ql = q;
-        *qh = 0;
-        *rl = r;
-        *rh = 0;
-        return;
-    }
-    /* Same restoring step as udivmod32, across both limbs. The dividend
-     * is shifted up into the remainder, so no step shifts by a variable. */
-    for (i = 0; i < 64; i++) {
-        uint32_t bit = nh >> 31;
-        uint32_t top = rr_h >> 31;
-        rr_h = (rr_h << 1) | (rr_l >> 31);
-        rr_l = (rr_l << 1) | bit;
-        nh = (nh << 1) | (nl >> 31);
-        nl <<= 1;
-        rq_h = (rq_h << 1) | (rq_l >> 31);
-        rq_l <<= 1;
-        if (top || limb_ge(rr_h, rr_l, dh, dl)) {
-            limb_sub(&rr_h, &rr_l, dh, dl);
-            rq_l |= 1u;
-        }
-    }
-    *ql = rq_l;
-    *qh = rq_h;
-    *rl = rr_l;
-    *rh = rr_h;
-}
-
-static int fits_i32(uint32_t lo, uint32_t hi)
-{
-    if (hi == 0u) return lo <= 0x7fffffffu;
-    if (hi == 0xffffffffu) return lo >= 0x80000000u;
-    return 0;
-}
-
-static void limb_neg(uint32_t *lo, uint32_t *hi)
-{
-    uint32_t old = *lo;
-    *lo = 0u - *lo;
-    *hi = ~*hi + (old == 0u ? 1u : 0u);
-}
-
-static void idivmod64(uint32_t nl, uint32_t nh, uint32_t dl, uint32_t dh,
-                      uint32_t *ql, uint32_t *qh, uint32_t *rl, uint32_t *rh)
-{
-    uint32_t unl, unh, udl, udh, uql, uqh, url, urh;
-    int nneg, dneg;
-    if ((dl | dh) == 0u) {
-        *ql = *qh = *rl = *rh = 0;
-        return;
-    }
-    if (fits_i32(nl, nh) && fits_i32(dl, dh)) {
-        int32_t n = (int32_t)nl;
-        int32_t d = (int32_t)dl;
-        uint32_t sq, sr;
-        int qneg, rneg;
-        udivmod_t u;
-        if (n == (int32_t)0x80000000 && d == -1) {
-            *ql = 0x80000000u;
-            *qh = 0;
-            *rl = 0;
-            *rh = 0;
-            return;
-        }
-        qneg = (n < 0) ^ (d < 0);
-        rneg = (n < 0);
-        unl = (uint32_t)n;
-        udl = (uint32_t)d;
-        if (n < 0) unl = 0u - unl;
-        if (d < 0) udl = 0u - udl;
-        u = udivmod32(unl, udl);
-        sq = qneg ? (0u - u.quot) : u.quot;
-        sr = rneg ? (0u - u.rem) : u.rem;
-        *ql = sq;
-        *qh = (sq & 0x80000000u) ? 0xffffffffu : 0u;
-        *rl = sr;
-        *rh = (sr & 0x80000000u) ? 0xffffffffu : 0u;
-        return;
-    }
-    nneg = (int)((nh >> 31) & 1u);
-    dneg = (int)((dh >> 31) & 1u);
-    unl = nl;
-    unh = nh;
-    udl = dl;
-    udh = dh;
-    if (nneg) limb_neg(&unl, &unh);
-    if (dneg) limb_neg(&udl, &udh);
-    udivmod64(unl, unh, udl, udh, &uql, &uqh, &url, &urh);
-    if (nneg ^ dneg) limb_neg(&uql, &uqh);
-    if (nneg) limb_neg(&url, &urh);
-    *ql = uql;
-    *qh = uqh;
-    *rl = url;
-    *rh = urh;
+    return (int64_t)rt_mul_u64((uint64_t)a, (uint64_t)b);
 }
 
 __attribute__((used))
 static void sdivmod_out(uint32_t nl, uint32_t nh, uint32_t dl, uint32_t dh,
                         uint32_t *o)
 {
-    idivmod64(nl, nh, dl, dh, &o[0], &o[1], &o[2], &o[3]);
+    if ((dl | dh) == 0u) {
+        o[0] = o[1] = o[2] = o[3] = 0u;
+        return;
+    }
+    int64_t n = (int64_t)(((uint64_t)nh << 32) | nl);
+    int64_t d = (int64_t)(((uint64_t)dh << 32) | dl);
+    int64_t r = 0;
+    int64_t q = rt_idivmod64(n, d, &r);
+    o[0] = (uint32_t)(uint64_t)q;
+    o[1] = (uint32_t)((uint64_t)q >> 32);
+    o[2] = (uint32_t)(uint64_t)r;
+    o[3] = (uint32_t)((uint64_t)r >> 32);
 }
 
 __attribute__((used))
 static void udivmod_out(uint32_t nl, uint32_t nh, uint32_t dl, uint32_t dh,
                         uint32_t *o)
 {
-    udivmod64(nl, nh, dl, dh, &o[0], &o[1], &o[2], &o[3]);
+    if ((dl | dh) == 0u) {
+        o[0] = o[1] = o[2] = o[3] = 0u;
+        return;
+    }
+    uint64_t n = ((uint64_t)nh << 32) | nl;
+    uint64_t d = ((uint64_t)dh << 32) | dl;
+    uint64_t r = 0ull;
+    uint64_t q = rt_udivmod64(n, d, &r);
+    o[0] = (uint32_t)q;
+    o[1] = (uint32_t)(q >> 32);
+    o[2] = (uint32_t)r;
+    o[3] = (uint32_t)(r >> 32);
 }
 
 __attribute__((naked)) void __aeabi_ldivmod(void)

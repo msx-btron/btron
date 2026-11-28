@@ -1,51 +1,5 @@
-/*
- *----------------------------------------------------------------------
- *    T-Kernel 2.0 Software Package
- *
- *    Copyright 2011 by Ken Sakamura.
- *    This software is distributed under the latest version of T-License 2.x.
- *----------------------------------------------------------------------
- *
- *    Released by T-Engine Forum(http://www.t-engine.org/) at 2011/05/17.
- *    Modified by TRON Forum(http://www.tron.org/) at 2015/06/01.
- *
- *----------------------------------------------------------------------
- */
-
-/*
- *	@(#)sysdef.h
- *
- *	System dependencies definition.
- *	Included also from assembler program.
- */
-
 #ifndef __TK_SYSDEF_H__
 #define __TK_SYSDEF_H__
-
-/*
- *----------------------------------------------------------------------
- *    T-Kernel 2.0 Software Package
- *
- *    Copyright 2011 by Ken Sakamura.
- *    This software is distributed under the latest version of T-License 2.x.
- *----------------------------------------------------------------------
- *
- *    Released by T-Engine Forum(http://www.t-engine.org/) at 2011/05/17.
- *    Modified by TRON Forum(http://www.tron.org/) at 2015/06/01.
- *
- *----------------------------------------------------------------------
- *
- *    Modified by T.Yokobayashi since 2015/11/25.
- *
- *----------------------------------------------------------------------
- */
-
-/*
- *	@(#)sysdef_common.h (tk) 2019/05/31
- *
- *	System dependencies definition.
- *	Included also from assembler program.
- */
 
 #ifndef __TK_SYSDEF_COMMON_H__
 #define __TK_SYSDEF_COMMON_H__
@@ -53,9 +7,6 @@
 #ifndef __TK_SYSDEF_DEPEND_H__
 #define __TK_SYSDEF_DEPEND_H__
 
-/*
- * Program Status Regsiter (PSR)
- */
 #define	PSR_N		0x80000000	/* conditional flag  negative */
 #define	PSR_Z		0x40000000	/*		     zero */
 #define	PSR_C		0x20000000	/*		     carry */
@@ -82,16 +33,9 @@
 
 #define PSR_DI		( PSR_I|PSR_A )	/* disable (ordinary) interrupt */
 
-/*
- * task mode flag
- *	system wide (shared) taskmode
- */
 #define	TMF_CPL(n)	( (n) )		/* current protection level	(0-3) */
 #define	TMF_PPL(n)	( (n) << 16 )	/* previous protection level	(0-3) */
 
-/*
- * system control coprocessor(CP15) : control register(CR1)
- */
 #define	CR1_M	0x0001	/* enable MMU  */
 #define	CR1_A	0x0002	/* enable alignment check */
 #define	CR1_C	0x0004	/* enable (data) cache */
@@ -121,10 +65,6 @@
 #define	CR1_nF	0x40000000	/* clock mode (Fast)  ARM920T */
 #define	CR1_iA	0x80000000	/* clock mode (Async) ARM920T */
 
-/*
- * Fault Status(CP15:CR5)
- *	(v7) ARMv7 definition
- */
 #define	FSR_Alignment	0x1	/* 00x1 : misaligned access */
 #define	FSR_BusErrorT	0xc	/* 11x0 : bus error during address translation */
 #define	FSR_Translation	0x5	/* 01x1 : missing page during address translation */
@@ -143,12 +83,6 @@
 #define	FSR_TypeMaskAll	0x140f	/* type bit mask for all types(v7) */
 #define	FSR_WnR		0x0800	/* 1=write/0=read(v7) */
 
-/*
- * memory barrier instruction
- *	ISB()	Instruction Synchronization Barrier
- *	DSB()	Data Synchronization Barrier
- *	DMB()	Data Memory Barrier
- */
 #ifdef CPU_ARMv6
 #define ISB()		Asm("mcr p15, 0, %0, cr7, c5,  4":: "r"(0))
 #define DSB()		Asm("mcr p15, 0, %0, cr7, c10, 4":: "r"(0))
@@ -159,38 +93,17 @@
 #define DMB()		Asm("dmb")
 #endif
 
-/* ------------------------------------------------------------------------ */
-
-/*
- * software interrupt number for T-Monitor
- */
 #define	SWI_MONITOR	4	/* T-Monitor service call */
 
-/*
- * software interrupt number for T-Kernel
- */
 #define	SWI_SVC		6	/* T-Kernel system call and extended SVC */
 #define	SWI_RETINT	7	/* tk_ret_int() system call */
 #define	SWI_DISPATCH	8	/* task dispatcher */
 #define	SWI_DEBUG	9	/* debug support function */
 #define	SWI_RETTEX	10	/* return from task exception */
 
-/*
- * software interrupt number for Extension
- */
 #define	SWI_KILLPROC	11	/* request to forcibly kill process */
 
 #endif /* __TK_SYSDEF_DEPEND_H__ */
-
-
-/* ------------------------------------------------------------------------
-#|History of "sysdef_depend.h"
-#|============================
-#|* 2016/07/19	It's copied from "../tef_em1d/" and it's modified.
-#|* 2016/07/19	CPU_ARMv7以降では、ISB,DSB,DMB命令を使うように修正。
-#|
-*/
-
 
 #endif /* __TK_SYSDEF_COMMON_H__ */
 #endif /* __TK_SYSDEF_H__ */

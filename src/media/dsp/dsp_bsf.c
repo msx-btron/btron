@@ -69,7 +69,11 @@ static float          s_reverb_mix = 0.0f;
 
 /* Per-voice stereo / ping-pong echo primitive (4 independent damped delay buses, up to 800 ms @ 44.1 kHz) */
 #define BSF_ECHO_VOICES 4
+#if defined(BTRON_PS2_TARGET)
+#define BSF_ECHO_MAX    4096
+#else
 #define BSF_ECHO_MAX    36864
+#endif
 static float          s_vecho_l[BSF_ECHO_VOICES][BSF_ECHO_MAX];
 static float          s_vecho_r[BSF_ECHO_VOICES][BSF_ECHO_MAX];
 static uint32_t       s_vecho_idx[BSF_ECHO_VOICES];

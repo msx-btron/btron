@@ -1,23 +1,3 @@
-/*
- *----------------------------------------------------------------------
- *    T-Kernel 2.0 Software Package
- *
- *    Copyright 2011 by Ken Sakamura.
- *    This software is distributed under the latest version of T-License 2.x.
- *----------------------------------------------------------------------
- *
- *    Released by T-Engine Forum(http://www.t-engine.org/) at 2011/05/17.
- *    Modified by TRON Forum(http://www.tron.org/) at 2015/06/01.
- *
- *----------------------------------------------------------------------
- */
-
-/*
- *	@(#)dbgspt.h (T-Kernel)
- *
- *	T-Kernel Debugger Support (Common parts)
- */
-
 #ifndef __TK_DBGSPT_H__
 #define __TK_DBGSPT_H__
 
@@ -25,36 +5,9 @@
 #include <kernel/typedef.h>
 #include <kernel/syscall.h>
 
-/*
- *----------------------------------------------------------------------
- *    T-Kernel 2.0 Software Package
- *
- *    Copyright 2011 by Ken Sakamura.
- *    This software is distributed under the latest version of T-License 2.x.
- *----------------------------------------------------------------------
- *
- *    Released by T-Engine Forum(http://www.t-engine.org/) at 2011/05/17.
- *    Modified by TRON Forum(http://www.tron.org/) at 2015/06/01.
- *
- *----------------------------------------------------------------------
- *
- *    Modified by T.Yokobayashi since 2015/11/25.
- *
- *----------------------------------------------------------------------
- */
-
-/*
- *	@(#)dbgspt_common.h (tk) 2019/05/31
- *
- *	T-Kernel Debugger Support
- */
-
 #ifndef __TK_DBGSPT_COMMON_H__
 #define __TK_DBGSPT_COMMON_H__
 
-/*
- * System-dependent definition
- */
 #ifndef __TK_DBGSPT_DEPEND_H__
 #define __TK_DBGSPT_DEPEND_H__
 
@@ -62,9 +15,6 @@
 extern "C" {
 #endif
 
-/*
- * System call/extension SVC caller information
- */
 typedef struct td_calinf {
 	void	*ssp;		/* System stack pointer */
 	void	*r11;		/* Frame pointer when calling */
@@ -75,15 +25,11 @@ typedef struct td_calinf {
 #endif
 #endif /* __TK_DBGSPT_DEPEND_H__ */
 
-
 #endif /* __TK_DBGSPT_COMMON_H__ */
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/*
- * Object name information		td_ref_dsname, td_set_dsname
- */
 #define TN_TSK 0x01
 #define TN_SEM 0x02
 #define TN_FLG 0x03
@@ -96,45 +42,30 @@ extern "C" {
 #define TN_CYC 0x0a
 #define TN_ALM 0x0b
 
-/*
- * Semaphore state information		td_ref_sem
- */
 typedef	struct td_rsem {
 	void	*exinf;		/* Extended information */
 	ID	wtsk;		/* Wait task ID */
 	INT	semcnt;		/* Current semaphore value */
 } TD_RSEM;
 
-/*
- * Event flag state information		td_ref_flg
- */
 typedef	struct td_rflg {
 	void	*exinf;		/* Extended information */
 	ID	wtsk;		/* Wait task ID */
 	UINT	flgptn;		/* Current event flag pattern */
 } TD_RFLG;
 
-/*
- * Mail box state information		td_ref_mbx
- */
 typedef	struct td_rmbx {
 	void	*exinf;		/* Extended information */
 	ID	wtsk;		/* Wait task ID */
 	T_MSG	*pk_msg;	/* Next received message */
 } TD_RMBX;
 
-/*
- * Mutex state information		td_ref_mtx
- */
 typedef struct td_rmtx {
 	void	*exinf;		/* Extended information */
 	ID	htsk;		/* Locking task ID */
 	ID	wtsk;		/* Lock wait task ID */
 } TD_RMTX;
 
-/*
- * Message buffer state information 	td_ref_mbf
- */
 typedef struct td_rmbf {
 	void	*exinf;		/* Extended information */
 	ID	wtsk;		/* Receive wait task ID */
@@ -144,9 +75,6 @@ typedef struct td_rmbf {
 	INT	maxmsz;		/* Maximum length of message (byte) */
 } TD_RMBF;
 
-/*
- * Rendezvous port state information	td_ref_por
- */
 typedef struct td_rpor {
 	void	*exinf;		/* Extended information */
 	ID	wtsk;		/* Call wait task ID */
@@ -155,29 +83,19 @@ typedef struct td_rpor {
 	INT	maxrmsz;	/* Maximum length of replay message (byte) */
 } TD_RPOR;
 
-/*
- * Fixed size memory pool state information	td_ref_mpf
- */
 typedef struct td_rmpf {
 	void	*exinf;		/* Extended information */
 	ID	wtsk;		/* Wait task ID */
 	INT	frbcnt;		/* Number of free blocks */
 } TD_RMPF;
 
-/*
- * Variable size memory pool state information	td_ref_mpl
- */
 typedef struct td_rmpl {
 	void	*exinf;		/* Extended information */
 	ID	wtsk;		/* Wait task ID */
 	INT	frsz;		/* Total size of free area (byte) */
-	INT	maxsz;		/* Size of maximum continuous
-				   free area (byte) */
+	INT	maxsz;
 } TD_RMPL;
 
-/*
- * Cycle handler state information	td_ref_cyc
- */
 typedef struct td_rcyc {
 	void	*exinf;		/* Extended information */
 	RELTIM	lfttim;		/* Remaining time until next handler startup */
@@ -189,9 +107,6 @@ typedef struct td_rcyc_u {
 	UINT	cycstat;	/* Cycle handler status */
 } TD_RCYC_U;
 
-/*
- * Alarm handler state information	td_ref_alm
- */
 typedef struct td_ralm {
 	void	*exinf;		/* Extended information */
 	RELTIM	lfttim;		/* Remaining time until handler startup */
@@ -203,17 +118,11 @@ typedef struct td_ralm_u {
 	UINT	almstat;	/* Alarm handler status */
 } TD_RALM_U;
 
-/*
- * Subsystem state information		td_ref_ssy
- */
 typedef struct td_rssy {
 	PRI	ssypri;		/* Subsystem priority */
 	INT	resblksz;	/* Resource management block size (byte) */
 } TD_RSSY;
 
-/*
- * Task state information		td_ref_tsk
- */
 typedef	struct td_rtsk {
 	void	*exinf;		/* Extended information */
 	PRI	tskpri;		/* Current priority */
@@ -223,8 +132,7 @@ typedef	struct td_rtsk {
 	ID	wid;		/* Wait object ID */
 	INT	wupcnt;		/* Number of wakeup requests queuing */
 	INT	suscnt;		/* Number of SUSPEND request nests */
-	RELTIM	slicetime;	/* Maximum continuous execution time
-				   (millisecond) */
+	RELTIM	slicetime;
 	UINT	waitmask;	/* Disabled wait factor */
 	UINT	texmask;	/* Enabled task exception */
 	UINT	tskevent;	/* Occurring task event */
@@ -254,67 +162,41 @@ typedef	struct td_rtsk_u {
 	void	*isstack;	/* System stack pointer initial value */
 } TD_RTSK_U;
 
-/*
- * Task exception state information		td_ref_tex
- */
 typedef struct td_rtex {
 	UINT	pendtex;	/* Occurring task exception */
 	UINT	texmask;	/* Enabled task exception */
 } TD_RTEX;
 
-/*
- * Task statistics information		td_inf_tsk
- */
 typedef struct td_itsk {
-	RELTIM	stime;		/* Cumulative system execution time
-				   (milliseconds) */
-	RELTIM	utime;		/* Cumulative user execution time
-				   (milliseconds) */
+	RELTIM	stime;
+	RELTIM	utime;
 } TD_ITSK;
 typedef struct td_itsk_u {
 	RELTIM_U stime_u;	/* Cumulative system execution time (us) */
 	RELTIM_U utime_u;	/* Cumulative user execution time (us) */
 } TD_ITSK_U;
 
-/*
- * System state information		td_ref_sys
- */
 typedef struct td_rsys {
 	INT	sysstat;	/* System state */
 	ID	runtskid;	/* ID of task in execution state */
-	ID	schedtskid;	/* ID of task that should be in
-				   execution state */
+	ID	schedtskid;
 } TD_RSYS;
 
-/*
- * System call/extended SVC trace definition 	td_hok_svc
- */
 typedef struct td_hsvc {
 	FP	enter;		/* Hook routine before calling */
 	FP	leave;		/* Hook routine after calling */
 } TD_HSVC;
 
-/*
- * Task dispatch trace definition		td_hok_dsp
- */
 typedef struct td_hdsp {
 	FP	exec;		/* Hook routine when starting execution */
 	FP	stop;		/* Hook routine when stopping execution */
 } TD_HDSP;
 
-/*
- * Exception/Interrupt trace definition			td_hok_int
- */
 typedef struct td_hint {
 	FP	enter;		/* Hook routine before calling handler */
 	FP	leave;		/* Hook routine after calling handler */
 } TD_HINT;
 
-/* ------------------------------------------------------------------------ */
-
-/*
- * Definition for interface library automatic generation (mktdsvc)
- */
 /*** DEFINE_TDSVC ***/
 
 /* [BEGIN SYSCALLS] */

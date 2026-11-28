@@ -1,23 +1,3 @@
-/*
- *----------------------------------------------------------------------
- *    T-Kernel 2.0 Software Package
- *
- *    Copyright 2011 by Ken Sakamura.
- *    This software is distributed under the latest version of T-License 2.x.
- *----------------------------------------------------------------------
- *
- *    Released by T-Engine Forum(http://www.t-engine.org/) at 2011/05/17.
- *    Modified by TRON Forum(http://www.tron.org/) at 2015/06/01.
- *
- *----------------------------------------------------------------------
- */
-
-/*
- *	@(#)queue.h (sys)
- *
- *	Queuing operation
- */
-
 #ifndef	__SYS_QUEUE_H__
 #define __SYS_QUEUE_H__
 
@@ -27,35 +7,22 @@
 extern "C" {
 #endif
 
-/*
- * Double-link queue (ring)
- */
 typedef struct queue {
 	struct queue	*next;
 	struct queue	*prev;
 } QUEUE;
 
-/*
- * Queue initialization
- */
 Inline void QueInit( QUEUE *que )
 {
 	que->next = (struct queue *)que;
 	que->prev = (struct queue *)que;
 }
 
-/*
- * TRUE if the queue is empty
- */
 Inline BOOL isQueEmpty( QUEUE *que )
 {
 	return ( que->next == que )? TRUE: FALSE;
 }
 
-/*
- * Insert in queue
- *	Inserts entry directly prior to que
- */
 Inline void QueInsert( QUEUE *entry, QUEUE *que )
 {
 	entry->prev = (struct queue*) que->prev;
@@ -64,11 +31,6 @@ Inline void QueInsert( QUEUE *entry, QUEUE *que )
 	que->prev = entry;
 }
 
-/*
- * Delete from queue
- *	Deletes entry from queue
- *	No action is performed if entry is empty.
- */
 Inline void QueRemove( QUEUE *entry )
 {
 	if ( entry->next != entry ) {
@@ -77,12 +39,6 @@ Inline void QueRemove( QUEUE *entry )
 	}
 }
 
-/*
- * Remove top entry
- *	Deletes the entry directly after que from the queue,
- *	and returns the deleted entry.
- *	Returns NULL if que is empty.
- */
 Inline QUEUE* QueRemoveNext( QUEUE *que )
 {
 	QUEUE	*entry;
@@ -98,37 +54,6 @@ Inline QUEUE* QueRemoveNext( QUEUE *que )
 	return entry;
 }
 
-/*
- * Queue search
- *	Searches entries in the forward direction from start->next
- *	to end->prev.
- *	Compares the value at the offset position with val, and returns
- *	matching entries.
- *	Returns end if no suitable entries are found.
- *	start and end are not included in the search.
- *
- *	QueSearch [conditions][data type](start, end, val, offset)
- *
- *	Conditions
- *	None	offset position value = val
- *	NE	offset position value != val
- *	GT	offset position value > val
- *	GE	offset position value >= val
- *	LT	offset position value < val
- *
- *	Data type
- *	None	W
- *	U	UW
- *	H	H
- *	UB	UB
- *
- *	for ( que = start->next; que != end; que = que->next ) {
- *		if ( *(data type*)((VB*)que + offset) conditions val ) {
- *			break;
- *		}
- *	}
- *	return que;
- */
 IMPORT QUEUE* QueSearch    ( QUEUE *start, QUEUE *end, W  val, W offset );
 IMPORT QUEUE* QueSearchH   ( QUEUE *start, QUEUE *end, H  val, W offset );
 IMPORT QUEUE* QueSearchNE  ( QUEUE *start, QUEUE *end, W  val, W offset );
@@ -138,20 +63,6 @@ IMPORT QUEUE* QueSearchGTUB( QUEUE *start, QUEUE *end, UB val, W offset );
 IMPORT QUEUE* QueSearchGE  ( QUEUE *start, QUEUE *end, W  val, W offset );
 IMPORT QUEUE* QueSearchGEU ( QUEUE *start, QUEUE *end, UW val, W offset );
 
-/*
- * Queue search (reverse order)
- *	Searches entries in the reverse direction from start->prev to
- *	end->next.
- *	Otherwise identical to QueSearch.
- *	QueSearchRev[conditions][data type](start, end, val, offset)
- *
- *	for ( que = start->prev; que != end; que = que->prev ) {
- *		if ( *(data type*)((VB*)que + offset) conditions val ) {
- *			break;
- *		}
- *	}
- *	return que;
- */
 IMPORT QUEUE* QueSearchRevLTU( QUEUE *start, QUEUE *end, UW val, W offset );
 
 #ifdef __cplusplus

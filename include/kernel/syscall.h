@@ -1,24 +1,3 @@
-/*
- *----------------------------------------------------------------------
- *    T-Kernel 2.0 Software Package
- *
- *    Copyright 2011 by Ken Sakamura.
- *    This software is distributed under the latest version of T-License 2.x.
- *----------------------------------------------------------------------
- *
- *    Released by T-Engine Forum(http://www.t-engine.org/) at 2011/05/17.
- *    Modified by T-Engine Forum at 2013/04/16.
- *    Modified by TRON Forum(http://www.tron.org/) at 2015/06/01.
- *
- *----------------------------------------------------------------------
- */
-
-/*
- *	@(#)syscall.h (T-Kernel)
- *
- *	T-Kernel/OS (Common parts)
- */
-
 #ifndef __TK_SYSCALL_H__
 #define __TK_SYSCALL_H__
 
@@ -32,12 +11,10 @@ extern "C" {
 /* Task creation */
 #define TSK_SELF	0		/* Its own task specify */
 #define TPRI_INI	0		/* Specify priority at task startup */
-#define TPRI_RUN	0		/* Specify highest priority during
-					   running */
+#define TPRI_RUN	0
 
 #define TA_ASM		0x00000000U	/* Program by assembler */
-#define TA_HLNG		0x00000001U	/* Program by high level programming
-					   language */
+#define TA_HLNG		0x00000001U
 #define TA_SSTKSZ	0x00000002U	/* Set system stack size */
 #define TA_USERSTACK	0x00000004U	/* Set user stack size */
 #define TA_TASKSPACE	0x00000008U	/* Specify task space */
@@ -86,24 +63,19 @@ extern "C" {
 #define TTW_EV7		0x00400000U	/* Task event # 7 wait */
 #define TTW_EV8		0x00800000U	/* Task event # 8 wait */
 
-#define TTX_SVC		0x80000000U	/* Extended SVC call disable
-					   (tk_dis_wai) */
+#define TTX_SVC		0x80000000U
 
 /* Semaphore generation */
 #define TA_TFIFO	0x00000000U	/* Manage wait task by FIFO */
-#define TA_TPRI		0x00000001U	/* Manage wait task by priority
-					   order */
-#define TA_FIRST	0x00000000U	/* Give priority to task at head of
-					   wait queue */
-#define TA_CNT		0x00000002U	/* Give priority to task whose
-					   request counts is less */
+#define TA_TPRI		0x00000001U
+#define TA_FIRST	0x00000000U
+#define TA_CNT		0x00000002U
 #define TA_DSNAME	0x00000040U	/* Use object name */
 #define TA_NODISWAI	0x00000080U	/* Wait disable rejection */
 
 /* Mutex */
 #define TA_TFIFO	0x00000000U	/* Manage wait task by FIFO */
-#define TA_TPRI		0x00000001U	/* Manage wait task by priority
-					   order */
+#define TA_TPRI		0x00000001U
 #define TA_INHERIT	0x00000002U	/* Priority inherited protocol */
 #define TA_CEILING	0x00000003U	/* Upper limit priority protocol */
 #define TA_DSNAME	0x00000040U	/* Use object name */
@@ -111,8 +83,7 @@ extern "C" {
 
 /* Event flag */
 #define TA_TFIFO	0x00000000U	/* Manage wait task by FIFO */
-#define TA_TPRI		0x00000001U	/* Manage wait task by priority
-					   order */
+#define TA_TPRI		0x00000001U
 #define TA_WSGL		0x00000000U	/* Disable multiple tasks wait */
 #define TA_WMUL		0x00000008U	/* Enable multiple tasks wait */
 #define TA_DSNAME	0x00000040U	/* Use object name */
@@ -126,37 +97,31 @@ extern "C" {
 
 /* Mail box */
 #define TA_TFIFO	0x00000000U	/* Manage wait task by FIFO */
-#define TA_TPRI		0x00000001U	/* Manage wait task by priority
-					   order */
+#define TA_TPRI		0x00000001U
 #define TA_MFIFO	0x00000000U	/* Manage messages by FIFO */
-#define TA_MPRI		0x00000002U	/* Manage messages by priority
-					   order */
+#define TA_MPRI		0x00000002U
 #define TA_DSNAME	0x00000040U	/* Use object name */
 #define TA_NODISWAI	0x00000080U	/* Wait disable rejection */
 
 /* Message buffer */
 #define TA_TFIFO	0x00000000U	/* Manage wait task by FIFO */
-#define TA_TPRI		0x00000001U	/* Manage wait task by priority
-					   order */
+#define TA_TPRI		0x00000001U
 #define TA_DSNAME	0x00000040U	/* Use object name */
 #define TA_NODISWAI	0x00000080U	/* Wait disable rejection */
 
 /* Rendezvous */
 #define TA_TFIFO	0x00000000U	/* Manage wait task by FIFO */
-#define TA_TPRI		0x00000001U	/* Manage wait task by priority
-					   order */
+#define TA_TPRI		0x00000001U
 #define TA_DSNAME	0x00000040U	/* Use object name */
 #define TA_NODISWAI	0x00000080U	/* Wait disable rejection */
 
 /* Handler */
 #define TA_ASM		0x00000000U	/* Program by assembler */
-#define TA_HLNG		0x00000001U	/* Program by high level programming
-					   language */
+#define TA_HLNG		0x00000001U
 
 /* Variable size memory pool */
 #define TA_TFIFO	0x00000000U	/* Manage wait task by FIFO */
-#define TA_TPRI		0x00000001U	/* Manage wait task by priority
-					   order */
+#define TA_TPRI		0x00000001U
 #define TA_NORESIDENT	0x00000010U	/* Non resident */
 #define TA_DSNAME	0x00000040U	/* Use object name */
 #define TA_NODISWAI	0x00000080U	/* Wait disable rejection */
@@ -167,8 +132,7 @@ extern "C" {
 
 /* Fixed size memory pool */
 #define TA_TFIFO	0x00000000U	/* Manage wait task by FIFO */
-#define TA_TPRI		0x00000001U	/* Manage wait task by priority
-					   order */
+#define TA_TPRI		0x00000001U
 #define TA_NORESIDENT	0x00000010U	/* Non-resident */
 #define TA_DSNAME	0x00000040U	/* Use object name */
 #define TA_NODISWAI	0x00000080U	/* Wait disable rejection */
@@ -179,8 +143,7 @@ extern "C" {
 
 /* Cycle handler */
 #define TA_ASM		0x00000000U	/* Program by assembler */
-#define TA_HLNG		0x00000001U	/* Program by high level programming
-					   language */
+#define TA_HLNG		0x00000001U
 #define TA_STA		0x00000002U	/* Cycle handler startup */
 #define TA_PHS		0x00000004U	/* Save cycle handler phase */
 #define TA_DSNAME	0x00000040U	/* Use object name */
@@ -190,8 +153,7 @@ extern "C" {
 
 /* Alarm handler address */
 #define TA_ASM		0x00000000U	/* Program by assembler */
-#define TA_HLNG		0x00000001U	/* Program by high level programming
-					   language */
+#define TA_HLNG		0x00000001U
 #define TA_DSNAME	0x00000040U	/* Use object name */
 
 #define TALM_STP	0x00U		/* Alarm handler is not operating */
@@ -214,29 +176,6 @@ extern "C" {
 #endif
 
 /* System dependencies */
-/*
- *----------------------------------------------------------------------
- *    T-Kernel 2.0 Software Package
- *
- *    Copyright 2011 by Ken Sakamura.
- *    This software is distributed under the latest version of T-License 2.x.
- *----------------------------------------------------------------------
- *
- *    Released by T-Engine Forum(http://www.t-engine.org/) at 2011/05/17.
- *    Modified by TRON Forum(http://www.tron.org/) at 2015/06/01.
- *
- *----------------------------------------------------------------------
- *
- *    Modified by T.Yokobayashi since 2015/11/25.
- *
- *----------------------------------------------------------------------
- */
-
-/*
- *	@(#)syscall_common.h (tk) 2019/05/31
- *
- *	T-Kernel/OS
- */
 
 #ifndef __TK_SYSCALL_COMMON_H__
 #define __TK_SYSCALL_COMMON_H__
@@ -244,17 +183,8 @@ extern "C" {
 #ifndef __TK_CPUATTR_H__
 #define __TK_CPUATTR_H__
 
-/*
- * Global pointer support
- *   0: No global pointer support
- */
 #define TA_GP		0		/* No global pointer support */
 
-/*
- * Using FPU (depend on CPU)
- *   0: not using FPU
- *   TA_COPn(n = 0-3): using FPU
- */
 #define TA_FPU		0
 
 #endif /* __TK_CPUATTR_H__ */
@@ -266,26 +196,17 @@ extern "C" {
 extern "C" {
 #endif
 
-/*
- * General purpose register			tk_get_reg tk_set_reg
- */
 typedef struct t_regs {
 	VW	r[13];		/* General purpose register R0-R12 */
 	void	*lr;		/* Link register R14 */
 } T_REGS;
 
-/*
- * Exception-related register		tk_get_reg tk_set_reg
- */
 typedef struct t_eit {
 	void	*pc;		/* Program counter R15 */
 	UW	cpsr;		/* Program status register */
 	UW	taskmode;	/* Task mode flag */
 } T_EIT;
 
-/*
- * Control register			tk_get_reg tk_set_reg
- */
 typedef struct t_cregs {
 	void	*ssp;		/* System stack pointer R13_svc */
 	void	*usp;		/* User stack pointer R13_ usr */
@@ -293,9 +214,6 @@ typedef struct t_cregs {
 	UW	lsid;		/* Task logical space ID */
 } T_CREGS;
 
-/*
- * Coprocessor register	tk_get_cpr tk_set_cpr
- */
 typedef union {
 #if 0
 	T_COP0REGS	cop0;
@@ -312,15 +230,11 @@ typedef union {
 #endif
 #endif /* __TK_CPUDEF_H__ */
 
-
 #endif /* __TK_SYSCALL_COMMON_H__ */
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/*
- * Task creation information 		tk_cre_tsk
- */
 typedef struct t_ctsk {
 	void	*exinf;		/* Extended information */
 	ATR	tskatr;		/* Task attribute */
@@ -338,31 +252,20 @@ typedef struct t_ctsk {
 #endif
 } T_CTSK;
 
-/*
- * Task space information		tk_get_tsp, tk_set_tsp
- */
 typedef struct t_tskspc {
 	void	*uatb;		/* Address of task space page table */
 	INT	lsid;		/* Logical space ID */
 } T_TSKSPC;
 
-/*
- * Task statistics information		tk_inf_tsk
- */
 typedef struct t_itsk {
-	RELTIM	stime;		/* Cumulative system execution time
-				   (milliseconds) */
-	RELTIM	utime;		/* Cumulative user execution time
-				   (milliseconds) */
+	RELTIM	stime;
+	RELTIM	utime;
 } T_ITSK;
 typedef struct t_itsk_u {
 	RELTIM_U stime_u;	/* Cumulative system execution time (us) */
 	RELTIM_U utime_u;	/* Cumulative user execution time (us) */
 } T_ITSK_U;
 
-/*
- * Task state information 		tk_ref_tsk
- */
 typedef	struct t_rtsk {
 	void	*exinf;		/* Extended information */
 	PRI	tskpri;		/* Current priority */
@@ -372,8 +275,7 @@ typedef	struct t_rtsk {
 	ID	wid;		/* Wait object ID */
 	INT	wupcnt;		/* Number of wakeup requests queuing */
 	INT	suscnt;		/* Number of SUSPEND request nests */
-	RELTIM	slicetime;	/* Maximum continuous execution time
-				   (millisecond) */
+	RELTIM	slicetime;
 	UINT	waitmask;	/* Disabled wait factor */
 	UINT	texmask;	/* Enabled task exception */
 	UINT	tskevent;	/* Occurring task event */
@@ -393,25 +295,16 @@ typedef	struct t_rtsk_u {
 	UINT	tskevent;	/* Occurring task event */
 } T_RTSK_U;
 
-/*
- * Task exception handler definition information	tk_def_tex
- */
 typedef struct t_dtex {
 	ATR	texatr;		/* Task exception handler attribute */
 	FP	texhdr;		/* Task exception handler address */
 } T_DTEX;
 
-/*
- * Task exception state information		tk_ref_tex
- */
 typedef struct t_rtex {
 	UINT	pendtex;	/* Occurring task exception */
 	UINT	texmask;	/* Enabled task exception */
 } T_RTEX;
 
-/*
- * Semaphore creation information		tk_cre_sem
- */
 typedef	struct t_csem {
 	void	*exinf;		/* Extended information */
 	ATR	sematr;		/* Semaphore attribute */
@@ -420,18 +313,12 @@ typedef	struct t_csem {
 	UB	dsname[8];	/* Object name */
 } T_CSEM;
 
-/*
- * Semaphore state information		tk_ref_sem
- */
 typedef	struct t_rsem {
 	void	*exinf;		/* Extended information */
 	ID	wtsk;		/* Wait task ID */
 	INT	semcnt;		/* Current semaphore value */
 } T_RSEM;
 
-/*
- * Mutex creation information		tk_cre_mtx
- */
 typedef struct t_cmtx {
 	void	*exinf;		/* Extended information */
 	ATR	mtxatr;		/* Mutex attribute */
@@ -439,18 +326,12 @@ typedef struct t_cmtx {
 	UB	dsname[8];	/* Object name */
 } T_CMTX;
 
-/*
- * Mutex state information		tk_ref_mtx
- */
 typedef struct t_rmtx {
 	void	*exinf;		/* Extended information */
 	ID	htsk;		/* Locking task ID */
 	ID	wtsk;		/* Lock wait task ID */
 } T_RMTX;
 
-/*
- * Event flag creation information	tk_cre_flg
- */
 typedef	struct t_cflg {
 	void	*exinf;		/* Extended information */
 	ATR	flgatr;		/* Event flag attribute */
@@ -458,27 +339,18 @@ typedef	struct t_cflg {
 	UB	dsname[8];	/* Object name */
 } T_CFLG;
 
-/*
- * Event flag state information		tk_ref_flg
- */
 typedef	struct t_rflg {
 	void	*exinf;		/* Extended information */
 	ID	wtsk;		/* Wait task ID */
 	UINT	flgptn;		/* Current event flag pattern */
 } T_RFLG;
 
-/*
- * Mail box creation information	tk_cre_mbx
- */
 typedef	struct t_cmbx {
 	void	*exinf;		/* Extended information */
 	ATR	mbxatr;		/* Mail box attribute */
 	UB	dsname[8];	/* Object name */
 } T_CMBX;
 
-/*
- * Mail box message header
- */
 typedef struct t_msg {
 	void	*msgque[1];	/* Area for message queue */
 } T_MSG;
@@ -488,18 +360,12 @@ typedef struct t_msg_pri {
 	PRI	msgpri;		/* Message priority */
 } T_MSG_PRI;
 
-/*
- * Mail box state information		tk_ref_mbx
- */
 typedef	struct t_rmbx {
 	void	*exinf;		/* Extended information */
 	ID	wtsk;		/* Wait task ID */
 	T_MSG	*pk_msg;	/* Next received message */
 } T_RMBX;
 
-/*
- * Message buffer creation information	tk_cre_mbf
- */
 typedef	struct t_cmbf {
 	void	*exinf;		/* Extended information */
 	ATR	mbfatr;		/* Message buffer attribute */
@@ -508,9 +374,6 @@ typedef	struct t_cmbf {
 	UB	dsname[8];	/* Object name */
 } T_CMBF;
 
-/*
- * Message buffer state information 	tk_ref_mbf
- */
 typedef struct t_rmbf {
 	void	*exinf;		/* Extended information */
 	ID	wtsk;		/* Receive wait task ID */
@@ -520,9 +383,6 @@ typedef struct t_rmbf {
 	INT	maxmsz;		/* Maximum length of message (byte) */
 } T_RMBF;
 
-/*
- * Rendezvous port creation information	tk_cre_por
- */
 typedef	struct t_cpor {
 	void	*exinf;		/* Extended information */
 	ATR	poratr;		/* Port attribute */
@@ -531,9 +391,6 @@ typedef	struct t_cpor {
 	UB	dsname[8];	/* Object name */
 } T_CPOR;
 
-/*
- * Rendezvous port state information	tk_ref_por
- */
 typedef struct t_rpor {
 	void	*exinf;		/* Extended information */
 	ID	wtsk;		/* Call wait task ID */
@@ -542,9 +399,6 @@ typedef struct t_rpor {
 	INT	maxrmsz;	/* Maximum length of replay message (byte) */
 } T_RPOR;
 
-/*
- * Interrupt handler definition information	tk_def_int
- */
 typedef struct t_dint {
 	ATR	intatr;		/* Interrupt handler attribute */
 	FP	inthdr;		/* Interrupt handler address */
@@ -553,9 +407,6 @@ typedef struct t_dint {
 #endif
 } T_DINT;
 
-/*
- * Variable size memory pool creation information	tk_cre_mpl
- */
 typedef	struct t_cmpl {
 	void	*exinf;		/* Extended information */
 	ATR	mplatr;		/* Memory pool attribute */
@@ -563,20 +414,13 @@ typedef	struct t_cmpl {
 	UB	dsname[8];	/* Object name */
 } T_CMPL;
 
-/*
- * Variable size memory pool state information	tk_ref_mpl
- */
 typedef struct t_rmpl {
 	void	*exinf;		/* Extended information */
 	ID	wtsk;		/* Wait task ID */
 	INT	frsz;		/* Total size of free area (byte) */
-	INT	maxsz;		/* Size of maximum continuous free area
-				   (byte) */
+	INT	maxsz;
 } T_RMPL;
 
-/*
- * Fixed size memory pool state information	tk_cre_mpf
- */
 typedef	struct t_cmpf {
 	void	*exinf;		/* Extended information */
 	ATR	mpfatr;		/* Memory pool attribute */
@@ -585,18 +429,12 @@ typedef	struct t_cmpf {
 	UB	dsname[8];	/* Object name */
 } T_CMPF;
 
-/*
- * Fixed size memory pool state information	tk_ref_mpf
- */
 typedef struct t_rmpf {
 	void	*exinf;		/* Extended information */
 	ID	wtsk;		/* Wait task ID */
 	INT	frbcnt;		/* Number of free area blocks */
 } T_RMPF;
 
-/*
- * Cycle handler creation information 	tk_cre_cyc
- */
 typedef struct t_ccyc {
 	void	*exinf;		/* Extended information */
 	ATR	cycatr;		/* Cycle handler attribute */
@@ -620,9 +458,6 @@ typedef struct t_ccyc_u {
 #endif
 } T_CCYC_U;
 
-/*
- * Cycle handler state information	tk_ref_cyc
- */
 typedef struct t_rcyc {
 	void	*exinf;		/* Extended information */
 	RELTIM	lfttim;		/* Remaining time until next handler startup */
@@ -634,9 +469,6 @@ typedef struct t_rcyc_u {
 	UINT	cycstat;	/* Cycle handler status */
 } T_RCYC_U;
 
-/*
- * Alarm handler creation information		tk_cre_alm
- */
 typedef struct t_calm {
 	void	*exinf;		/* Extended information */
 	ATR	almatr;		/* Alarm handler attribute */
@@ -647,9 +479,6 @@ typedef struct t_calm {
 #endif
 } T_CALM;
 
-/*
- * Alarm handler state information	tk_ref_alm
- */
 typedef struct t_ralm {
 	void	*exinf;		/* Extended information */
 	RELTIM	lfttim;		/* Remaining time until handler startup */
@@ -661,31 +490,20 @@ typedef struct t_ralm_u {
 	UINT	almstat;	/* Alarm handler state */
 } T_RALM_U;
 
-/*
- * Version information		tk_ref_ver
- */
 typedef struct t_rver {
 	UH	maker;		/* OS manufacturer */
 	UH	prid;		/* OS identification number */
 	UH	spver;		/* Specification version */
 	UH	prver;		/* OS product version */
-	UH	prno[4];	/* Product number, Product management
-				   information */
+	UH	prno[4];
 } T_RVER;
 
-/*
- * System state information		tk_ref_sys
- */
 typedef struct t_rsys {
 	INT	sysstat;	/* System state */
 	ID	runtskid;	/* ID of task in execution state */
-	ID	schedtskid;	/* ID of the task that should be the
-				   execution state */
+	ID	schedtskid;
 } T_RSYS;
 
-/*
- * Subsystem definition information 		tk_def_ssy
- */
 typedef struct t_dssy {
 	ATR	ssyatr;		/* Subsystem attribute */
 	PRI	ssypri;		/* Subsystem priority */
@@ -700,18 +518,11 @@ typedef struct t_dssy {
 #endif
 } T_DSSY;
 
-/*
- * Subsystem state information		tk_ref_ssy
- */
 typedef struct t_rssy {
 	PRI	ssypri;		/* Subsystem priority */
 	INT	resblksz;	/* Resource management block size (byte) */
 } T_RSSY;
 
-/* ------------------------------------------------------------------------ */
-/*
- * Definition for interface library automatic generation (mktksvc)
- */
 /*** DEFINE_TKSVC ***/
 
 /* [BEGIN SYSCALLS] */

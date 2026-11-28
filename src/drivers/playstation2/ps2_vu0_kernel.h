@@ -1,17 +1,3 @@
-/*
- * src/drivers/ps2/ps2_vu0_kernel.h — VU0 SIMD Procedural Geometry Kernel
- *
- * Implements Layer 3 (L3) of the Clean-Room OpenGL Architecture.
- * Offloads procedural geometric generation:
- *   1. Lil Cu 64: 4D Hopf Fibration S³ → ℝ³ stereographic projection & 3D rotation.
- *   2. XMB: Dynamic floating ribbon lattice synthesis.
- *
- * Designed to execute on Emotion Engine Coprocessor 2 (COP2 / VU0 Macro Mode)
- * with direct RDRAM access via lqc2/sqc2.
- *
- * Copyright 2026 Synrc Research Center. MIT License.
- */
-
 #ifndef BTRON_PS2_VU0_KERNEL_H
 #define BTRON_PS2_VU0_KERNEL_H
 
@@ -33,62 +19,25 @@ typedef struct {
     float min_denom;     /* Denominator clamp epsilon (default: 0.08f) */
 } vu0_hopf_params_t;
 
-/*
- * Evaluates the stereographic projection S³ → ℝ³ and 3D Euler rotation
- * for a batch of 4D hyperspherical coordinates.
- *
- * Input:
- *   s3_pts:  Array of N 4D points on S³ (x0, x1, x2, x3)
- *   params:  Projection and rotation parameters
- * Output:
- *   out_r3:  Array of N 3D vertices (X, Y, Z, 1.0f)
- */
 void ps2_vu0_hopf_project_batch(const vu0_vec4_t *s3_pts,
                                 size_t n,
                                 const vu0_hopf_params_t *params,
                                 vu0_vec4_t *out_r3);
 
-/*
- * Evaluates a ribbon lattice segment for the XMB desktop wave.
- *
- * Input:
- *   phase, amplitude, frequency: wave dynamics parameters
- *   cols, rows: lattice resolution
- * Output:
- *   out_grid: Output grid vertices (X, Y, Z, 1.0f)
- */
 void ps2_vu0_ribbon_lattice_batch(float phase, float amplitude, float frequency,
                                   uint32_t cols, uint32_t rows,
                                   vu0_vec4_t *out_grid);
 
-/*
- * Evaluates a complete 4D Hopf fibration fiber directly into ℝ³ projected vertices:
- * S³ coordinates synthesis + stereographic projection + Euler rotation in a single SIMD pass.
- */
 void ps2_vu0_hopf_fiber_full_batch(float cos_eta, float sin_eta, float beta, float psi,
                                    int num_pts, const vu0_hopf_params_t *params,
                                    vu0_vec4_t *out_r3);
 
-/*
- * Vectorized critical spring-damper exponential relaxation for pose variables.
- */
 void ps2_vu0_damp_batch(float *current, const float *target, float lambda, float dt, size_t count);
 
-/*
- * Vectorized angular critical spring-damper relaxation with angle unwrapping [-PI, PI].
- */
 void ps2_vu0_damp_angle_batch(float *current, const float *target, float lambda, float dt, size_t count);
 
-/*
- * Vectorized 2D ring perimeter vertex generation for radiant pulse waves and halos.
- */
 void ps2_vu0_circle_ring_batch(float r, size_t num_segments, vu0_vec4_t *out_pts);
 
-/*
- * Quake Light Sport vector offload (VU0 macro mode on R5900, C elsewhere).
- * These are the hot 3-space ops mathlib and the alias transform call every
- * frame: normalize, cross, angle basis, and a column-major MVP batch.
- */
 void ps2_vu0_v3_normalize(float v[3]);
 void ps2_vu0_v3_cross(const float a[3], const float b[3], float out[3]);
 void ps2_vu0_angle_vectors(const float angles[3],

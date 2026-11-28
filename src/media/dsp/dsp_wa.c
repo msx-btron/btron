@@ -12,19 +12,6 @@
 #include <math.h>
 #include <string.h>
 
-int isfinitef(float x) {
-    uint32_t bits;
-    memcpy(&bits, &x, sizeof(bits));
-    return (bits & 0x7F800000) != 0x7F800000;
-}
-
-int isfinited(double x) {
-    uint64_t bits;
-    memcpy(&bits, &x, sizeof(bits));
-    uint64_t exponent = bits & 0x7FF0000000000000ULL;
-    return exponent != 0x7FF0000000000000ULL;
-}
-
 #ifndef M_PI
 #define M_PI 3.1415926535897932384626433832795
 #endif
@@ -385,7 +372,7 @@ static inline void reverb_process(const float *dry, float *out_l, float *out_r, 
     if (damp < 0.0f)  damp = 0.0f;
 
     for (size_t i = 0; i < n; i++) {
-        float x = isfinitef(dry[i]) ? dry[i] : 0.0f;
+        float x = rt_isfinitef(dry[i]) ? dry[i] : 0.0f;
         if (x > 4.0f) x = 4.0f;
         if (x < -4.0f) x = -4.0f;
 

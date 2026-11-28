@@ -1,29 +1,3 @@
-/*
- *----------------------------------------------------------------------
- *    TessronOS
- *
- *    Copyright (C) 2026 satromi
- *    This software is distributed under the T-License 2.2.
- *----------------------------------------------------------------------
- */
-
-/*
- *	bpk_lh5.c
- *	The LH5 decoder (design 17.16)
- *
- *	The input is read as a stream of bits, most significant first; the
- *	next 16 of them are always in bitbuf. A block starts with its count
- *	of codes and three tables: the code lengths of the code lengths, the
- *	code lengths of the literals and lengths, and those of the
- *	distances. A code of up to 12 bits (8 for the small tables) is found
- *	in one look in its table; a longer one goes on down a tree of left
- *	and right from there.
- *
- *	A code below 256 is a byte; above, it is a length of 3 to 256 and a
- *	distance follows: the number of its bits and then the bits. The
- *	whole output is one buffer, so the window is the output itself.
- */
-
 #include <string.h>
 #include <btron/bpk.h>
 #include <btron/troncode.h>
@@ -69,11 +43,6 @@ LOCAL UINT getbits( BPKLH5 *z, INT n )
 
 /* ---------------------------------------------------------------- tables */
 
-/*
- * The table for codes of the lengths given: every code of up to
- * tablebits bits fills the entries it begins; a longer one takes the
- * entry of its first tablebits bits and a path of nodes from there.
- */
 LOCAL BOOL make_table( BPKLH5 *z, INT nchar, const UB *bitlen, INT tablebits, UH *table )
 {
 	UINT	count[17], weight[17], start[18];
@@ -291,28 +260,6 @@ EXPORT INT lh5_decode( BPKLH5 *z, const UB *in, UINT inlen, UB *out, UINT outlen
 	if ( pos == 0 && ( z->bad || z->over > 4 ) ) return -1;
 	return (INT)pos;
 }
-/*
- *----------------------------------------------------------------------
- *    TessronOS
- *
- *    Copyright (C) 2026 satromi
- *    This software is distributed under the T-License 2.2.
- *----------------------------------------------------------------------
- */
-
-/*
- *	bpk_arc.c
- *	An archive (書庫, BPK) read (design 17.16)
- *
- *	The archive file is a binary TAD: a 管理情報セグメント, a figure and
- *	in it a 指定付箋 whose application ID is 8000 C003 8000. The 付箋's
- *	data begins with the global header; the compressed stream follows
- *	it. Inflated, the stream is the extension, the local headers and
- *	then each object's records in turn, each a record header and its
- *	bytes; the local headers' offsets say the same. A link record names
- *	its target by the number of its local header, and a 実行機能付箋
- *	record lists the applications that open the object.
- */
 
 #include <string.h>
 #include <btron/bpk.h>
@@ -344,8 +291,6 @@ LOCAL void wr32( UB *p, UINT v )
 	p[2] = (UB)( v >> 16 );
 	p[3] = (UB)( v >> 24 );
 }
-
-/* ---------------------------------------------------------------- the headers */
 
 EXPORT void bpk_ghead_get( const UB *p, BPKGHEAD *h )
 {
@@ -433,8 +378,6 @@ EXPORT void bpk_lhead_put( const BPKLHEAD *h, UB *p )
 	wr32(p + LH_F_CTIME, h->f_ctime);
 }
 
-/* ---------------------------------------------------------------- applications */
-
 /* The applications a 実行機能付箋 may name, and the programs that are them */
 typedef struct {
 	UH		appl;		/* the middle word; the others are 8000 */
@@ -471,8 +414,6 @@ EXPORT const char *bpk_appl_prog( const UH *appl, const char **p_name )
 	if ( p_name != NULL ) *p_name = ( m != NULL ) ? m->name : NULL;
 	return ( m != NULL ) ? m->prog : NULL;
 }
-
-/* ---------------------------------------------------------------- the archive */
 
 /* The 指定付箋 that holds the archive: where its data starts, and its size */
 LOCAL BOOL find_fusen( BPKARC *a, UINT *p_at, UINT *p_len )
@@ -565,12 +506,6 @@ LOCAL void read_exec( BPKFILE *f, const UB *p, UINT size )
 	}
 }
 
-/*
- * The extension at the stream's start: a count, the length that
- * follows, then the root's link (VLINK, 52 bytes: fs_name TC[20],
- * f_id, attr, rel, appl[3]) and its virtual object segment (view RECT,
- * height, chsz, frcol, chcol, tbcol, bgcol, dlen).
- */
 #define RX_COUNT	0x00
 #define RX_ATTR		0x2E
 #define RX_VIEW		0x38
@@ -713,36 +648,6 @@ EXPORT void bpk_free( BPKARC *a )
 	free(a->plain);
 	memset(a, 0, sizeof(*a));
 }
-/*
- *----------------------------------------------------------------------
- *    TessronOS
- *
- *    Copyright (C) 2026 satromi
- *    This software is distributed under the T-License 2.2.
- *----------------------------------------------------------------------
- */
-
-/*
- *	bpk_tron.c
- *	TRON characters and Unicode, both ways
- *
- *	A TRON character is 16 bits in a plane; FE21 and on switch the plane
- *	(FE21 to plane 1). Each plane has four zones of two-byte codes: A
- *	(both bytes 21-7E), B (the first 80-FD), C (the second 80-FD) and D
- *	(both 80-FD). Plane 1 is the system script: zone A is JIS X 0208,
- *	except row 3's letters, which are ASCII, with JIS X 0213's first
- *	plane in its gaps; zone B holds JIS X 0213's second plane (first byte
- *	87..A0) and JIS X 0212 (A1..ED); zone C GB 2312 and zone D KS X 1001
- *	(from B7), each of these 94 by 94 laid 126 to a first byte. Planes 16
- *	and 17 lay out the Unicode BMP in zone order, so any character of the
- *	BMP has a TRON code. The other planes -- the GT fonts, 大漢和 and the
- *	rest -- have no Unicode and read as 〓; so does a place of plane 1 no
- *	table fills.
- *
- *	The tables come from tools/gen_jis.py bpk. A place that holds a
- *	character past the BMP, or a letter and a combining mark, holds
- *	0xD800 + n, n indexing bpk_tron_multi.
- */
 
 #include <string.h>
 #include <btron/bpk.h>
@@ -981,7 +886,6 @@ LOCAL INT utf8_next( const UB *s, UINT *p_cp )
 	return n;
 }
 
-/* The code of a letter and the mark after it that have a place together, 0 none */
 LOCAL UINT seq_of( UINT a, UINT b )
 {
 	INT	i;
@@ -1013,19 +917,6 @@ EXPORT INT bpk_utf8_tron( const char *s, UH *out, INT max )
 	for ( m = k; m < max; m++ ) out[m] = 0;
 	return k;
 }
-/*
- *----------------------------------------------------------------------
- *    TessronOS
- *
- *    Copyright (C) 2026 satromi
- *    This software is distributed under the T-License 2.2.
- *----------------------------------------------------------------------
- */
-
-/*
- *	bpk_util.c
- *	Text that grows, and colours
- */
 
 #include <string.h>
 #include <btron/bpk.h>
@@ -1169,11 +1060,6 @@ LOCAL const UINT std_cmap[16] = {
 	0xDFDFDF, 0x7F9FFF, 0xBFFFAF, 0xCFFFFF, 0xFF6F6F, 0xEF8FFF, 0xEFFF9F, 0x000000
 };
 
-/*
- * A COLOR: bit 31 transparent, bits 28-30 the mode. Mode 1 is RGB in the
- * low 24 bits; mode 0 an index into the record's colour map, which holds
- * COLORs of its own.
- */
 EXPORT void bpk_colour( UINT raw, const UINT *cmap, INT ncmap, char out[8] )
 {
 	UINT	mode = ( raw >> 28 ) & 7, rgb = 0;
@@ -1188,24 +1074,10 @@ EXPORT void bpk_colour( UINT raw, const UINT *cmap, INT ncmap, char out[8] )
 	}
 	snprintf(out, 8, "#%06x", rgb & 0xFFFFFF);
 }
-/*
- *----------------------------------------------------------------------
- *    TessronOS
- *
- *    Copyright (C) 2026 satromi
- *    This software is distributed under the T-License 2.2.
- *----------------------------------------------------------------------
- */
-
-/*
- *	bpk_jis.c
- *	The character sets of TRON code's first plane, made by tools/gen_jis.py bpk
- */
 
 #include <string.h>
 #include <btron/bpk.h>
 #include <btron/troncode.h>
-
 
 /* the two-character places of zone A: the letter, the mark and the code */
 const UINT bpk_tron_seq[25][3] = {

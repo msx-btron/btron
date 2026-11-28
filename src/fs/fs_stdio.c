@@ -1,68 +1,3 @@
-/*
- * src/fs/fs_stdio.c — the byte-stream file API on the freestanding lanes
- *
- * include/btron/libc_shim.h states the rule this file exists to obey: on a
- * freestanding target the kernel supplies the libc *names*, and a translation
- * unit that calls one the shim does not declare is a build break to fix here
- * once rather than in every caller.  src/media/{orchestra_session,orchestra_smf,gst_rt}.c
- * read and write /SYS bodies — a .orch session, a .mid, an exported .wav — and
- * they write the operation, not the instruction: fopen/fread/fwrite/fclose and
- * stat().st_size.  So this file is the one bridge from that POSIX shape onto the
- * 2-level Record-Stream engine in src/fs/file.c, exactly as src/clu/cp.c and
- * src/clu/vfs.c already drive that engine from the CLU side.
- *
- * On a hosted build this compiles to nothing (see the #if below) and the real
- * libc answers the same calls; that is deliberate.  The DAW must reach the same
- * /SYS bytes on the Emotion Engine that it reaches on the host, which is the
- * portability claim in doc/txt/PS2.txt rather than a second filesystem.
- *
- * The mapping, and the places where it is a projection rather than an
- * identity:
- *
- *   size      A Btron file's whole byte length is FileHeader.total_size (a UW),
- *             and each record's own length is RecordIndex.size (also a UW) —
- *             the engine's in-core index is 32-bit clean even though the record
- *             calls take a `W` count.  st_size is exact for a 73408-byte session
- *             file, which is the single reason this bridge exists at all:
- *             read_orch() rejects any body whose length is not exactly
- *             ORCH_FILE_BYTES.  A 16-bit-wide answer would have said 8192 for it
- *             and refused every valid session.
- *   reading   One byte offset maps onto (record index, offset within record) by
- *             walking of->ridx[], then rd_rec() with pos_rec() for the in-record
- *             seek.  The record layout is not the reader's business: a body
- *             mkbtronfs wrote as one record and a body this file wrote as
- *             chunked records read back identically, which is what makes a host
- *             authored session playable on the target.
- *   writing   Sequential appends only.  Bytes stage into a fixed chunk and every
- *             full chunk becomes one record, because the record index has
- *             REC_IDX_LEVEL0_MAX rows, so an unbounded byte-at-a-time record per
- *             fwrite() call would exhaust the index long before the volume is
- *             full.  A seek-and-write or a hole-poking write is NOT modelled:
- *             the offset cursor is checked and a non-sequential write is refused
- *             rather than mis-answered.  Every caller in the tree appends — the
- *             WAV header then the PCM, the SMF header then the track bodies, the
- *             session as one pack_view() blob.
- *   arithmetic Every counter here is a UW, and size_t on -mabi=32 is 32 bits, so
- *             the only divisions in this file are 32-bit and the assembler's
- *             divu answers them.  That is a law, not a preference: this lane
- *             links `-nostdlib` on a 32-bit-GPR MIPS, there is no __udivdi3 to
- *             answer an `unsigned long long` division, and make test-ps2 counts
- *             named undefined symbols rather than letting them through.
- *
- * Limits worth naming instead of discovering: the volume is RDRAM-resident on
- * PS2 (core_ps2.c mounts btron_sys.vol through blk_mem_create), so a fclose()
- * after writing changes the image in RAM only — nothing survives a reboot, and
- * vol_sync() costs block writes the bench measures.  The writable body ceiling
- * is the smaller of the two budgets this bridge can see: REC_IDX_LEVEL0_MAX ×
- * FS_STDIO_CHUNK = 512 × 8192 = 4 MiB of record index, and the shipped
- * btron_sys.vol is 1 MiB of 8 KiB blocks, so the volume runs out first and
- * ins_rec() answers -5 (E_LIMIT) on 1 MiB volumes, 16 MiB on 4 MiB volumes.
- * Neither is close to the 80 MB WAV cap in include/media/gst_rt.h, so a
- * long export is a known future failure rather than a silent one: the flush
- * below returns short and the caller's own `wr != n` check reports it as
- * "truncated", which is where the tree already puts that decision.
- */
-
 #include <stddef.h>
 #include <stdint.h>
 
@@ -131,12 +66,6 @@ static void rec_drop(FsStdio *f)
     }
 }
 
-/*
- * Commit the whole staged buffer as one record.  The chunk is a compile-time
- * constant well inside a `W`, so no per-record length cap is invented here; the
- * failure this returns is the engine's own — a full record index or a full
- * volume — and the caller reports it as a short write.
- */
 static int flush_record(FsStdio *f)
 {
     ER er;
@@ -149,15 +78,6 @@ static int flush_record(FsStdio *f)
     return 1;
 }
 
-/*
- * stat() — the one question the DAW actually asks is how long the body is, and
- * FileHeader.total_size answers it without reading a byte of payload.  No first
- * party caller reads st_mode (checked: S_ISREG/S_ISDIR appear nowhere outside
- * the POSIX headers), so it is reported as a plain regular file.  A drawer or a
- * volume root still cannot pass for a session body: the length check in
- * read_orch() and the cap check in orch_cmd_smf_load() are what refuse them,
- * which is where the tree already puts that decision.
- */
 int stat(const char *path, struct stat *st)
 {
     ID fd;
@@ -210,8 +130,7 @@ FILE *fopen(const char *path, const char *mode)
     if (!f->buf) { f->used = 0; return 0; }
 
     if (wr) {
-        /* Same reset-before-create rule vfs_write_file() follows: a stale body
-         * must not survive as leftover records behind the new ones. */
+
         (void)del_fil(path);
         fd = cre_fil(path, F_WRITE);
     } else {
@@ -236,11 +155,6 @@ FILE *fopen(const char *path, const char *mode)
     return (FILE *)f;
 }
 
-/*
- * Position the cached record handle at byte `at` of the body.  The handle is
- * kept across calls because closing a record per call would thrash the 128-slot
- * record table on a 73 KB session read.
- */
 static int seek_to(FsStdio *f, UW at)
 {
     OpenFile *of;
@@ -336,12 +250,6 @@ size_t fread(void *ptr, size_t size, size_t count, FILE *stream)
     return (size_t)(got / sz);
 }
 
-/*
- * fwrite() — append only.  A caller that fseek()s backwards to patch a length
- * field would be silently wrong here, so the cursor is checked and the write
- * refused rather than mis-answered.  (Nothing in this tree does: the WAV header
- * is built in memory and written before the PCM, per gst_rt_export_wav.)
- */
 size_t fwrite(const void *ptr, size_t size, size_t count, FILE *stream)
 {
     FsStdio *f = (FsStdio *)stream;

@@ -1,14 +1,3 @@
-/*
- * src/gl/backend_virgl.c — VirtIO-GPU OpenGL (virgl) 3D Backend
- *
- * Cleanroom VirtIO-GPU 3D hardware-accelerated OpenGL ES 1.1 implementation
- * for B-System. Implements the complete gl_ops_t dispatch interface,
- * translating fixed-function geometry, matrices, and lighting into
- * depth-buffered 3D rasterization and VirtIO-GPU transfer commands.
- *
- * Copyright 2026 Synrc Research Center. MIT License.
- */
-
 #include <btron/types.h>
 #include <btron/dp.h>
 #include <btron/btron.h>
@@ -30,10 +19,6 @@
 
 extern void uart_puts_raw(const char *s);
 
-/*
- * virgl_pack_color — Pack 8-bit R, G, B into authentic ARGB8888 COLOR word,
- * matching baremetal UEFI VESA LFB and unified SDL2 SDL_PIXELFORMAT_ARGB8888.
- */
 static inline uint32_t virgl_pack_color(uint32_t r, uint32_t g, uint32_t b) {
     return 0xFF000000 | (r << 16) | (g << 8) | b;
 }
@@ -124,9 +109,6 @@ static inline void mat4_frustum(mat4_t *m, double l, double r, double b,
     mat4_multiply(m, m, &p);
 }
 
-/* Orthographic projection: maps [l,r]x[b,t]x[n,f] onto the NDC cube.  The 2D
- * passes of a menu layer (icons, ribbon, text) sit under this, where w stays 1
- * and the same five clip planes still apply. */
 static inline void mat4_ortho(mat4_t *m, double l, double r, double b,
                              double t, double n, double f) {
     if (r - l == 0.0 || t - b == 0.0 || f - n == 0.0) return;
@@ -197,10 +179,6 @@ typedef struct {
 
 #define VIRGL_MAX_TEXTURES 32
 
-/* An uploaded image, kept as ARGB8888 in the same word layout as the pixel
- * buffer so a texel can be read without repacking.  Row 0 is the first row of
- * the array handed to glTexImage2D, and texcoord v runs down from it, which is
- * what the 2D menu passes that upload atlases expect. */
 typedef struct {
     int       w;
     int       h;
@@ -255,9 +233,6 @@ typedef struct virgl_context_s {
     int blend_enabled;
     int tex_enabled;
 
-    /* Source / destination factors for the compositing stage.  Left at the GL
-     * default of ONE / ZERO, which writes the source through exactly as the
-     * rasteriser did before blending existed. */
     GLenum blend_src;
     GLenum blend_dst;
 
@@ -336,11 +311,6 @@ static virgl_context_t *s_ctx = &s_default_ctx;
 #define s_tex_bound          (s_ctx->tex_bound)
 #define s_tex_table          (s_ctx->tex)
 
-/* Primitive assembly: a bounded sliding window that closes each primitive the
- * moment its last vertex arrives, so one glBegin block can be as long as the
- * caller likes.  A fixed 256-vertex block used to hold the whole block back until
- * glEnd and then lose its tail, which truncated every monster, weapon view and
- * HUD text line that needed more than that. */
 #define PRIM_WINDOW 4
 static GLenum       s_prim_mode = 0;
 static int          s_in_begin  = 0;
@@ -418,8 +388,6 @@ typedef struct {
 /* A triangle gains at most one vertex per plane clipped. */
 #define CLIP_POLY_MAX 16
 
-/* One Sutherland-Hodgman pass against the clip-space half-space
- * ax*x + ay*y + az*z + aw*w >= 0, on the closed polygon `in`. */
 static int clip_hplane(const clip_v_t *in, int n, clip_v_t *out,
                        float ax, float ay, float az, float aw) {
     if (n < 3) return 0;
@@ -464,8 +432,6 @@ static int clip_hplane(const clip_v_t *in, int n, clip_v_t *out,
     return m;
 }
 
-/* One blending factor, resolved against the incoming source and destination
- * alpha.  Unsupported factors fall back to GL_ONE. */
 static inline float blend_factor(GLenum f, float src_a, float dst_a) {
     switch (f) {
     case GL_ZERO:                 return 0.0f;
@@ -478,14 +444,6 @@ static inline float blend_factor(GLenum f, float src_a, float dst_a) {
     }
 }
 
-/*
- * blend_factor_rgb — the source factor for one channel.
- *
- * GL_DST_COLOR and GL_ONE_MINUS_DST_COLOR read the destination's colour, so
- * unlike the alpha factors they are not the same for R, G and B.  The XMB
- * ribbon needs exactly that: it composites dst*(1+c) to emboss the gradient
- * behind it, which is src=GL_DST_COLOR, dst=GL_ONE with a greyscale source.
- */
 static inline void blend_factor_rgb(GLenum f, float src_a, float dst_a,
                                     uint32_t dst, float out[3]) {
     switch (f) {
@@ -505,15 +463,6 @@ static inline void blend_factor_rgb(GLenum f, float src_a, float dst_a,
     }
 }
 
-/*
- * fb_composite — finish one fragment.
- *
- * With GL_BLEND off this is the original write: opaque ARGB8888 straight into
- * the pixel buffer, so the 3D games that never touch blending draw exactly as
- * before.  With it on, the source is composited over the destination using the
- * context's factors while the stored alpha stays opaque, which is what an
- * XRGB8888 window surface expects.
- */
 static inline void fb_composite(int idx, float r, float g, float b, float a) {
     if (r < 0.0f) r = 0.0f;
     if (g < 0.0f) g = 0.0f;
@@ -551,12 +500,6 @@ static inline void fb_composite(int idx, float r, float g, float b, float a) {
     s_pixel_buf[idx] = virgl_pack_color((uint32_t)fr, (uint32_t)fg, (uint32_t)fb);
 }
 
-/*
- * tex_fetch — read the bound texture at (u,v).
- *
- * Coordinates are clamped rather than wrapped: these textures are atlases, and
- * a wrapped sample would pull in the neighbouring glyph or icon.
- */
 static inline void tex_fetch(const virgl_tex_t *tx, float u, float v,
                              float *tr, float *tg, float *tb, float *ta) {
     int w = tx->w, h = tx->h;
@@ -671,8 +614,6 @@ static void raster_clip_tri(const clip_v_t *v0, const clip_v_t *v1, const clip_v
                     float b = w0 * cb[0] + w1 * cb[1] + w2 * cb[2];
                     float a = w0 * ca[0] + w1 * ca[1] + w2 * ca[2];
 
-                    /* GL_MODULATE: the texel multiplies the interpolated vertex
-                     * colour, and its alpha gates the fragment's. */
                     if (s_tex_enabled) {
                         const virgl_tex_t *tx = &s_tex_table[s_tex_bound];
                         if (tx->argb) {
@@ -762,17 +703,6 @@ static void rasterize_tri(const virgl_tri_t *tri, const mat4_t *mv, const mat4_t
         c->v = tri->v[i].v;
     }
 
-    /* Clip against the view frustum instead of discarding.  Rejecting a triangle
-     * as soon as one vertex crossed the near plane made every face the eye was
-     * touching vanish — a wall disappearing as the player walked into it, through
-     * which the player then saw the void — while a vertex that survived with a
-     * near-zero w divided into a screen position thousands of pixels wide, i.e.
-     * one skewed polygon smeared over the whole view.
-     *
-     * The far plane is deliberately not clipped here: the app's zFar is 1000 units
-     * against map extents several times that, and the float depth buffer has no
-     * precision problem beyond it, so geometry past zFar still draws as it always
-     * has. */
     static const float planes[5][4] = {
         {  1.0f,  0.0f, 0.0f, 1.0f },   /* left   w + x >= 0 */
         { -1.0f,  0.0f, 0.0f, 1.0f },   /* right  w - x >= 0 */
@@ -794,7 +724,6 @@ static void rasterize_tri(const virgl_tri_t *tri, const mat4_t *mv, const mat4_t
     }
 }
 
-/* Rasterize one line segment in clip space with depth test & 3D lighting/color */
 static void rasterize_line(const virgl_vert_t *v0, const virgl_vert_t *v1, const mat4_t *mv, const mat4_t *proj) {
     if (!s_pixel_buf || s_width <= 0 || s_height <= 0) return;
 
@@ -1046,21 +975,11 @@ static void virgl_normal3f(GLfloat x, GLfloat y, GLfloat z) {
     s_cur_nx = x; s_cur_ny = y; s_cur_nz = z;
 }
 
-/* glColor3f sets the alpha too, to 1.0 -- the same law src/gl/tinygl/api.c:76 states as
- * `glColor3f(x,y,z) { glColor4f(x,y,z,1); }`.  Leaving the previous alpha in place made the
- * two backends disagree about one call, and it is the reason a Quake level renders with
- * translucent walls under virgl and solid walls under TinyGL: the brush painter only ever
- * calls glColor3f, so whatever alpha the last call left behind is the alpha every wall
- * vertex carries.  That is defence in depth -- the real leak was one window painting into
- * another window's context -- but the spec is the spec, and only glColor4f may carry a
- * fractional alpha. */
 static void virgl_color3f(GLfloat r, GLfloat g, GLfloat b) {
     s_cur_r = r; s_cur_g = g; s_cur_b = b;
     s_cur_a = 1.0f;
 }
 
-/* glColor4f carries the alpha every later vertex keeps until the next call,
- * which is how the menu layer fades whole primitives in and out. */
 static void virgl_color4f(GLfloat r, GLfloat g, GLfloat b, GLfloat a) {
     s_cur_r = r; s_cur_g = g; s_cur_b = b;
     s_cur_a = a;
@@ -1294,10 +1213,7 @@ static void virgl_tex_coord2f(GLfloat s, GLfloat t) {
 static void virgl_tex_coord2fv(const GLfloat *v) {
     if (v) { s_cur_u = v[0]; s_cur_v = v[1]; }
 }
-/* Hand out the lowest slot that holds no image yet.  A slot only gets its image
- * at glTexImage2D, so a batch request would otherwise return the same name for
- * every entry and the last upload would overwrite the rest; names already
- * granted by this call are skipped to keep them distinct. */
+
 static void virgl_gen_textures(GLsizei n, GLuint *textures) {
     for (GLsizei i = 0; i < n; i++) {
         textures[i] = 0;
@@ -1319,9 +1235,6 @@ static void virgl_bind_texture(GLenum target, GLuint texture) {
     s_tex_bound = (texture > 0 && texture < VIRGL_MAX_TEXTURES) ? texture : 0;
 }
 
-/* Upload an 8-bit image as ARGB8888.  Row 0 of `pixels` is row 0 of the
- * texture, so texcoord v=0 picks its first row — the convention the menu's
- * icon and font atlases are laid out in. */
 static void virgl_tex_image_2d(GLenum target, GLint level, GLint components,
                                GLsizei width, GLsizei height, GLint border,
                                GLenum format, GLenum type, const void *pixels) {
@@ -1332,12 +1245,7 @@ static void virgl_tex_image_2d(GLenum target, GLint level, GLint components,
 
     size_t npix = (size_t)width * (size_t)height;
     int    bpp  = (format == GL_RGB) ? 3 : 4;
-    /* No realloc on a freestanding target -- the kernel heap is
-     * Imalloc/Icalloc/Ifree (libc_shim.h).  Nothing of the old image would
-     * survive here anyway, every texel below is written from `pixels`, so the
-     * buffer is released and a fresh one taken at the new size.  A failed
-     * upload leaves argb NULL, which is what the sampler already treats as
-     * "texture bound but empty". */
+
     free(s_tex_table[s_tex_bound].argb);
     s_tex_table[s_tex_bound].argb = NULL;
     uint32_t *argb = (uint32_t *)malloc(npix * sizeof(uint32_t));

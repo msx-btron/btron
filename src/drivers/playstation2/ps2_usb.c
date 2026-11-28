@@ -1,31 +1,15 @@
-/*
- * ps2_usb.c — Cleanroom Sony PlayStation 2 USB Host Controller (OHCI) Driver
- *
- * Controller presence probe plus standard USB HID Boot Protocol packet
- * decoding for keyboard and mouse.  Specification-derived only (OHCI 1.0/1.1
- * and the USB HID 1.1 boot protocol); no vendor code is imported.
- *
- * Copyright 2026 Synrc Research Center. MIT License.
- */
-
 #include "ps2_usb.h"
 #include "ps2_iopram.h"
-#include "ps2_irq.h"          /* btron_ee_ticks_per_us(), the image's one microsecond */
+#include "ps2_irq.h"
 #include <btron/async_rt.h>
 #include <btron/nexus_ring.h>
 
-/* External hooks implemented in core_ps2.c.  The key hook takes the report's
- * modifier byte as well as the decoded key: which modifiers were held is part of
- * what the hand did, and the desktop's own session-exit binding needs it to tell
- * Ctrl+Q from a Q typed into a terminal. */
 extern void ps2_usb_on_key(uint32_t btron_key, int down, uint8_t mod);
 extern void ps2_usb_on_mouse(int dx, int dy, uint8_t buttons);
 
-/* EE wall clock helpers, implemented in boot_ps2.s */
 extern uint32_t ps2_count_read(void);
 extern void ps2_kprintf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
-/* Hardware presence flag */
 static volatile int s_usb_available = 0;
 static int s_shadow_lost = 0;
 static uint8_t s_caps_lock = 0;
@@ -39,23 +23,10 @@ static ps2_ohci_probe_t s_probe;
 
 #define OHCI_REG(offset) (*(volatile uint32_t *)((uintptr_t)(OHCI_BASE_ADDR + (offset))))
 
-/* OHCI's Host Controller Communications Area, as this controller lays it out:
- * a 128-byte Interrupt Endpoint Table indexed by the low 5 bits of the frame
- * number, then the u16 FrameNumber and u16 DoneHead it rewrites at every frame
- * boundary.  Those two words are the cheapest bus-master writeback there is,
- * which is why the probe uses them: they only come back stamped if the
- * controller masters the memory we are pointing it at -- and that memory has
- * to be IOP RAM, since the controller has no path to RDRAM. */
 #define HCCA_INTR_WORDS   32u                      /* 128-byte ED table */
 #define HCCA_FRAME_WORD   HCCA_INTR_WORDS          /* u16 frame + u16 pad */
 #define HCCA_DONE_WORD    (HCCA_INTR_WORDS + 1u)   /* u32 DoneHead */
 #define HCCA_SENTINEL     0xA5A5A5A5u
-
-/* CP0 Count's rate is measured by the INPUT plane at boot rather than assumed from the
- * core clock's datasheet, and btron_ee_ticks_per_us() (src/drivers/ps2/ps2_irq.h) is the
- * one answer.  A divisor of this driver's own used to be a second opinion about what a
- * microsecond is, and on the emulator this port's feedback loop runs on the two differed
- * by exactly 2x: every frame budget below was being spent at half the time it names. */
 
 static int s_count_runs = -1;
 
@@ -69,8 +40,6 @@ static int count_running(void)
     return s_count_runs;
 }
 
-/* Microsecond wait.  Falls back to a counted loop only when CP0 Count is
- * proven stuck, and even then errs long instead of truncating a reset. */
 static void ohci_wait_us(uint32_t us)
 {
     if (!count_running()) {
@@ -86,32 +55,24 @@ static void ohci_wait_us(uint32_t us)
 
 static int regs_look_live(uint32_t rev, uint32_t fminterval, uint32_t rh_a)
 {
-    /* A window that no bus decoder claims reads either all-ones or all-zeros
-     * on every register; a real OHCI has a nonzero port count and a frame
-     * interval whose bit-period field is close to 11999 (0x2ED3). */
+
     if (rev == 0xFFu) return 0;
     if ((fminterval & 0xFFFFu) == 0xFFFFu || fminterval == 0u) return 0;
     if ((rh_a & 0x1Fu) == 0u) return 0;   /* NDP == 0 */
     return 1;
 }
 
-/* Run the controller for a few frames with its HCCA at `iop_off`, an offset
- * inside IOP RAM, and report what the frame-boundary writeback left there. */
 static void hcca_writeback_test(uint32_t iop_off, ps2_ohci_probe_t *p)
 {
     volatile uint32_t *h = ps2_iopram_at(iop_off);
 
-    /* The Interrupt Endpoint Table has to stay NULL: FrameNumber is rewritten
-     * every frame regardless, but a table full of sentinels would be walked as
-     * ED pointers the moment the periodic list is enabled. */
     for (uint32_t i = 0; i < HCCA_INTR_WORDS; i++) h[i] = 0u;
     h[HCCA_FRAME_WORD] = HCCA_SENTINEL;
     h[HCCA_DONE_WORD]  = HCCA_SENTINEL;
     __asm__ volatile("" : : : "memory");
 
     OHCI_REG(OHCI_REG_HCCA) = iop_off;
-    /* HcFMS is the only bit that changes here, and a state change is what puts
-     * SOF tokens on the bus: the frame boundary runs from there. */
+
     OHCI_REG(OHCI_REG_CONTROL) = OHCI_CTRL_HCFS_OPER;
 
     ohci_wait_us(20000);   /* twenty frame periods */
@@ -120,8 +81,6 @@ static void hcca_writeback_test(uint32_t iop_off, ps2_ohci_probe_t *p)
     p->hcca_done  = h[HCCA_DONE_WORD];
     p->int_after  = OHCI_REG(OHCI_REG_INTSTATUS);
 
-    /* Left running, and left pointing at this HCCA: the whole state a reset
-     * would have to be undone for is one the host engine wants anyway. */
     p->iop_dma_ok = (p->hcca_frame != 0xA5A5u);
 }
 
@@ -138,26 +97,14 @@ int ps2_usb_probe(ps2_ohci_probe_t *out)
     p.rh_a       = OHCI_REG(OHCI_REG_RHDESCRIPTORA);
     p.regs_alive = regs_look_live(p.rev, p.fminterval, p.rh_a);
 
-    /* Disable every interrupt source: the probe polls, and leaving IntMaster
-     * enable set would make the controller assert a line nobody services. */
     OHCI_REG(OHCI_REG_INTDISABLE) = 0xFFFFFFFFu;
     p.intenable = OHCI_REG(OHCI_REG_INTENABLE);
 
-    /* No HcCommandStatus reset here, on purpose.  A controller reset also
-     * resets the root hub, which zeroes every HcRhPortStatus -- and the connect
-     * bit in it is not a bit a driver can put back, only the emulator's own
-     * attach callback sets it.  Nothing has touched this controller before us,
-     * so the state a reset would ask for (lists off, HCCA null, done queue
-     * empty) is the state it came up in, and asking for it by force would cost
-     * the devices this probe exists to find. */
     OHCI_REG(OHCI_REG_INTSTATUS) = 0xFFFFFFFFu;   /* acknowledge anything pending */
 
-    /* Read the ports before anything this function does can disturb them, and
-     * again after: a pair that comes back equal says the probe left them be. */
     p.port1 = OHCI_REG(OHCI_REG_RHPORT1);
     p.port2 = OHCI_REG(OHCI_REG_RHPORT2);
 
-    /* The PS2-specific enable block, per the Linux ps2 OHCI glue. */
     OHCI_REG(OHCI_REG_PS2_ENABLE) = OHCI_PS2_ENABLE_VALUE;
     ohci_wait_us(1000);
     p.rev_enabled = OHCI_REG(OHCI_REG_REVISION) & 0xFF;
@@ -215,26 +162,9 @@ void ps2_usb_init(void)
 
 int ps2_usb_shadow_lost(void) { return s_shadow_lost; }
 
-/* ── Host engine ─────────────────────────────────────────────────
- *
- * Everything from here down is the part that has to be right for a keystroke to
- * arrive: the descriptors the controller reads for itself, the control
- * transfers that put a device into an addressed and configured state, and the
- * interrupt endpoint that carries the reports.
- *
- * Two rules from OHCI drive the design.  A bus-master address given to this
- * controller is decoded inside IOP RAM, so every descriptor and every payload
- * lives in the one borrowed block and nowhere else.  And the controller only
- * revisits its rings at a frame boundary, so a driver cannot watch a transfer
- * complete -- it queues descriptors, and reads them back afterwards.  That
- * means every wait here is bounded in frames and every failure has to leave the
- * ring consistent enough to try the next one. */
-
-/* Offsets inside the claimed block.  The HCCA has to start 256-byte aligned,
- * which the block itself is, and each descriptor is 16 bytes. */
 #define BLK_HCCA          0x000u
 #define BLK_ED            0x100u   /* 8 endpoint descriptors */
-#define BLK_TD            0x180u   /* 26 transfer descriptors: 10 control + 8 per device */
+#define BLK_TD            0x180u
 #define BLK_CTRL_PAY      0x340u   /* 10 x 64 B, one per control TD */
 #define BLK_INT_PAY       0x600u   /* 16 x 16 B, eight per device */
 
@@ -246,19 +176,12 @@ int ps2_usb_shadow_lost(void) { return s_shadow_lost; }
 #define INT_TD_PER_DEV    8u
 #define DEV_SLOTS         2u
 
-/* The control endpoint of the device being addressed right now.  Only one
- * control transfer is in flight, so one endpoint descriptor serves every
- * device: its function address field is rewritten between transfers. */
 #define ED_CTRL           0u
 #define ED_INTR(dev)      (1u + (uint32_t)(dev))
 
 #define PAY_CTRL(i)       (BLK_CTRL_PAY + (uint32_t)(i) * 64u)
 #define PAY_INT(dev, s)   (BLK_INT_PAY + (((uint32_t)(dev) * INT_TD_PER_DEV) + (uint32_t)(s)) * 16u)
 
-/* How deep the interrupt rings go is set by the borrowed block, not by taste:
- * the last 0x100 bytes of it are the canary ps2_iopram_shadow_intact() re-reads
- * to tell us the IOP took the RAM back, so a ring that runs past 0x700 would be
- * reading its own descriptors as evidence that nobody else wrote here. */
 #if (BLK_INT_PAY + DEV_SLOTS * INT_TD_PER_DEV * 16u) > PS2_IOP_GUARD_OFF
 #error "interrupt TD ring outgrew the borrowed IOP block"
 #endif
@@ -278,56 +201,38 @@ int ps2_usb_shadow_lost(void) { return s_shadow_lost; }
 
 #define MPS0_FALLBACK     8u
 #define CTRL_WAIT_FRAMES  30u
-/* Two is the budget for the host finishing a list it already drained: it needs
- * one frame boundary to notice, and a third would mean the flag is being held
- * by something other than the pass that clears it. */
+
 #define CTRL_QUIET_FRAMES 2u
 
-/* Stores, stores, then the ring pointer that publishes them: the controller can
- * pick the descriptors up at the next frame boundary without any help from us,
- * so the order the compiler leaves them in is the order it sees. */
 #define OHCI_SYNC() __asm__ volatile("" : : : "memory")
 
 static uint32_t s_block;                  /* IOP RAM offset of the block, 0 = none */
-/* volatile because the plane's handler reads it on every period: the pass that sets it is
- * the one that decides whether there is a controller to collect from at all, and a cached
- * 0 there is a handler that never touches the bus. */
+
 static volatile int s_host_up;
 static ps2_usb_dev_t s_devs[DEV_SLOTS];
 static uint32_t s_live_devs;
 static uint32_t s_host_us;
 static uint32_t s_engine_rearms;   /* transfers that had to restart the frame engine */
-static uint32_t s_async_releases;  /* transfers that had to cancel a stranded descriptor */
-/* The function address whose device holds the one polling ring it is answered
- * for, or ADDR_UNPOLLED while nothing is armed.  See PS2_USB_STEP_DUPADDR. */
+static uint32_t s_async_releases;
+
 #define ADDR_UNPOLLED   0xFFFFFFFFu
 static uint32_t s_polled_addr;
 
 typedef struct {
-    /* A circle of INT_TD_PER_DEV descriptors with one permanently unfilled:
-     * head equal to tail is how this controller reads an empty endpoint, so the
-     * ring holds one less report than it has descriptors for.  `get` is the
-     * oldest descriptor the controller may still be holding and `arm` the next
-     * free one, with `queued` the count of TDs between them. */
+
     uint8_t get;
     uint8_t arm;
     uint8_t queued;
-    uint32_t burst;   /* most reports one pump pass ever retired: at the ring's
-                       * capacity the pump, not the bus, is what sets the rate */
+    uint32_t burst;
 } intr_state_t;
 static intr_state_t s_intr[DEV_SLOTS];
 static ps2_usb_plane_stats_t s_plane_stats;
 
-/* The block is addressed through the uncached KSEG1 alias of IOP RAM, so a
- * pointer inside it converts back to the byte offset the controller needs by
- * dropping that base -- no table, nothing to keep in sync. */
 static volatile void *blk_ptr(uint32_t off)
 {
     return (volatile void *)ps2_iopram_at(s_block + off);
 }
 
-/* Byte view of the same window: payload buffers are byte objects, and writing
- * one through a uint32_t pointer reaches three bytes it was not asked to. */
 static volatile uint8_t *blk_bytes(uint32_t off)
 {
     return (volatile uint8_t *)ps2_iopram_at(s_block + off);
@@ -351,8 +256,6 @@ static volatile ps2_ohci_td_t *td_at(uint32_t i)
 static uint32_t ed_iop(uint32_t i) { return iop_of(ed_at(i)); }
 static uint32_t td_iop(uint32_t i) { return iop_of(td_at(i)); }
 
-/* One past the last TD of a queue: the address the head reaches when the ring
- * has drained. */
 static uint32_t td_after(uint32_t base, uint32_t n)
 {
     return s_block + BLK_TD + (base + n) * sizeof(ps2_ohci_td_t);
@@ -363,31 +266,17 @@ static uint32_t td_cc(uint32_t i)
     return (td_at(i)->flags >> TD_CC_SHIFT) & 0xFu;
 }
 
-/* Whether a descriptor came back from the controller with its buffer fully
- * transferred.  A completed transfer zeroes the buffer pointer and leaves the
- * buffer-end pointer alone, and we never queue a buffer without both. */
 static int td_completed(uint32_t i)
 {
     volatile ps2_ohci_td_t *td = td_at(i);
     return td->be != 0u && td->cbp == 0u;
 }
 
-/* Whether the controller has written a descriptor back at all, given the next
- * pointer we programmed into it.  Retirement replaces that pointer with the head
- * of the done queue, so a word that differs is proof it was touched.
- *
- * Neither of the two obvious signals works on this host: a successful condition
- * code is zero, so it is indistinguishable from a descriptor nobody looked at,
- * and the toggle bit retirement flips is set and then XORed out of the same
- * word, so a completed descriptor comes back with a flags field identical to the
- * one that went in. */
 static int td_retired(uint32_t i, uint32_t prog_next)
 {
     return td_at(i)->next != prog_next || td_completed(i);
 }
 
-/* Four bytes as one number, so a log row says what a payload held without
- * spending four fields on it. */
 static uint32_t le32_of(const volatile uint8_t *b)
 {
     return (uint32_t)b[0] | ((uint32_t)b[1] << 8) |
@@ -404,8 +293,6 @@ uint32_t ps2_usb_reg(uint32_t off)
     return OHCI_REG(off);
 }
 
-/* Wait for one frame boundary, the unit in which this controller does anything
- * at all.  Returns 0 if none came inside the budget. */
 static int ohci_wait_frame(uint32_t budget_us)
 {
     uint32_t fm0 = ps2_usb_frame_number();
@@ -417,18 +304,6 @@ static int ohci_wait_frame(uint32_t budget_us)
     return 0;
 }
 
-/* Wait for a control ring to finish: the last descriptor of the queue coming
- * back with the host's mark on it is the only news that means the transfer
- * moved.
- *
- * The endpoint head reaching the tail used to be taken as the same news, which
- * is what a well-behaved host would give, but it lies here: a transfer the host
- * never delivered to the device can still leave a head that reads as drained,
- * and a SET_ADDRESS believed on that evidence is a device left answering at
- * address zero with every later transfer to its own refused in silence.
- *
- * Returns the frames it took, -1 if the controller declared itself dead, -2 if
- * it never finished. */
 static int td_wait_written(uint32_t last, uint32_t prog_next, uint32_t frames)
 {
     for (uint32_t f = 1; f <= frames; f++) {
@@ -439,20 +314,6 @@ static int td_wait_written(uint32_t last, uint32_t prog_next, uint32_t frames)
     return -2;
 }
 
-/* Cancel the descriptor the controller still believes is in flight.
- *
- * A packet the host hands to a device and services later is remembered as the
- * one outstanding packet for the whole controller, and the memory of it
- * outlives the transfer it came from: while it is held, every descriptor on
- * every list is turned away before the device is even looked at -- no delivery,
- * no writeback, no condition code, nothing in any register but the list-filled
- * flag that never clears.  Nothing reaches the bus again after that, on any
- * port.
- *
- * The one transition that clears the record without disturbing the root hub is
- * spending a frame with the control list disabled.  A functional-state RESET
- * clears it too and would also zero HcRhPortStatus, whose connect bit is one no
- * driver write can put back. */
 static void ohci_release_async(void)
 {
     uint32_t ctl = OHCI_REG(OHCI_REG_CONTROL);
@@ -464,28 +325,11 @@ static void ohci_release_async(void)
     OHCI_REG(OHCI_REG_CONTROL) = ctl | OHCI_CTRL_CLE;
 }
 
-/* Whether the control list is still flagged full, which is the host's own words
- * for "this list is not finished".  The flag is ours to set and the host's to
- * clear, and it clears only when a pass walks the list to its end, so a flag
- * that outlives a transfer names a transfer that never came back -- either a
- * descriptor still waiting on the bus or one whose packet the host still holds.
- * Both need the same cure, and neither shows up in descriptor memory: a refused
- * descriptor is left exactly as it was written. */
 static int ctrl_list_held(void)
 {
     return (OHCI_REG(OHCI_REG_CMDSTATUS) & OHCI_CMD_CLF) != 0u;
 }
 
-/* Wait for the host to stop looking at the control list.
- *
- * A drained ring is not that news.  The list-filled flag clears on the pass
- * *after* the last descriptor retires -- and a driver cannot clear it itself,
- * the register only ever ORs the bit in -- so between those two frames the
- * controller is still reading the descriptors we are about to rewrite.  Every
- * queueing driver's contract is the same: publish a ring only where the host
- * has said it is finished with the memory.
- *
- * Returns the frames it took, or -1 when the flag outlived the budget. */
 static int ctrl_list_quiet(uint32_t frames)
 {
     uint32_t f;
@@ -497,19 +341,6 @@ static int ctrl_list_quiet(uint32_t frames)
     return -1;
 }
 
-/* Restart the frame engine after a transfer that saw no frames at all.
- *
- * A DMA error inside this controller stops it taking frame boundaries entirely:
- * the error handler clears the end-of-frame timer, and the only thing that puts
- * it back is a write to HcControl that *transitions* the functional state into
- * operational -- rewriting the value already there is a no-op.  So the state a
- * driver can reach is a controller that is switched on, answers register reads,
- * and never looks at a descriptor again, with nothing in any register saying
- * so.  Cycling SUSPEND -> OPERATIONAL recovers it.
- *
- * SUSPEND and not RESET: the functional state RESET resets the root hub, which
- * clears HcRhPortStatus including the connect bit, and the connect bit is one
- * no driver write can set back. */
 static void ohci_rearm_engine(void)
 {
     OHCI_REG(OHCI_REG_INTSTATUS) = 0xFFFFFFFFu;       /* the fatal flag among them */
@@ -521,8 +352,6 @@ static void ohci_rearm_engine(void)
     ohci_wait_us(2000u);
 }
 
-/* Clear the halt an error leaves on an endpoint, so the next transfer starts
- * from a ring the controller will look at again. */
 static void ed_unhalt(volatile ps2_ohci_ed_t *ed)
 {
     if (ed->head & ED_H) {
@@ -531,11 +360,6 @@ static void ed_unhalt(volatile ps2_ohci_ed_t *ed)
     }
 }
 
-/* Which stage of a control ring the controller never came back from: 1 is the
- * SETUP, 2 .. n-1 the data stage, n the status stage, 0 a ring it wrote all the
- * way through.  Read off the descriptors rather than the endpoint head, which
- * this controller writes back from a copy made before the transfer and so loses
- * whenever one pass finishes inside another. */
 static uint32_t td_stuck_index(uint32_t ntd, uint32_t tail)
 {
     for (uint32_t i = 0; i < ntd; i++) {
@@ -545,13 +369,6 @@ static uint32_t td_stuck_index(uint32_t ntd, uint32_t tail)
     return 0;
 }
 
-/* Run one control transfer on endpoint zero and return how many bytes came
- * back, or a negative code: -1 controller dead, -2 out of frames, -3 the ring
- * was too small.  Every transfer leaves its measurements on the device row --
- * the TD it stopped on, what the drain wait returned, and how many frames the
- * controller advanced while we waited -- because on this host the only way to
- * tell a device that never answers from a controller that never polls is to
- * have looked at both.  `tag` says which step of enumeration this was. */
 static int ctrl_transfer(ps2_usb_dev_t *d, uint32_t func_addr, uint32_t mps0,
                          uint8_t req_type, uint8_t request, uint32_t value,
                          uint32_t index, uint32_t len, volatile uint8_t *data,
@@ -564,15 +381,9 @@ static int ctrl_transfer(ps2_usb_dev_t *d, uint32_t func_addr, uint32_t mps0,
     volatile uint8_t *setup;
     int r, quiet;
 
-    /* SETUP, then one TD per max-packet of the data stage -- a TD may not
-     * straddle a packet boundary -- then the zero-length status stage in the
-     * other direction. */
     ntd = 1u + (len ? (len + mps0 - 1u) / mps0 : 0u) + 1u;
     if (ntd > CTRL_TD_SLOTS) return -3;
 
-    /* Cancel the previous transfer's unfinished business before queueing this
-     * one: while the host holds a packet, it turns every descriptor on every
-     * list away at the door -- no delivery, no writeback, no error recorded. */
     quiet = ctrl_list_quiet(CTRL_QUIET_FRAMES);
     if (quiet < 0) {
         ohci_release_async();
@@ -589,12 +400,6 @@ static int ctrl_transfer(ps2_usb_dev_t *d, uint32_t func_addr, uint32_t mps0,
     setup[6] = len & 0xFFu;
     setup[7] = (len >> 8) & 0xFFu;
 
-    /* The list terminator is one past the whole descriptor pool rather than one
-     * past this queue, because a retiring descriptor comes back holding the head
-     * of the done queue -- a descriptor address, or zero.  A terminator that is
-     * itself some descriptor's address can therefore be written into a retired
-     * descriptor by the host and read back as the pointer we left there, which
-     * is a transfer believed finished that never started. */
     tail = td_after(CTRL_TD_BASE, TD_SLOTS);
     for (i = 0; i < ntd; i++) {
         volatile ps2_ohci_td_t *td = td_at(CTRL_TD_BASE + i);
@@ -611,18 +416,11 @@ static int ctrl_transfer(ps2_usb_dev_t *d, uint32_t func_addr, uint32_t mps0,
             pay = PAY_CTRL(i);
             chunk = len - off;
             blen = chunk < mps0 ? chunk : mps0;
-            /* A read's stage starts at zero, because the only way to read "the
-             * host copied these bytes in" is to have had nothing there for it to
-             * copy; a write's stage carries the payload for the host to copy out. */
+
             for (uint32_t j = 0; j < blen; j++)
                 blk_bytes(pay)[j] = (dir_data == TD_DIR_IN) ? 0u : data[off + j];
         } else {
-            /* The status stage is an empty packet the other way round from the
-             * data stage: in for a write, out for a read.  Getting that backways
-             * is not cosmetic -- a SETUP followed by an empty OUT is retired by
-             * this controller with a clean condition code and never handed to the
-             * device at all, which is how every device on this bus went on
-             * answering address zero while the driver queued writes that way. */
+
             dir = dir_status;
         }
 
@@ -637,7 +435,7 @@ static int ctrl_transfer(ps2_usb_dev_t *d, uint32_t func_addr, uint32_t mps0,
                 ((mps0 & 0x7Fu) << ED_MPS_SHIFT);
     ed->head  = td_iop(CTRL_TD_BASE);
     ed->tail  = tail;
-    ed->next  = ed_iop(ED_CTRL);     /* the async list is cyclic: this one is a ring of one */
+    ed->next  = ed_iop(ED_CTRL);
     OHCI_SYNC();
 
     OHCI_REG(OHCI_REG_INTSTATUS) = OHCI_INTR_UE;      /* drop a stale fatal flag */
@@ -649,13 +447,7 @@ static int ctrl_transfer(ps2_usb_dev_t *d, uint32_t func_addr, uint32_t mps0,
     for (i = 0; i < ntd; i++) {
         uint32_t cc = td_cc(CTRL_TD_BASE + i);
         if (cc && !worst) worst = cc;
-        /* The buffer pointer is the one word of a descriptor that says whether
-         * the host moved the bytes: it zeroes it and only on a full transfer,
-         * and we are the only other party that ever writes it.  Unlike the next
-         * pointer, no bookkeeping of ours can leave it in this state by
-         * accident -- and unlike the condition code, which a host leaves at
-         * zero for a descriptor nobody touched, it cannot read as success by
-         * default. */
+
         if (td_completed(CTRL_TD_BASE + i)) svc |= 1u << i;
     }
     d->frames   = ps2_usb_frame_number() - fm0;
@@ -664,10 +456,7 @@ static int ctrl_transfer(ps2_usb_dev_t *d, uint32_t func_addr, uint32_t mps0,
     if (worst) d->cc = worst;
     {
         ps2_usb_tx_t tx;
-        /* head is the host's own writeback of where its walk stopped, and it
-         * reaches one past this transfer's last descriptor when the ring
-         * drained, so the pair says whether a transfer was never started or
-         * started and then refused. */
+
         tx.port   = d->port;
         tx.tag    = tag;
         tx.req    = ((uint32_t)req_type << 8) | request;
@@ -686,9 +475,7 @@ static int ctrl_transfer(ps2_usb_dev_t *d, uint32_t func_addr, uint32_t mps0,
     ed_unhalt(ed);
 
     if (r < 0) {
-        /* A wait that saw no frames is a controller that stopped looking at
-         * memory, not a device that stopped talking: put the frame engine back
-         * so the next attempt measures the device rather than the freeze. */
+
         if (d->frames == 0u || r == -1) {
             s_engine_rearms++;
             ohci_rearm_engine();
@@ -698,8 +485,7 @@ static int ctrl_transfer(ps2_usb_dev_t *d, uint32_t func_addr, uint32_t mps0,
     if (worst) return (int)(worst + 2u);
 
     if ((req_type & USB_DIR_IN) && data) {
-        /* The data stage is TDs 1 .. ntd-2; the TD after them is the status
-         * stage and has no buffer behind it. */
+
         for (i = 0; i + 2u < ntd; i++) {
             volatile uint8_t *src = blk_bytes(PAY_CTRL(i + 1u));
             uint32_t off = i * mps0;
@@ -711,9 +497,6 @@ static int ctrl_transfer(ps2_usb_dev_t *d, uint32_t func_addr, uint32_t mps0,
     return (int)len;
 }
 
-/* bLength/bDescriptorType checked, then walk the configuration descriptor for
- * the first interrupt IN endpoint and the interface protocol that says whether
- * this is the keyboard. */
 static int cfg_parse(const uint8_t *c, uint32_t n, ps2_usb_dev_t *d)
 {
     uint32_t i;
@@ -724,7 +507,7 @@ static int cfg_parse(const uint8_t *c, uint32_t n, ps2_usb_dev_t *d)
         uint32_t bl = c[i];
         if (bl < 2u) break;
         if (c[i + 1] == USB_TYPE_INTERFACE && bl >= 9u) {
-            /* HID boot protocol: subclass 1, protocol 1 keyboard / 2 mouse. */
+
             d->is_keyboard = (c[i + 5] == 3u && c[i + 6] == 1u && c[i + 7] == 1u);
         }
         if (c[i + 1] == USB_TYPE_ENDPOINT && bl >= 7u && (c[i + 2] & 0x80u) &&
@@ -739,18 +522,11 @@ static int cfg_parse(const uint8_t *c, uint32_t n, ps2_usb_dev_t *d)
     return ep_found;
 }
 
-/* One descriptor of a device's interrupt ring, by its position in the circle. */
 static uint32_t int_td_iop(uint32_t dev, uint32_t slot)
 {
     return td_iop(INT_TD_BASE + dev * INT_TD_PER_DEV + slot);
 }
 
-/* Fill the next free descriptor of a device's interrupt ring, one report deep.
- *
- * Only the tail is ours to write, and only into the slot the controller is not
- * holding, so this can run while a transfer is in flight: the descriptor it
- * publishes is the one the host walks to after the last one it was already
- * given. */
 static void intr_arm(uint32_t dev)
 {
     intr_state_t *q = &s_intr[dev];
@@ -768,12 +544,6 @@ static void intr_arm(uint32_t dev)
     q->queued++;
 }
 
-/* Keep the ring as full as it is allowed to be.  Each armed descriptor is one
- * more frame of polling the controller can do on its own, which is the only way
- * a report can be waiting for us rather than having to be asked for: an
- * interrupt endpoint is visited once per frame, so the depth of this ring is how
- * many milliseconds of hand jitter the port absorbs before it starts losing
- * motion. */
 static void intr_top_up(uint32_t dev)
 {
     intr_state_t *q = &s_intr[dev];
@@ -781,8 +551,6 @@ static void intr_top_up(uint32_t dev)
     while (q->queued < INT_TD_PER_DEV - 1u) intr_arm(dev);
 }
 
-/* Build the endpoint descriptor for a device's interrupt IN endpoint.  The
- * controller cannot see it until the periodic table names it. */
 static void intr_ed_init(uint32_t dev)
 {
     volatile ps2_ohci_ed_t *ed = ed_at(ED_INTR(dev));
@@ -805,10 +573,6 @@ static void intr_ed_init(uint32_t dev)
     d->live = 1;
 }
 
-/* Publish every armed device once per frame.  Both devices ask to be polled
- * every 10 ms, and the controller costs nothing for a poll it answers "not
- * ready", so the rings go in every slot and a report is seen within a
- * millisecond of the device having it. */
 static void periodic_install(void)
 {
     volatile uint32_t *h = (volatile uint32_t *)blk_ptr(BLK_HCCA);
@@ -821,22 +585,13 @@ static void periodic_install(void)
         if (prev_dev != 0xFFFFFFFFu) ed_at(ED_INTR(prev_dev))->next = ed_iop(ED_INTR(i));
         prev_dev = i;
     }
-    /* Terminate whatever the loop last touched: an unarmed ED's next is already
-     * zero, and a chain that ran off the end of it would be walked as garbage. */
+
     if (prev_dev != 0xFFFFFFFFu) ed_at(ED_INTR(prev_dev))->next = 0;
 
     for (uint32_t n = 0; n < HCCA_INTR_WORDS; n++) h[n] = head_ed;
     OHCI_SYNC();
 }
 
-/* Bring one root hub port up: reset it, read whatever descriptor answers, give
- * the device a function address, and arm its interrupt endpoint.
- *
- * The reset belongs here rather than in a pass of its own because the host
- * resolves a function address across whichever ports are enabled and takes the
- * first one it reaches.  Enabling every port before asking any of them a
- * question therefore leaves the later ports answering for the device that was
- * attached first -- which is what one port at a time avoids. */
 static void enumerate_port(uint32_t dev, uint32_t port)
 {
     uint8_t desc[18];
@@ -853,37 +608,17 @@ static void enumerate_port(uint32_t dev, uint32_t port)
     if (!(d->port_status & OHCI_PORT_PES)) return;
     d->step = PS2_USB_STEP_RESET;
 
-    /* Zeroed because d0 below is one of the numbers that reads an enumeration
-     * failure apart, and stack left over from the transfer before is the
-     * alternative to a device that answered nothing. */
     for (n = 0; n < sizeof(desc); n++) desc[n] = 0u;
     for (n = 0; n < sizeof(cfg); n++) cfg[n] = 0u;
 
-    /* The first eight bytes of the device descriptor are the whole packet a
-     * freshly attached device is guaranteed to answer, and the eighth is the
-     * endpoint-zero size every later transfer has to be chunked by. */
     r = ctrl_transfer(d, 0u, MPS0_FALLBACK, USB_DIR_IN,
                       USB_REQ_GET_DESCRIPTOR, (uint32_t)USB_DT_DEVICE << 8,
                       0u, 8u, desc, PS2_TX_PLAIN);
-    /* Its first eight bytes are on the [TX] row of this transfer either way, so
-     * nothing here records them again; this return is only about whether the
-     * data stage landed. */
+
     if (r < 8) return;
     mps0 = desc[7] ? desc[7] : MPS0_FALLBACK;
     d->step = PS2_USB_STEP_DESC0;
 
-    /* Whether the address took is asked of the device, not of the controller.
-     * The same descriptor is read twice, the payload zeroed before each, and the
-     * read that brings bytes back names the address the device answers.  Nothing
-     * in a descriptor header can give that news: a host that retires a
-     * descriptor without ever handing it to the device leaves it looking exactly
-     * as finished as one that transferred, which is how a SET_ADDRESS that went
-     * nowhere read as success.
-     *
-     * Both reads ask for the whole 18 bytes rather than the eight the first read
-     * needed, because the vendor and product words are the only thing that says
-     * *which* device answered.  Every HID device opens a device descriptor the
-     * same way, so the eight bytes above cannot tell a keyboard from a pointer. */
     if (ctrl_transfer(d, 0u, mps0, 0u, USB_REQ_SET_ADDRESS,
                       d->addr, 0u, 0u, 0, PS2_TX_SETADDR) < 0) return;
     for (n = 0; n < sizeof(desc); n++) desc[n] = 0u;
@@ -894,9 +629,7 @@ static void enumerate_port(uint32_t dev, uint32_t port)
         d->step = PS2_USB_STEP_ADDRESS;
         d->desc_id = (r >= 12) ? le32_of(desc + 8) : 0u;
     } else {
-        /* Nothing answers at the address we just asked for.  Ask at zero: bytes
-         * from there mean a device that is alive and simply never took the
-         * address, and enumeration has to continue at zero saying so. */
+
         for (n = 0; n < sizeof(desc); n++) desc[n] = 0u;
         r = ctrl_transfer(d, 0u, mps0, USB_DIR_IN, USB_REQ_GET_DESCRIPTOR,
                           (uint32_t)USB_DT_DEVICE << 8, 0u, sizeof(desc), desc,
@@ -906,10 +639,6 @@ static void enumerate_port(uint32_t dev, uint32_t port)
         d->addr = 0u;
     }
 
-    /* Configuration: the header first, because it carries wTotalLength, then
-     * exactly that much.  Asking for the precise length is what keeps every
-     * data-stage packet whole -- a short packet mid-transfer would strand the
-     * TDs queued behind it. */
     if (ctrl_transfer(d, d->addr, mps0, USB_DIR_IN,
                       USB_REQ_GET_DESCRIPTOR, (uint32_t)USB_DT_CONFIG << 8,
                       0u, 8u, cfg, PS2_TX_PLAIN) < 8) return;
@@ -923,24 +652,14 @@ static void enumerate_port(uint32_t dev, uint32_t port)
 
     if (ctrl_transfer(d, d->addr, mps0, 0u, USB_REQ_SET_CONFIGURATION,
                       1u, 0u, 0u, 0, PS2_TX_PLAIN) < 0) return;
-    /* Boot protocol: the 8-byte keyboard and 4-byte mouse reports the decoders
-     * below already speak.  Class request, recipient is the interface. */
+
     if (ctrl_transfer(d, d->addr, mps0, 0x21u, USB_REQ_SET_PROTOCOL,
                       0u, 0u, 0u, 0, PS2_TX_PLAIN) < 0) return;
     d->step = PS2_USB_STEP_CONFIGURED;
 
-    /* One polling ring per function address.  This host never applies
-     * SET_ADDRESS, so every device ends up here at address zero, and its own
-     * lookup takes the first enabled port holding the asked-for address: a
-     * second ring at the same address would be answered by the first device,
-     * which looks exactly like a live second port while telling you nothing
-     * about the device actually on it. */
     if (d->addr == s_polled_addr) { d->step = PS2_USB_STEP_DUPADDR; return; }
     s_polled_addr = d->addr;
 
-    /* The last control transfer can leave the host holding a packet it has
-     * already serviced, and while it holds one no descriptor on any list gets
-     * looked at -- including the polling ring about to be queued. */
     if (ctrl_list_quiet(CTRL_QUIET_FRAMES) < 0) {
         ohci_release_async();
         ctrl_list_quiet(CTRL_QUIET_FRAMES);
@@ -966,15 +685,11 @@ int ps2_usb_host_start(void)
     s_async_releases = 0;
     s_polled_addr = ADDR_UNPOLLED;
 
-    /* The frame table must read NULL before the periodic list is let loose: a
-     * half-built ED there would be walked as a pointer. */
     h = (volatile uint32_t *)blk_ptr(BLK_HCCA);
     for (uint32_t i = 0; i < HCCA_INTR_WORDS; i++) h[i] = 0u;
     h[HCCA_FRAME_WORD] = 0u;
     h[HCCA_DONE_WORD]  = 0u;
-    /* The control endpoint starts with a head that names no descriptor at all,
-     * so the first transfer's stranded-packet check cannot read whatever the
-     * visibility probe left in the block. */
+
     ed_at(ED_CTRL)->head = 0u;
     ed_at(ED_CTRL)->next = ed_iop(ED_CTRL);
     OHCI_SYNC();
@@ -992,9 +707,6 @@ int ps2_usb_host_start(void)
         uint32_t dev = port - 1u;
         if (dev >= DEV_SLOTS) break;
 
-        /* Every port gets tried, not only the ones reporting a connection: the
-         * connect bit is the emulator's to set, and a controller reset drops it
-         * until the attach callback runs again. */
         s_devs[dev].port = port;
         s_devs[dev].addr = dev + 1u;
         s_devs[dev].port_status = OHCI_REG(OHCI_REG_RHPORT1 + (port - 1u) * 4u);
@@ -1004,10 +716,6 @@ int ps2_usb_host_start(void)
 
     periodic_install();
 
-    /* Enumeration is a sequence of waits for a controller that only moves at a
-     * frame boundary, so its cost is worth naming on screen: a device that does
-     * not answer is only found out after the full frame budget of every
-     * transfer it was asked about. */
     {
         uint32_t dt = (uint32_t)(ps2_count_read() - t0);
         s_host_us = count_running() ? dt / btron_ee_ticks_per_us() : 0u;
@@ -1028,12 +736,6 @@ uint32_t ps2_usb_host_us(void) { return s_host_us; }
 uint32_t ps2_usb_engine_rearms(void) { return s_engine_rearms; }
 uint32_t ps2_usb_async_releases(void) { return s_async_releases; }
 
-/* One device's periodic queue, word by word, for the row that has to tell apart
- * the two ways a poll loop goes quiet without an error: the controller stopped
- * walking the list, which shows in the endpoint's own head and tail, or it
- * walked the descriptor and was refused, which shows in the descriptor's
- * condition code.  Both are read out of the memory the controller shares rather
- * than out of our bookkeeping, which is the only part of this that can lie. */
 uint32_t ps2_usb_intr_word(int index, int which)
 {
     uint32_t slot, td_i;
@@ -1057,15 +759,6 @@ uint32_t ps2_usb_intr_word(int index, int which)
     }
 }
 
-/* Take one retired descriptor off a device's ring and say whether there was one to take.
- *
- * This is the bus half of what used to be one function, and the split is the point of the
- * INPUT plane: reading the controller is a handful of uncached loads and stores, integer
- * only, and it is the half whose cost *is* the pointer's latency -- a report the device has
- * already answered for is waiting on whoever reaches the ring first, which until now was
- * whichever pass got to paint.  What this half must not do is deliver: the report's consumer
- * writes the B-System event queue through BIOS syscalls and prints, and neither belongs in a
- * handler that the same kernel is running. */
 static int intr_take(uint32_t dev, uint8_t out[8], uint32_t *cc_out)
 {
     volatile ps2_ohci_ed_t *ed = ed_at(ED_INTR(dev));
@@ -1076,11 +769,6 @@ static int intr_take(uint32_t dev, uint8_t out[8], uint32_t *cc_out)
     if (!q->queued) return 0;
     cur = INT_TD_BASE + dev * INT_TD_PER_DEV + q->get;
 
-    /* A descriptor the device answered "not ready" to is still queued with the
-     * words we left in it, so this comparison is the whole poll.  Waiting for the
-     * endpoint head to reach the tail instead would read a report that never
-     * arrived: the head this controller writes back can be the one from before
-     * the transfer. */
     if (!td_retired(cur, int_td_iop(dev, (q->get + 1u) % INT_TD_PER_DEV)))
         return 0;
 
@@ -1095,16 +783,6 @@ static int intr_take(uint32_t dev, uint8_t out[8], uint32_t *cc_out)
         for (uint32_t i = 0; i < 8; i++) out[i] = src[i];
     }
 
-    /* The ring goes back out before the report goes anywhere.  That order is the
-     * whole difference between a poll and a stop: the consumer of a keystroke is
-     * the shell, a shell command runs the desktop session, and the session's own
-     * event loop pumps this function.  Left unarmed across that call, the
-     * controller has nothing queued -- head equals tail, no condition code, no
-     * error anywhere -- and the nested loop can only ask it again, so every key
-     * pressed inside the GUI is a token nobody sent.  The report is already in a
-     * local by then, and the descriptors re-armed here are ones the controller
-     * has not walked, so nothing the consumer does can look at bytes the host is
-     * writing. */
     q->get = (uint8_t)((q->get + 1u) % INT_TD_PER_DEV);
     q->queued--;
     ed_unhalt(ed);
@@ -1113,8 +791,6 @@ static int intr_take(uint32_t dev, uint8_t out[8], uint32_t *cc_out)
     return 1;
 }
 
-/* O(1) 1 kHz ISR: seqlock pointer snapshot + never-drop button-edge ring.
- * The INPUT worker is the sole consumer of both. */
 static volatile int      s_plane_collects;
 static pointer_slot_t    s_pointer_slot;
 static pointer_snapshot_t s_consumed;
@@ -1171,7 +847,7 @@ int ps2_usb_pointer_consume(int32_t *dx, int32_t *dy, uint8_t *buttons)
     if (dy) *dy = snap.acc_dy - s_consumed.acc_dy;
     if (buttons) *buttons = snap.buttons;
     s_consumed = snap;
-    s_followed = snap;   /* INPUT committed this snapshot; follow starts from here */
+    s_followed = snap;
     return 1;
 }
 
@@ -1184,7 +860,7 @@ int ps2_usb_pointer_follow(int32_t *dx, int32_t *dy)
         if (dy) *dy = 0;
         return 0;
     }
-    /* Peek only: a long paint tracks the pointer without stealing INPUT's MOVE. */
+
     rdx = snap.acc_dx - s_followed.acc_dx;
     rdy = snap.acc_dy - s_followed.acc_dy;
     s_followed.acc_dx = snap.acc_dx;
@@ -1196,11 +872,6 @@ int ps2_usb_pointer_follow(int32_t *dx, int32_t *dy)
     return (rdx != 0 || rdy != 0);
 }
 
-/* One collector: Timer0 ISR and the poll/pump path share it.  A long
- * compositor or SIF wait used to only consume the seqlock, so if the
- * 1 kHz hook was late the pointer froze.  Collecting here fills the
- * seqlock even when the handler is not the caller.  The latch keeps
- * the ISR from nesting into a thread-context drain. */
 static volatile int s_collecting;
 
 static void ps2_usb_collect_rings(void)
@@ -1257,9 +928,6 @@ void ps2_usb_collect(void)
     ps2_usb_collect_rings();
 }
 
-/* Drain one device's OHCI hardware interrupt ring directly, coalescing
- * contiguous relative mouse deltas so a multi-report burst emits a single
- * combined movement update while preserving exact button edge coordinates. */
 static uint32_t intr_drain_device(uint32_t dev)
 {
     ps2_usb_dev_t *d = &s_devs[dev];
@@ -1318,9 +986,7 @@ void ps2_usb_poll(void)
     if (!s_host_up) return;
 
     if (s_plane_collects) {
-        /* Drain OHCI into the seqlock first: Timer0 may be late during a
-         * SIF/CDVD wait or a 3D paint, and consume of an empty slot is a
-         * frozen mouse. */
+
         ps2_usb_collect_rings();
         while (s_isr_kbd_r != s_isr_kbd_w) {
             uint8_t kb[8];
@@ -1380,31 +1046,26 @@ uint32_t ps2_usb_hid_to_btron_key(uint8_t mod, uint8_t code)
 {
     int shift = (mod & 0x22) != 0; /* Left Shift (0x02) or Right Shift (0x20) */
 
-    /* Letters: a - z / A - Z */
     if (code >= 0x04 && code <= 0x1D) {
         int is_upper = shift ^ s_caps_lock;
         char base = is_upper ? 'A' : 'a';
         return (uint32_t)(base + (code - 0x04));
     }
 
-    /* Top Row Numbers: 1 - 9 */
     if (code >= 0x1E && code <= 0x26) {
         const char *num = "123456789";
         const char *sym = "!@#$%^&*(";
         return (uint32_t)(shift ? sym[code - 0x1E] : num[code - 0x1E]);
     }
 
-    /* Top Row 0 */
     if (code == 0x27) return shift ? ')' : '0';
 
-    /* Whitespace and basic editing */
     if (code == 0x28) return 0x0A;  /* Return / Enter */
     if (code == 0x29) return 0x1B;  /* Escape */
     if (code == 0x2A) return 0x08;  /* Backspace */
     if (code == 0x2B) return 0x09;  /* Tab */
     if (code == 0x2C) return ' ';   /* Space */
 
-    /* Punctuation */
     if (code == 0x2D) return shift ? '_' : '-';
     if (code == 0x2E) return shift ? '+' : '=';
     if (code == 0x2F) return shift ? '{' : '[';
@@ -1417,18 +1078,15 @@ uint32_t ps2_usb_hid_to_btron_key(uint8_t mod, uint8_t code)
     if (code == 0x37) return shift ? '>' : '.';
     if (code == 0x38) return shift ? '?' : '/';
 
-    /* Caps Lock Toggle */
     if (code == 0x39) {
         s_caps_lock = !s_caps_lock;
         return 0;
     }
 
-    /* Function Keys F1 - F12 */
     if (code >= 0x3A && code <= 0x45) {
         return BTRON_KEY_F1 + (code - 0x3A);
     }
 
-    /* Navigation & Editing */
     if (code == 0x49) return BTRON_KEY_INSERT;
     if (code == 0x4A) return BTRON_KEY_HOME;
     if (code == 0x4B) return BTRON_KEY_PGUP;
@@ -1436,27 +1094,23 @@ uint32_t ps2_usb_hid_to_btron_key(uint8_t mod, uint8_t code)
     if (code == 0x4D) return BTRON_KEY_END;
     if (code == 0x4E) return BTRON_KEY_PGDN;
 
-    /* Cursor Arrows */
     if (code == 0x4F) return BTRON_KEY_RIGHT;
     if (code == 0x50) return BTRON_KEY_LEFT;
     if (code == 0x51) return BTRON_KEY_DOWN;
     if (code == 0x52) return BTRON_KEY_UP;
 
-    /* Keypad Operators */
     if (code == 0x54) return '/';
     if (code == 0x55) return '*';
     if (code == 0x56) return '-';
     if (code == 0x57) return '+';
     if (code == 0x58) return 0x0A; /* Keypad Enter */
 
-    /* Keypad Numbers */
     if (code >= 0x59 && code <= 0x61) {
         return (uint32_t)('1' + (code - 0x59));
     }
     if (code == 0x62) return '0';
     if (code == 0x63) return '.';
 
-    /* Japanese Keyboard Specific Keys */
     if (code == 0x88) return BTRON_KEY_HK_TOGGLE; /* Hiragana / Katakana Toggle */
     if (code == 0x8A) return BTRON_KEY_HENKAN;    /* Henkan (Convert) */
     if (code == 0x8B) return BTRON_KEY_MUHENKAN;  /* Muhenkan (Cancel) */
@@ -1464,13 +1118,11 @@ uint32_t ps2_usb_hid_to_btron_key(uint8_t mod, uint8_t code)
     return 0;
 }
 
-/* Process standard 8-byte USB HID keyboard report */
 void ps2_usb_process_keyboard_report(const uint8_t report[8])
 {
     uint8_t mod = report[0];
     s_kbd_reports++;
 
-    /* 1. Detect newly pressed keys */
     for (int i = 2; i < 8; i++) {
         uint8_t code = report[i];
         if (code == 0) continue;
@@ -1485,11 +1137,7 @@ void ps2_usb_process_keyboard_report(const uint8_t report[8])
 
         if (!was_down) {
             uint32_t key = ps2_usb_hid_to_btron_key(mod, code);
-            /* Named as it is decoded, before anything is made of it.  Above this
-             * row sits the emulator, which decides whether a host keypress ever
-             * reaches the device; below it sits the shell, which decides whether a
-             * decoded key reaches a prompt.  Without this row a run that shows
-             * nothing on screen cannot say which of the two lost it. */
+
             ps2_usb_log_kbd(mod, code, key, s_kbd_reports);
             if (key != 0) {
                 ps2_usb_on_key(key, 1, mod);
@@ -1497,7 +1145,6 @@ void ps2_usb_process_keyboard_report(const uint8_t report[8])
         }
     }
 
-    /* 2. Detect released keys */
     for (int j = 0; j < 6; j++) {
         uint8_t prev = s_prev_keys[j];
         if (prev == 0) continue;
@@ -1518,13 +1165,11 @@ void ps2_usb_process_keyboard_report(const uint8_t report[8])
         }
     }
 
-    /* Save current state for next report */
     for (int k = 0; k < 6; k++) {
         s_prev_keys[k] = report[2 + k];
     }
 }
 
-/* Process standard 3/4-byte USB HID mouse report */
 void ps2_usb_process_mouse_report(const uint8_t report[4])
 {
     uint8_t buttons = report[0];
@@ -1542,7 +1187,6 @@ void ps2_usb_inject_keyboard(uint8_t mod, uint8_t keycode)
     uint8_t report[8] = { mod, 0, keycode, 0, 0, 0, 0, 0 };
     ps2_usb_process_keyboard_report(report);
 
-    /* Immediately release to simulate key click */
     uint8_t release_report[8] = { 0 };
     ps2_usb_process_keyboard_report(release_report);
 }
@@ -1647,5 +1291,3 @@ int ps2_usb_log_host(void)
                 (unsigned int)ps2_usb_kbd_reports(), (unsigned int)ps2_usb_mouse_reports());
     return live;
 }
-
-

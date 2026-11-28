@@ -1,18 +1,3 @@
-/*
- * ps2_cdvd.c — EE CDVD sector reader
- *
- * Retail path: CDVDFSV handshake then NCMD READ.
- *   sceCdInit      0x80000592
- *   sceCdDiskReady 0x8000059A
- *   sceCdSearchFile 0x80000597
- *   sceCdRead      0x80000595 NCMD 1
- * EE MMIO at 0xBF402000 is IOP-private; it is the last-resort fallback.
- *
- * Protocol from public libcdvd-rpc.h.  No vendor C.
- *
- * Copyright 2026 Synrc Research Center. MIT License.
- */
-
 #include "ps2_cdvd.h"
 #include "ps2_iopram.h"
 #include "ps2_irq.h"
@@ -98,7 +83,6 @@ struct cdvd_remnant {
     uint8_t  src2[64];
 } __attribute__((aligned(64)));
 
-/* Old-library SearchFile packet (sceCdlFILE + path[256] + eedest). */
 struct cdvd_cdlfile {
     uint32_t lsn;
     uint32_t size;
@@ -345,7 +329,6 @@ static int rpc_disktype(void)
     return 1;
 }
 
-/* DETECT 1..4: tray spinning.  0 is empty.  0x10..0x14 is a PS disc. */
 static int rpc_disktype_wait(void)
 {
     int i;
@@ -398,20 +381,18 @@ static int rpc_fill_xfer(uint32_t lba, uint32_t nsectors)
 
     if (!s_rpc || nsectors == 0 || nsectors > CDVD_CHUNK_SEC) return 0;
 
-    /* Sony sceCdRead always issues NCMD 14 first.  Without it readee
-     * returns in a few ms with no sector DMA (PVD stays BSS zeros). */
     (void)rpc_ncmd_diskready();
 
     tkl_memset(&s_narg, 0, sizeof(s_narg));
     tkl_memset(&s_nrem, 0, sizeof(s_nrem));
     tkl_memset(s_nrecv, 0, sizeof(s_nrecv));
     s_npos = 0;
-    /* Poison: a missed DMA leaves 0xA5, not a blank-looking PVD. */
+
     tkl_memset(s_xfer, 0xA5, nsectors * PS2_ISO_SECTOR);
     s_narg.lbn     = lba;
     s_narg.sectors = nsectors;
     s_narg.paddr   = (uint32_t)(uintptr_t)s_xfer; /* cached physical */
-    /* trycount=16, SCECdSpinNom=1, SCECdSecS2048=0 */
+
     s_narg.rmode   = 16u | (CDVD_SPIN_NOM << 8);
     s_narg.remnant = (uint32_t)(uintptr_t)&s_nrem;
     s_narg.readpos = (uint32_t)(uintptr_t)&s_npos;
@@ -625,10 +606,7 @@ static int rpc_handshake(void)
     int media;
 
     if (!ps2_sif_init()) return 0;
-    /* sceCdInit / DiskReady are best-effort: BOOT2 already spun the
-     * drive.  A failed CALL must not skip NCMD bind.  sceCdRead0
-     * returns 0 until sceCdMmode(CD); default mmode is 0.  host: ELF
-     * in PCSX2 has an empty tray (DiskType=0) — skip PVD on that. */
+
     (void)rpc_cdinit();
     (void)rpc_diskready();
     (void)rpc_disktype_wait();

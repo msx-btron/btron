@@ -1,12 +1,3 @@
-/*
- * ps2_gs_present.c - PlayStation 2 Graphics Synthesizer Presentation HAL
- *
- * Implements hardware display blitting, dirty band calculations, double-buffering
- * page rotation debt management, and GIF DMA canvas upload blitting for B-System.
- *
- * Copyright 2026 Synrc Research Center. MIT License.
- */
-
 #include <stdint.h>
 #include <stddef.h>
 #include <btron/types.h>
@@ -31,8 +22,6 @@ extern uint32_t ps2_count_read(void);
 extern void draw_baremetal_mouse_cursor(GDEV *screen, H mx, H my, H max_w, H max_h);
 extern void get_baremetal_mouse_pos(H *x, H *y);
 extern int g_cursor_in_backbuffer;
-
-/* ── Band Geometry Operations ────────────────────────────────────────────── */
 
 int ps2_band_is_full(const ps2_band_t *b)
 {
@@ -87,8 +76,6 @@ void ps2_bandset_add(ps2_bandset_t *set, int x0, int x1, int y0, int y1)
     set->b[i].end = y1;
     set->n++;
 }
-
-/* ── Double-Buffering Page Rotation Debt Tracking ────────────────────────── */
 
 static ps2_bandset_t s_page_owed[GS_DISP_PAGES];
 
@@ -177,8 +164,6 @@ uint32_t ps2_page_double_wanted(void)
 {
     return s_page_double_wanted;
 }
-
-/* ── Canvas Upload & Presentation Blitting ───────────────────────────────── */
 
 static RECT s_20y_rect;
 static uint32_t s_20y_plated;
@@ -341,10 +326,7 @@ void ps2_paint_region(GDEV *screen, int x0, int y0, int x1, int y1, int full,
     if (gs_took && !gs_paints) s_gs_empty_stream++;
 
     if (!gs_paints) {
-        /* Closing the layer window (XMB chrome gone) must not keep
-         * replaying the last GIF into the vacated client: that is the
-         * body still sitting on the GS after cls_wnd.  No layer means
-         * 2D canvas owns the rect. */
+
         if (!wnd_gl_is_frozen() || !wnd_gl_layer()) s_20y_plated = 0u;
         if (wnd_gl_layer_rect(&gl_hole)) {
             gl_hole_live = TRUE;
@@ -359,11 +341,7 @@ void ps2_paint_region(GDEV *screen, int x0, int y0, int x1, int y1, int full,
             gl_why = PS2_WHY_NO_LAYER;
         }
     } else {
-        /* Live GIF this pass.  Always cut the client out of the 2D
-         * canvas.  The compositor skipped the layer GDEV, so that rect
-         * is wallpaper and windows underneath; WHY_NOCUT used to DMA
-         * them into the GS hole then overwrite with the stream, which
-         * flickered those windows through focused Quake. */
+
         gl_hole = gl_client;
         gl_hole_live = TRUE;
         gl_why = PS2_WHY_CUT;
@@ -393,8 +371,7 @@ void ps2_paint_region(GDEV *screen, int x0, int y0, int x1, int y1, int full,
                    s_20y_rect.bottom == gl_hole.bottom &&
                    x1 > gl_hole.left && x0 < gl_hole.right &&
                    y1 > gl_hole.top  && y0 < gl_hole.bottom) {
-            /* Same client as the last plated stream.  A layer steal
-             * must not replay the previous holder's GIF into this hole. */
+
             gs_groups = eegs_present_replay(&gl_hole);
             if (gs_groups > 0) {
                 gl_client = gl_hole;

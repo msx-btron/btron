@@ -1,52 +1,16 @@
-/*
- * eegs_present.h — Staged GIF stream presentation for PS2 Graphics Synthesizer
- *
- * Architecture & Hardware Invariants:
- * In the hybrid 2D/3D presentation model, the desktop backbuffer and hardware-accelerated
- * OpenGL primitives are synthesized onto the GS framebuffer in strict order:
- *
- *   1. Framebuffer Canvas Upload (Host-to-Local IMAGE DMA stream).
- *   2. Graphics Synthesizer Environment Setup (GS_REG_FRAME, SCISSOR, TEST, ALPHA).
- *   3. Staged Primitive Geometry Bursts (Direct GIF DMA packets).
- *
- * Hardware Pipeline Constraints:
- * 1. Ordering Law: The software canvas upload must strictly precede primitive rendering
- *    because hardware fragments blend directly into existing framebuffer pixels in VRAM.
- *    Any primitive drawn before the canvas upload would be completely overwritten.
- * 2. Deferred DMA Staging: Because application paint callbacks execute inside the compositing
- *    pass while software rasterisation is ongoing, direct hardware DMAs cannot be issued
- *    interleaved with canvas writes. Geometry and state packets are recorded into a contiguous
- *    staging buffer and dispatched to the GIF ring buffer in batch upon frame completion.
- *
- * Zero proprietary Sony SDK code: register encodings follow ps2_gs_pack.h.
- *
- * Copyright 2026 Synrc Research Center. MIT License.
- */
-
 #ifndef BTRON_GL_EEGS_PRESENT_H
 #define BTRON_GL_EEGS_PRESENT_H
 
 #include <btron/types.h>
 
-/* Start frame staging: resets staging pointer and initializes packet recording. */
 void eegs_present_begin(void);
 
-/* Finalize frame staging: closes the active packet group without initiating DMA. */
 void eegs_present_end(void);
 
-/*
- * Dispatches all staged GIF groups to the hardware GIF DMA ring buffer.
- * Precedes primitives with an environment packet scissored to the window's `client` rect.
- * Returns the number of staged primitive groups dispatched, or -1 on environment failure.
- */
 int eegs_present_send(const RECT *client);
 
-/* Re-dispatches the most recently staged valid GIF stream without re-running CPU paint. */
 int eegs_present_replay(const RECT *client);
 
-/* Drop the saved GIF so a layer steal cannot replay the previous holder's
- * stream into the new client's scissor.  POSIX/host images that never
- * present still link a no-op if they call it. */
 void eegs_present_invalidate(void);
 
 /* Frame presentation and hardware pipeline diagnostic statistics */
@@ -58,13 +22,6 @@ typedef struct {
     uint32_t dropped;        /* Packets dropped due to staging overflow (must be 0) */
     uint32_t unsplittable;   /* Refused packet splits (must be 0) */
 
-    /*
-     * Hardware Register Invariant:
-     * On physical GS hardware, the GIF tag's embedded PRIM field with PRE=1 does not
-     * reliably configure the primitive mode across packet boundaries. To ensure
-     * deterministic rasterisation, the recorder precedes every vertex burst with an explicit
-     * A+D packed register write to GS_REG_PRIM (`prim_writes`).
-     */
     uint32_t prim_writes;
     uint32_t tex_switches;   /* Mid-stream texture register state transitions */
     uint32_t tex_missing;    /* Textured primitive missing texture plane (must be 0) */
@@ -97,11 +54,6 @@ typedef struct {
     uint32_t has_bbox;
     uint32_t plate_covers;
 
-    /*
-     * Inter-Frame Invariance Telemetry (Active when compiled with PS2_IDENT=1):
-     * Computes dual 32-bit FNV-1a hashes per staged group to determine whether consecutive
-     * frames contain identical geometry, rigid translations, or dynamic deformations.
-     */
     uint32_t ident_frames;
     uint32_t ident_groups_prev;   /* Group count of previous frame */
     uint32_t same_groups, same_qw;
@@ -118,7 +70,6 @@ typedef struct {
 /* Retrieve statistics for the most recently presented frame */
 void eegs_present_get_stats(eegs_present_stats *out);
 
-/* Returns comma-separated list of group indices that differed from the prior frame */
 const char *eegs_present_ident_at(void);
 
 /* Number of packet groups currently staged for the active frame */
@@ -127,10 +78,6 @@ uint32_t eegs_present_groups_staged(void);
 /* Number of packet groups dispatched in the last eegs_present_send() call */
 uint32_t eegs_present_groups_sent(void);
 
-/*
- * Diagnostic inspection: copies up to `max_u64` words of raw GIF quadwords from
- * staged group `group` into `out`. Returns the number of words copied.
- */
 uint32_t eegs_present_group_peek(uint32_t group, uint64_t *out, uint32_t max_u64);
 
 #endif /* BTRON_GL_EEGS_PRESENT_H */

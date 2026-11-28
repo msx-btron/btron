@@ -1,42 +1,9 @@
-/*
- * tronMSX - AY-3-8910 PSG: register file, three tone generators, the 17-bit
- * noise shift register, the envelope sequencer and the fixed-point resampler
- * that feeds B-Audio's PCM ring.  B-MSX Rev 1.05, section 2.4.
- *
- * Clean-room C99.  Integer only (D4): the resampler is 32.32 fixed point and
- * the only pseudo-random source is the noise shift register, which starts at
- * 0x0ACE and is the state AV-5 compares against a reference sequence.
- *
- * The PSG input clock is MSX_PSG_HZ (one PSG clock is two Z80 T-states).
- * The generators run at one tick per 8 PSG clocks, so 735 PCM frames consume
- * PSG_HZ/(8*44100) ticks each and the remainder stays in the fraction
- * (D1: no host clock, only T).
- *
- * Generator laws, AY-3-8910 / YM2149 data book:
- *   tone   : output toggles every TP ticks, TP = max(1, R1<<8 | R0),
- *            f = PSG_HZ / (16 * TP)
- *   noise  : register shifts every 2*NP ticks, NP = max(1, R6),
- *            f = PSG_HZ / (16 * NP), output is bit 0
- *   envelope: one of 32 steps every EP ticks, EP = max(1, R12<<8 | R11),
- *            so a full cycle is PSG_HZ / (256 * EP). Each amplitude level
- *            lasts two steps (YM2149's 32-step envelope).
- *   mixer  : a channel sounds when (tone disabled or tone) and (noise
- *            disabled or noise). A fixed volume and envelope mode both
- *            use the 16-entry table below (envelope mode is the same
- *            4-bit level, not the raw step).
- * The enable bits in R7 are inverted, as they are on the chip.
- * Hold with alternate inverts the frozen level: shape 0xB holds full,
- * shape 0xF holds silence.
- */
-
 #include "msx_int.h"
 
 #include <string.h>
 
 #define PSG_NR_REGS     16u
 
-/* 32.32 step of generator ticks per PCM frame. One tick is 8 PSG clocks,
- * which is the period the tone counter counts (f = PSG_HZ / (16 * TP)). */
 #define PSG_STEP      ((((uint64_t)MSX_PSG_HZ << 32) / 8ull) / (uint64_t)MSX_PCM_HZ)
 #define PSG_STEP_HI   ((uint32_t)(PSG_STEP >> 32))
 #define PSG_STEP_LO   ((uint32_t)(PSG_STEP & 0xFFFFFFFFu))
@@ -189,25 +156,11 @@ static uint32_t mix(void)
 }
 
 /* ---- ports ------------------------------------------------------------- */
-/* MSX wires the two I/O ports like this (measured against the standard I/O
- * map and two independent emulators):
- *   port A (#A2 read with R14 selected) = the joystick socket pins:
- *      bits 0-5 up/down/left/right/TRGA/TRGB, active low, idle 0x3F;
- *      bit 6 = the 50/60 Hz keyboard switch (JIS side reads 1);
- *      bit 7 = cassette data in, idle high here.
- *   which socket answers is bit 6 of the last port B drive value (R15), and
- *   R7 bit 6 says whether the lines are inputs at all.
- *   port B carries no input pins on an MSX: it drives the socket select, the
- *   KANA lamp and the cassette output, so a read echoes the drive value.
- */
+
 static uint8_t port_a_pins(void)
 {
     uint8_t sel;
 
-    /* AY-3-8910 R7 bit 6 is the Port A direction, active for OUTPUT: a set bit
-     * drives the pins from the R14 latch (a read echoes it); a clear bit lets
-     * Port A float, so the read returns the socket pins.  On MSX Port A is the
-     * joystick, so the idle case (bit 6 = 0) is what games poll. */
     if (s_reg[7] & 0x40u) return s_pa_out;                 /* output: echo     */
     sel = (uint8_t)((s_pb_out & 0x40u) ? 1u : 0u);
     return (uint8_t)((kbd_joy_pins(sel) & 0x3Fu) | 0xC0u);
@@ -273,12 +226,6 @@ void psg_reset(void)
     s_frac = 0u;
 }
 
-/* Produce `frames` of the PSG and add them to a stereo int32 accumulator.
- * The register file is read at each sample, so a write taken during a frame
- * shows up in the next block — the 60 Hz block law of section 2.4. The level
- * is the historical `mix() << 5` (unipolar). Dropping samples is the caller's
- * problem (D5): it never reaches back into the chip.
- */
 void psg_mix(int32_t *acc, uint32_t frames)
 {
     uint32_t i;

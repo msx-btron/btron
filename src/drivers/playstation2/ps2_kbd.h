@@ -1,12 +1,3 @@
-/*
- * ps2_kbd.h — PlayStation 2 Cleanroom Keyboard Driver & Auto-Repeat
- *
- * Implements hardware keyboard typematic auto-repeat conforming to
- * BTRON *FX 11/12 settings and 1 ms input worker cadence.
- *
- * Copyright 2026 Synrc Research Center. MIT License.
- */
-
 #ifndef PS2_KBD_H
 #define PS2_KBD_H
 
@@ -25,4 +16,3 @@ uint32_t ps2_kbd_due(uint32_t since_us, uint32_t interval_us, uint32_t *advance_
 void ps2_kbd_repeat_tick(void);
 
 #endif /* PS2_KBD_H */
-

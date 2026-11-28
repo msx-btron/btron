@@ -1,6 +1,6 @@
 #include <graphics/gl.h>
+#include <btron/troncode.h>
 #include "zbuffer.h"
-#include "font8x8_basic.h"
 #include "zgl.h"
 
 
@@ -24,18 +24,20 @@ void glopTextSize(GLParam* p) {
 	GLContext* c = gl_get_context();
 	c->textsize = p[1].ui;
 } 
-static void renderchar(GLbyte* bitmap, GLint _x, GLint _y, GLuint p) {
-	GLint x, y, i, j;
-	GLint set;
+static void renderchar(GLubyte ch, GLint _x, GLint _y, GLuint p) {
+	H gw = 8, gh = 16;
+	const UB *bitmap = get_glyph_bitmap((TC)ch, &gw, &gh);
 	GLContext* c = gl_get_context();
 	GLint mult = c->textsize;
-	for (x = 0; x < 8; x++) {
-		for (y = 0; y < 8; y++) {
-			set = bitmap[x] & (1 << y);
-			if (set)
-				for (i = 0; i < mult; i++)
-					for (j = 0; j < mult; j++)
-						glPlotPixel(y * mult + i + _x, x * mult + j + _y, p);
+	if (!bitmap) return;
+	for (GLint row = 0; row < (GLint)gh; row++) {
+		UB bits = bitmap[row];
+		for (GLint col = 0; col < (GLint)gw && col < 8; col++) {
+			if (bits & (0x80u >> col)) {
+				for (GLint i = 0; i < mult; i++)
+					for (GLint j = 0; j < mult; j++)
+						glPlotPixel(col * mult + i + _x, row * mult + j + _y, p);
+			}
 		}
 	}
 }
@@ -82,13 +84,13 @@ void glDrawText(const GLubyte* text, GLint x, GLint y, GLuint p) {
 	GLint xoff = 0;
 	GLint yoff = 0;
 	GLint mult = c->textsize;
-	for (; text[i] != '\0' && y + 7 < h; i++) {
+	for (; text[i] != '\0' && y + yoff + 15 < h; i++) {
 		if (text[i] != '\n' && xoff + x < w) {
-			renderchar(font8x8_basic[text[i]], x + xoff, y + yoff, p);
+			renderchar(text[i], x + xoff, y + yoff, p);
 			xoff += 8 * mult;
 		} else if (text[i] == '\n') {
 			xoff = 0;
-			yoff += 8 * mult;
+			yoff += 16 * mult;
 		}
 	}
 }

@@ -1,25 +1,7 @@
-/*
- * ps2_iopram.c — Cleanroom EE->IOP RAM window for the PlayStation 2 port
- *
- * Measurement first: the window is only useful if the EE can both read and
- * write it while the IOP is running, and if the bytes we claim stay ours.
- * Nothing here guesses: every field of the result struct is a value that came
- * back off the bus.
- *
- * Copyright 2026 Synrc Research Center. MIT License.
- */
-
 #include "ps2_iopram.h"
-#include "ps2_irq.h"          /* btron_ee_ticks_per_us(), the image's one microsecond */
+#include "ps2_irq.h"
 
-/* EE wall clock helpers, implemented in boot_ps2.s */
 extern uint32_t ps2_count_read(void);
-
-/* This driver's waits are in the microsecond the INPUT plane measures at boot
- * (src/drivers/ps2/ps2_irq.h).  The 147 it used to carry was the core clock's datasheet
- * speaking -- half of 294.912 MHz -- and this machine's Count turns out to tick at twice
- * that, so a reset budget written as 20 ms was being spent as 10 and every timeout here
- * was half as patient as it read. */
 
 static int s_count_runs = -1;
 
@@ -69,8 +51,7 @@ void ps2_iopram_write32(uint32_t off, uint32_t value)
 
 #define SHADOW_WORDS (PS2_IOP_SHADOW_SIZE / 4u)
 #define GUARD_WORDS  (SHADOW_WORDS - (PS2_IOP_GUARD_OFF / 4u))
-/* Word i of the claimed block carries this tag plus its index, so a partial
- * overwrite names itself. */
+
 #define CANARY_TAG   0xB70A0000u
 
 static ps2_iopram_t s_iopram;
@@ -86,13 +67,6 @@ static int block_is_zero(uint32_t off)
     return 1;
 }
 
-/* The IOP's exception-vector page holds jump instructions installed by its
- * kernel, so a window that decodes reads neither all-zero nor all-ones there.
- * That was the first guess at how to prove the window, and it is no good: one
- * unused vector slot reads zero, which zeroes the AND of the sample and fails a
- * window that is working perfectly.  Decoding is instead proven the only way
- * that cannot depend on what the IOP happens to have stored, by putting a word
- * through the window and reading it back. */
 static int scratch_word_decodes(uint32_t off)
 {
     volatile uint32_t *w = ps2_iopram_at(off);
@@ -108,7 +82,6 @@ static volatile uint32_t *guard_word(uint32_t i)
     return ps2_iopram_at(s_shadow_off + PS2_IOP_GUARD_OFF) + i;
 }
 
-/* What the fill pass leaves behind at guard word i. */
 #define GUARD_CANARY(i) (CANARY_TAG + (PS2_IOP_GUARD_OFF / 4u) + (i))
 
 static int shadow_fill_and_check(uint32_t off)
@@ -133,10 +106,7 @@ int ps2_iopram_claim(ps2_iopram_t *out)
 #if PS2_IOP_SHADOW_OFF != 0u
     p.off = PS2_IOP_SHADOW_OFF;
 #else
-    /* Walk down from just below the CDVD bounce (0x1F0000).  The IOP
-     * kernel stacks sit at the very top; FILEIO's 16 KiB xfer and the
-     * CDVD sector pad live in 0x1F0000..0x1F7FFF.  A USB HCCA there
-     * dies on the first PAK read and the pointer freezes. */
+
     p.off = 0;
     for (uint32_t cand = 0x1E8000u; cand >= 0x100000u; cand -= PS2_IOP_SHADOW_SIZE) {
         p.granules++;
@@ -148,8 +118,7 @@ int ps2_iopram_claim(ps2_iopram_t *out)
 
     s_shadow_off = p.off;
     if (p.off != 0) {
-        /* Fill and settle-check only once one word has come back changed: a
-         * window that does not decode should not be walked over at all. */
+
         p.readable = scratch_word_decodes(p.off);
         p.canary   = *guard_word(0);
         if (p.readable) {
@@ -171,8 +140,6 @@ const ps2_iopram_t *ps2_iopram_last(void) { return &s_iopram; }
 
 uint32_t ps2_iopram_shadow_off(void) { return s_shadow_off; }
 
-/* Cheap spot check, called from the USB poll loop: a shadow the IOP took back
- * mid-session has to be reported rather than walked as descriptors. */
 int ps2_iopram_shadow_intact(void)
 {
     if (!s_shadow_off) return 0;
@@ -185,8 +152,6 @@ int ps2_iopram_shadow_intact(void)
     return 1;
 }
 
-/* Byte offset inside the claimed block of the first guard word that came back
- * wrong, or ~0 if the block never lied. */
 uint32_t ps2_iopram_clobbered_at(void) { return s_clobbered_at; }
 
 extern void ps2_kprintf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));

@@ -291,3 +291,33 @@ double rt_tanh(double x) {
 float rt_tanhf(float x) {
     return (float)rt_tanh((double)x);
 }
+
+int rt_isnanf(float x) {
+    union { float f; uint32_t u; } v;
+    v.f = x;
+    return (v.u & 0x7FFFFFFFu) > 0x7F800000u;
+}
+
+int rt_isfinitef(float x) {
+    union { float f; uint32_t u; } v;
+    v.f = x;
+    return (v.u & 0x7F800000u) != 0x7F800000u;
+}
+
+int rt_isfinited(double x) {
+    union { double d; uint64_t u; } v;
+    v.d = x;
+    return (v.u & 0x7FF0000000000000ULL) != 0x7FF0000000000000ULL;
+}
+
+float rt_fmaxf(float x, float y) {
+    if (rt_isnanf(x)) return y;
+    if (rt_isnanf(y)) return x;
+    return (x > y) ? x : y;
+}
+
+float rt_fminf(float x, float y) {
+    if (rt_isnanf(x)) return y;
+    if (rt_isnanf(y)) return x;
+    return (x < y) ? x : y;
+}

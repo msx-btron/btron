@@ -1,66 +1,22 @@
 #ifndef _tgl_zbuffer_h_
 #define _tgl_zbuffer_h_
 
-/*
- * Z buffer
- */
-
 #include "zfeatures.h"
 #include <graphics/gl.h>
-
 
 #define ZB_Z_BITS 16
 
 #define ZB_POINT_Z_FRAC_BITS 14
 
-
-
-
-
-/*
- * The sampler's index fields.  Where a texture's texels sit is its own business
- * (GLImage's smask/tmask/tshift, computed at upload); what is fixed here is the
- * arithmetic layout -- the low (ZB_POINT_*_FRAC_BITS + 1) bits of s or t are one
- * texel index, and a PIXEL is (1 << LOG2_PSZB) bytes.  A texture of row stride
- * (1 << rowpow) texels therefore puts t's field at
- * ZB_TEX_T_SHIFT_BASE - rowpow bits.
- */
 #define ZB_TEX_S_SHIFT (ZB_POINT_S_FRAC_BITS + 1 - LOG2_PSZB)
 #define ZB_TEX_T_SHIFT_BASE (ZB_POINT_T_FRAC_BITS + 1 - LOG2_PSZB)
 
-/*The corrected mult mask prevents a bug relating to color interp. it's also why the color bit depth is so damn high.*/
 #define COLOR_MULT_MASK (0xff0000)
 #define COLOR_CORRECTED_MULT_MASK (0xfe0000)
 #define COLOR_MASK 		(0xffffff)
 #define COLOR_MIN_MULT (0x00ffff)
 #define COLOR_SHIFT		16
 
-/*
- * The PIXEL domain.
- *
- * `zb->pbuf` is not always a private buffer: the EGL surface hands TinyGL the window GDEV's
- * pixel array, so every span store below lands in the very memory the display controller
- * scans out.  On the PS2 that controller is the GS in CT32 mode, which wants memory bytes
- * R,G,B,A, while a BTRON COLOR is 0xAARRGGBB, i.e. bytes B,G,R,A.  The two orders differ by
- * exactly one thing -- the R and B fields exchanged, an involution -- and no GS register
- * permutes channels, so the exchange has to be inside the word TinyGL writes.
- *
- * Where to put it is a cost question.  Wrapping each store and each destination read costs
- * about seven more integer ops on every blended fragment of a gradient, on a CPU with no
- * floating point at all.  Deciding the field order once, here, costs nothing, because every
- * pixel in this library is built by RGB_TO_PIXEL and taken apart by the GET_* macros, and
- * those macros' arguments are channel values left-aligned at bit 16 -- a domain the rest of
- * the code never looks inside.  So the domain is canvas order on the PS2.
- *
- * Four facts make that sound rather than lucky, and a fifth site depends on them:
- *   - alpha is byte 3 in both orders: TGL_TEX_ALPHA, TGL_ALPHA_BYTE and the top-byte sets
- *     need no second definition;
- *   - green is byte 1 in both: only the R and B arms below change;
- *   - a texel's source is a byte array, so it crosses the boundary once per texel at upload
- *     and is converted through these same macros (image_util.c);
- *   - a PIXEL-to-PIXEL copy (glCopyTexImage2D, the pbuf-to-texture path) never crosses it;
- *   - the colour-key sentinels are 0x00ff00ff, magenta, which is a fixed point of the swap.
- */
 #if defined(BTRON_PS2_TARGET)
 /* red lands in the low byte, blue at bits 16-23 */
 #define TGL_RED_FIELD_SHIFT 0
@@ -75,30 +31,6 @@
 #endif
 #define COLOR_G_GET32(g) ((g>>8) & 0xff00)
 
-/*
- * The frame buffer's alpha byte is a constant, so it is written with the pixel rather
- * than fixed up after the fact.
- *
- * A BTRON COLOR is 0xAARRGGBB and a window's surface is composited as opaque, so every
- * pixel of a GL surface has to arrive with 0xFF on top.  That used to be a pass of its
- * own: tgl_swap_buffers() walked the whole surface OR-ing the byte in, which on the PS2
- * is one uncached read and one uncached write for every pixel the frame had already put
- * there -- the XMB's 384,000 px, measured at 10,494 us for a frame, with no arithmetic
- * in it at all.  The rasteriser holds each of those words in a register on its way to
- * memory anyway, so at the store the byte is one OR and zero extra traffic.
- *
- * The rule sits at the STORE, never in RGB_TO_PIXEL: the same macro builds texels, and a
- * texel's top byte is its alpha (TGL_TEX_ALPHA, the upload in image_util.c), which the
- * blend multiplies by.  A texel forced opaque would turn every icon and glyph in an atlas
- * into a solid square.  So FB_PIXEL() wraps the places that write a frame buffer, and
- * only those, and it is idempotent -- a pixel that already carries the byte is unchanged.
- *
- * Nobody reads a frame buffer's alpha back: the destination-alpha blend factor has no arm
- * in TGL_BLEND_FACTOR at all, because a canvas has no alpha to read, and glCopyTexImage2D
- * takes a PIXEL verbatim rather than through any arithmetic on its channels.  So the byte
- * is constant, it costs nothing to write where the pixel is stored, and no pass has to walk
- * the surface for it afterwards.
- */
 #if TGL_FEATURE_RENDER_BITS == 32
 #define ZB_FB_ALPHA 0xFF000000u
 #else
@@ -117,20 +49,13 @@
 #define RGB_TO_PIXEL(r,g,b) \
 	( COLOR_R_GET16(r) | COLOR_G_GET16(g) | COLOR_B_GET16(b)  )
 #endif
-/*This is how textures are sampled. if you want to do some sort of fancy texture filtering,*/
-/*you do it here.  `tsmask`, `ttmask` and `ttshift` are the current texture's fields, bound*/
+
 /*by DRAW_INIT() from the GLImage that ZB_setTexture() was given.*/
 #define TEXTURE_SAMPLE(texture, s, t)														\
  (*(PIXEL*)( (GLbyte*)texture + 															\
    ( (((s) & tsmask) >> ZB_TEX_S_SHIFT) | (((t) & ttmask) >> ttshift) )					\
  ))
-/*
- * Whether a fragment may update the depth plane.  GL 1.1 4.4.1: with GL_DEPTH_TEST off
- * the depth plane is not enabled at all, so no update occurs -- and this is the rule the
- * 2D interface lives by.  Reading zb->depth_write alone instead leaves every one of those
- * stores in the span loop, computing z >> 14 and writing a 16-bit value nothing will ever
- * read back, at a cost of one of the roughly sixty instructions a blended pixel is worth.
- */
+
 #define ZB_DEPTH_WRITE(zb) ((zb)->depth_test ? (zb)->depth_write : 0)
 
 /* display modes */
@@ -140,22 +65,12 @@
 #define ZB_MODE_RGB24   4  /* 24 bit rgb mode */
 #define ZB_NB_COLORS    225 /* number of colors for 8 bit display */
 
-
-
 #define TGL_CLAMPI(imp) ( (imp>0)?((imp>COLOR_MASK)?COLOR_MASK:imp):0   )
-
-
-
 
 #if TGL_FEATURE_RENDER_BITS == 32
 
 /* 32 bit mode */
 
-/*
- * The read side of the domain declared above: the same R/B exchange, and green untouched.
- * Each arm keeps its own instruction count -- only which of the pair carries the shift
- * moves -- so a span loop on the PS2 pays nothing for writing canvas order.
- */
 #if defined(BTRON_PS2_TARGET)
 #define GET_REDDER(p) ((p & 0xff) << 16)
 #define GET_BLUEER(p) ((p & 0xff0000))
@@ -187,13 +102,11 @@ typedef GLuint PIXEL;
 #define GET_GREEN(p) ((p & 0x07E0)>>3)
 #define GET_BLUE(p) ((p & 31)<<3)
 
-
 typedef GLushort PIXEL;
-#define PSZB 2 
-#define LOG2_PSZB 1 
+#define PSZB 2
+#define LOG2_PSZB 1
 /* A 16-bit PIXEL has no alpha channel: 5R6G5B textures are opaque. */
 #define TGL_TEX_ALPHA(t) 255
-
 
 #else
 #error "wrong TGL_FEATURE_RENDER_BITS"
@@ -210,26 +123,11 @@ typedef GLushort PIXEL;
 #define RGB_MIX_FUNC(rr, gg, bb, tpix)(tpix)
 #endif
 
-
-
 #define TGL_NO_BLEND_FUNC(source, srcalpha, dest){dest = FB_PIXEL(source);}
 #define TGL_NO_BLEND_FUNC_RGB(rr, gg, bb, srcalpha, dest){dest = FB_PIXEL(RGB_TO_PIXEL(rr,gg,bb));}
 
 #if TGL_FEATURE_BLEND == 1
-/*
- * The three blend parameters cannot change while a primitive is being filled, so they are
- * read once per primitive here -- and the two combinations the in-tree applications
- * actually draw with, GL_FUNC_ADD with GL_SRC_ALPHA / GL_ONE_MINUS_SRC_ALPHA and GL_FUNC_ADD
- * with GL_DST_COLOR / GL_ONE, are recognised once too.
- *
- * That recognition is the whole point of `tglblend_alpha` and `tglblend_brighten`.  Left to
- * itself the compiler puts the two factor switches and the equation switch inside the span
- * loop: the object code for a blended fill is an indirect `jr` through a jump table for every
- * fragment, plus a reload of the three parameters from stack slots the loop keeps spilling
- * to.  On a soft-float R5900 that table branch, not the arithmetic, is what a full-canvas
- * gradient is made of.  The recognised cases therefore have their own branch-free spellings
- * below, and every other combination still runs the general one.
- */
+
 #define TGL_BLEND_VARS                                                                                                                                           \
 	GLuint zbblendeq = zb->blendeq;                                                                                                                              \
 	GLuint sfactor = zb->sfactor;                                                                                                                                \
@@ -237,16 +135,10 @@ typedef GLushort PIXEL;
 	const GLuint tglblend_alpha = (zbblendeq == GL_FUNC_ADD && sfactor == GL_SRC_ALPHA && dfactor == GL_ONE_MINUS_SRC_ALPHA);                                     \
 	const GLuint tglblend_brighten = (zbblendeq == GL_FUNC_ADD && sfactor == GL_DST_COLOR && dfactor == GL_ONE);
 
-/* The same two recognitions, for anybody who has to know which law a context asks for BEFORE it
- * draws: the span loops above, `gs_state()`/`gs_blended()` in clip.c, and the two grid-map lifts in
- * vertex_stage.c all read the ZBuffer's three parameters, and the GS adapter cannot pick its drawing
- * context from a flag the software rasteriser only happens to use internally.  One spelling, so a
- * hardware path and a software path cannot disagree about what `glBlendFunc` meant. */
 #define TGL_BLEND_IS_ALPHA(zb)     ((zb)->blendeq == GL_FUNC_ADD && (zb)->sfactor == GL_SRC_ALPHA && (zb)->dfactor == GL_ONE_MINUS_SRC_ALPHA)
 #define TGL_BLEND_IS_BRIGHTEN(zb)  ((zb)->blendeq == GL_FUNC_ADD && (zb)->sfactor == GL_DST_COLOR  && (zb)->dfactor == GL_ONE)
 
 /*SORCERY to achieve 32 bit signed integer clamping*/
-
 
 #define TGL_BLEND_SWITCH_CASE(sr,sg,sb,dr,dg,db,dest) 									\
 		switch(zbblendeq){															\
@@ -275,22 +167,6 @@ typedef GLushort PIXEL;
 			  																			\
 		}
 
-/*
- * One GL blend factor, applied to the channels (cr,cg,cb).  `scr/scg/scb` and
- * `dcr/dcg/dcb` are the source and destination colours this factor may read, and `sa`
- * is the source alpha byte, so one macro serves both switches: the source side passes
- * its own channels as the source colour and the destination's as the destination, and
- * the destination side swaps them.
- *
- * Integer only, and that is the point: every channel here is an 8-bit value held at
- * bit 16, exactly as GET_REDDER produces it, so a factor is one byte extract, one
- * multiply and one shift back.  (0xff0000 * 255) is the largest product and it still
- * fits a GLuint, so nothing here costs a float or a libm call on a -msoft-float
- * target.  The alpha cases are the only ones that read `sa`, and the GL_ONE/default
- * arm does nothing at all, so a blend that ignores alpha costs what it always cost.
- * GL_DST_ALPHA has nothing to read -- the frame buffer carries no alpha -- and falls
- * to the default.
- */
 #define TGL_BLEND_FACTOR(which, cr, cg, cb, scr, scg, scb, dcr, dcg, dcb, sa)			\
 		switch(which){																	\
 			case GL_ONE:																\
@@ -316,32 +192,8 @@ typedef GLushort PIXEL;
 			cr=0;cg=0;cb=0; break;														\
 		}
 
-/* The interpolated vertex alpha is left-aligned like r/g/b; a PIXEL's alpha is its top
- * byte, and GL's modulate multiplies the two. */
 #define TGL_ALPHA_BYTE(a) (((a) >> 16) & 0xff)
 
-/*
- * GL_SRC_ALPHA / GL_ONE_MINUS_SRC_ALPHA / GL_FUNC_ADD written out with no switch, and
- * with no compare either.
- *
- * Every term is the same fixed-point quantity the general path computes -- a channel held
- * left-aligned at bit 16, scaled by an alpha byte and shifted back by eight, the two
- * terms summed -- and the byte the general path leaves in that channel after its clamp
- * and RGB_TO_PIXEL is exactly min(sum >> 16, 255), so the pixels come out bit-identical.
- *
- * The clamp is written as arithmetic rather than `if (v > COLOR_MASK) v = COLOR_MASK`
- * because of where it sits: in a gradient fill the sum crosses that boundary at a
- * different column in every row, so three such compares are three branch predictions the
- * span loop loses on average, and on the Emotion Engine a lost prediction costs more than
- * the subtract, shift and and that select the same minimum here.
- *
- * What is left is six multiplies -- the irreducible part of blending two colours.
- *
- * This is the one place in the library that packs a pixel without going through
- * RGB_TO_PIXEL, because the clamp above already produced each channel as a plain byte and
- * the field order is the only thing left to do.  So it is the one place that has to name
- * the fields: TGL_*_FIELD_SHIFT is where the domain decision reaches.
- */
 #define TGL_BLEND_ALPHA_ADD(sr, sg, sb, dr, dg, db, sa, dest)                                                                                    \
 	GLuint tb_ia_ = 255 - (sa);                                                                                                                     \
 	GLint tb_d_;                                                                                                                                    \
@@ -357,21 +209,6 @@ typedef GLushort PIXEL;
 	tb_v_ |= (GLuint)(255 + (tb_d_ & (tb_d_ >> 31))) << TGL_BLUE_FIELD_SHIFT;                                                                              \
 	dest = FB_PIXEL(tb_v_);
 
-/*
- * GL_DST_COLOR / GL_ONE / GL_FUNC_ADD written out the same way: the source factor is one
- * multiply of each channel by the destination's own byte, the destination factor is GL_ONE
- * and so does nothing, and the equation adds them.  That is the compositor the XMB ribbon
- * uses -- it brightens what the gradient left behind by (1 + c) -- and it is the only
- * large-area fill in the image that is not the alpha case.
- *
- * Every term is the term the general path computes, in the same order, on channels in the
- * same left-aligned domain, so the pixels are bit-identical.  Only two things are dropped,
- * both provably no-ops here: the `& 0xff` on the multiplier byte, because a GET_*REDER result
- * is a single byte already at bit 16 and cannot be wider, and the `imp > 0` arm of the clamp,
- * because an unsigned sum of a shifted product and a channel is never negative and 0 clamps
- * to 0 either way.  The remaining clamp is `min(sum, COLOR_MASK)`, written as arithmetic for
- * the reason given above.
- */
 #define TGL_BLEND_BRIGHTEN(sr, sg, sb, dr, dg, db, dest)                                                                                     \
 	GLint tbb_d_;                                                                                                                             \
 	sr = ((sr * (dr >> 16)) >> 8) + dr;                                                                                                       \
@@ -385,11 +222,6 @@ typedef GLushort PIXEL;
 	sb = (GLuint)(COLOR_MASK + (tbb_d_ & (tbb_d_ >> 31)));                                                                                     \
 	dest = FB_PIXEL(RGB_TO_PIXEL(sr, sg, sb));
 
-/*
- * NOTE: in the general path below, the source factor is applied first, so a destination
- * factor that reads the source colour reads it already multiplied by its own factor.  No
- * combination the in-tree applications use depends on this.
- */
 #define TGL_BLEND_FUNC(source, srcalpha, dest){											\
 	if (tglblend_alpha){															\
 		GLuint sa_ = (srcalpha);															\
@@ -451,26 +283,17 @@ typedef GLushort PIXEL;
 #define TGL_BLEND_FUNC_RGB(rr, gg, bb, srcalpha, dest){dest = FB_PIXEL(RGB_TO_PIXEL(rr,gg,bb));}
 #endif
 
-
 typedef struct {
 
-    
-    
     GLushort *zbuf;
     PIXEL *pbuf;
     PIXEL *current_texture;
-    /* The current texture's sampler fields, bound by ZB_setTexture() from its GLImage
-     * so the span loop takes them as given instead of finding out per texel. */
+
     GLuint current_smask, current_tmask;
     GLint current_tshift;
-    
 
 	/* point size*/
     GLfloat pointsize;
-
-
-
-
 
     /* opengl polygon stipple*/
 
@@ -493,7 +316,7 @@ typedef struct {
   GLint s,t;       /* coordinates for the mapping */
   GLint r,g,b;     /* color indexes */
   GLint a;         /* alpha, left-aligned like the colour channels */
-  
+
   GLfloat sz,tz;   /* temporary coordinates for mapping */
 } ZBufferPoint;
 
@@ -504,10 +327,7 @@ struct GLImage;
 
 ZBuffer *ZB_open(int xsize,int ysize,int mode,
 
-
-
 		 void *frame_buffer);
-
 
 void ZB_close(ZBuffer *zb);
 
@@ -519,13 +339,6 @@ void ZB_copyFrameBuffer(ZBuffer *zb,void *buf,GLint linesize);
 
 /* zdither.c */
 
-/*
-void ZB_initDither(ZBuffer *zb,GLint nb_colors,
-		   unsigned char *color_indexes,GLint *color_table);
-void ZB_closeDither(ZBuffer *zb);
-void ZB_ditherFrameBuffer(ZBuffer *zb,unsigned char *dest,
-			  GLint linesize);
-*/
 /* zline.c */
 
 void ZB_plot(ZBuffer *zb,ZBufferPoint *p);
@@ -543,19 +356,12 @@ void ZB_fillTriangleFlat(ZBuffer *zb,
 void ZB_fillTriangleFlatNOBLEND(ZBuffer *zb,
 		 ZBufferPoint *p1,ZBufferPoint *p2,ZBufferPoint *p3);
 
-
 void ZB_fillTriangleSmooth(ZBuffer *zb,
 		   ZBufferPoint *p1,ZBufferPoint *p2,ZBufferPoint *p3);
 
 void ZB_fillTriangleSmoothNOBLEND(ZBuffer *zb,
 		   ZBufferPoint *p1,ZBufferPoint *p2,ZBufferPoint *p3);
-/*
- * Affine texture mapping.  This is the case clip.c routes to when a triangle's three
- * vertices carry the same interpolated z, because there 1/z is constant over its area and
- * the perspective path's per-scanline re-derivation of the s/t steps has a constant answer.
- * Removed by Gek once the perspective path was the only one left; the condition above is
- * what makes it worth carrying again.
- */
+
 void ZB_fillTriangleMapping(ZBuffer *zb,
 			   ZBufferPoint *p1,ZBufferPoint *p2,ZBufferPoint *p3);
 
@@ -563,7 +369,6 @@ void ZB_fillTriangleMappingNOBLEND(ZBuffer *zb,
 				 ZBufferPoint *p1,ZBufferPoint *p2,ZBufferPoint *p3);
 void ZB_fillTriangleMappingPerspective(ZBuffer *zb,
                     ZBufferPoint *p0,ZBufferPoint *p1,ZBufferPoint *p2);
-
 
 void ZB_fillTriangleMappingPerspectiveNOBLEND(ZBuffer *zb,
                     ZBufferPoint *p0,ZBufferPoint *p1,ZBufferPoint *p2);

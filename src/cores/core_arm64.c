@@ -1,25 +1,3 @@
-/*
- * core_arm64.c — B-System BTRON3 3.20 RTOS Kernel for Raspberry Pi 3B/4B (BCM2711 / AArch64)
- *
- * Dedicated Target 6: BTRON_YOKOYAMA_AARCH64 (Raspberry Pi 3B/4B, Cortex-A72, AArch64)
- * Honoring: Takanori Yokoyama (横山 孝徳) — T-Kernel Pioneer
- *
- * Architecture:
- *   • Hardware Drivers:
- *       - VideoCore GPU Mailbox Framebuffer / Display (1024x768 32-bpp Double-Buffered)
- *       - Synopsys DesignWare DWC2 USB 2.0 Host Controller (USB Keyboard & Mouse)
- *       - ARM PrimeCell PL011 UART Serial Console Driver
- *       - BCM2711 / BCM2837 System Timer (60Hz System Tick)
- *       - EMMC2 / SD Storage Interface & HFDS Record Manager Status
- *   • Integrated B-System Workbench:
- *       - Plugs into core_init.c, desktop.c, wnd.c, vobj.c, global_menu.c, etc.
- *       - Launches authentic B-System Workbench desktop with live windows and desktop icons
- *       - Real-time mouse cursor tracking, window dragging, tabs, and menus
- *       - Interactive keyboard input from USB and PL011 serial console
- *
- * Copyright 2026 Synrc Research Center. MIT License.
- */
-
 #include <stdint.h>
 #include <stddef.h>
 #include <stdarg.h>
@@ -47,9 +25,6 @@
 extern void orchestra_ui_tick(void);
 extern void cassette_service(void);
 
-/* ═══════════════════════════════════════════════════════════════════
- * Dynamic Hardware Memory Map (Pi 3B: 0x3F000000, Pi 4B: 0xFE000000)
- * ═══════════════════════════════════════════════════════════════════ */
 extern uintptr_t g_mmio_base;
 #define PL011_BASE          (g_mmio_base + 0x00201000UL)
 #define MBOX_BASE_ADDR      (g_mmio_base + 0x0000B880UL)
@@ -61,15 +36,6 @@ extern uintptr_t g_mmio_base;
 #define HEAP_LIMIT          ((uintptr_t)0x1B000000)  /* 432 MB limit */
 extern uintptr_t heap_ptr;
 
-/* The two [MEM] bands in this file (`mem` on the console, btron_core_mem_log()
- * on the serial line) print the heap and the non-cacheable window as literal
- * text, because fb_log() and uart_puts() take a plain string.  These make a
- * drift between that text and the addresses the page tables actually install a
- * compile error instead of a confident lie on the screen -- the window moved
- * three times already, and the console is what an operator reading the boot log trusts.
- * The second line is the layout invariant itself: .bss must end below the
- * window (link.ld enforces that at link time) and the window must end below the
- * heap, which is exactly what arm64_mmu_layout_ok() re-checks on the device. */
 _Static_assert(BTRON_NOCACHE_BASE == 0x02400000UL && BTRON_NOCACHE_END == 0x02600000UL,
                "[MEM] band text no longer matches BTRON_NOCACHE_BASE/END");
 _Static_assert(HEAP_BASE == 0x02600000UL && HEAP_BASE >= BTRON_NOCACHE_END,
@@ -79,9 +45,6 @@ _Static_assert(HEAP_BASE == 0x02600000UL && HEAP_BASE >= BTRON_NOCACHE_END,
 #define BTRON_SCREEN_W      1024
 #define BTRON_SCREEN_H      768
 
-/* INPUT and UI are peers.  The fixed release periods and work budgets in
- * <btron/async_rt.h>—not a priority boost—bound the input-to-presentation
- * path on the Pi 400 (ASYNC.txt Tier-1). */
 #include <btron/async_rt.h>
 #include <btron/compositor.h>
 #include <btron/nexus_ring.h>
@@ -92,9 +55,6 @@ _Static_assert(HEAP_BASE == 0x02600000UL && HEAP_BASE >= BTRON_NOCACHE_END,
 
 static async_rt_stats_t s_async_rt_stats;
 
-/* Wait-free seqlock pointer snapshot: produced by the 1 kHz timer IRQ,
- * consumed by the 1 ms INPUT worker.  Replaces the old shared s_accum_*
- * read-and-clear handoff in the xHCI driver. */
 static pointer_slot_t s_pointer_slot;
 static pointer_snapshot_t s_input_last;
 static pointer_snapshot_t s_input_followed; /* visual watermark; follow never commits s_input_last */
@@ -105,8 +65,6 @@ static volatile uint8_t s_button_edge_ring[BUTTON_EDGE_RING_SIZE];
 static volatile uint16_t s_button_edge_head = 0;
 static volatile uint16_t s_button_edge_tail = 0;
 
-/* 1 = the hardware 1 kHz IRQ input plane is armed (BCM2711 + VL805 xHCI).
- * 0 = legacy cooperative drain inside the GUI loop (QEMU / DWC2 / Pi 3). */
 static volatile int s_async_irq_active = 0;
 static uint32_t s_irq_prev_us = 0;
 
@@ -129,12 +87,6 @@ void async_rt_format_status(char *buf, size_t len) {
                  blit / 1000u, (blit / 100u) % 10u, blit_max / 1000u);
 }
 
-/* DIAGNOSTIC compact HUD (temporary): one flash reveals the input topology.
- *   A = 1 when the 1 kHz IRQ plane is armed, 0 = cooperative fallback
- *   M = number of mouse slots the xHCI enumerator bound (0 => cursor frozen)
- *   K = 1 when a keyboard slot is bound
- *   G = worst INPUT cadence gap in ms (clamped 999)
- * Read as e.g. "A0M0K1G999": IRQ dead, no mouse enumerated, keyboard bound. */
 void async_rt_format_compact_status(char *buf, size_t len) {
     extern uint32_t xhci_mouse_count(void);
     extern uint32_t xhci_kbd_bound(void);
@@ -142,10 +94,7 @@ void async_rt_format_compact_status(char *buf, size_t len) {
     uint32_t gap = s_async_rt_stats.input_gap_max_us / 1000u;
     if (gap > 99u) gap = 99u;
     if (!buf || len == 0) return;
-    /* A1 = IRQ plane live.  When the tick never confirmed, the A field
-     * carries the boot self-test verdict instead of a bare 0:
-     *   V = forced-pending IRQ was NOT taken  -> GIC->CPU delivery broken
-     *   T = forced-pending IRQ WAS taken      -> timer never asserts PPI */
+
     char a0 = arm64_irq_selftest_seen() ? 'T' : 'V';
     if (s_async_irq_active) {
         tkl_snprintf(buf, len, "A1M%uK%uG%u C%uP%uW%u %c%u/%c",
@@ -174,7 +123,6 @@ static H s_mouse_y = 384;
 static uint8_t g_prev_mouse_btns = 0;
 static uint8_t g_prev_kbd_scancode = 0;
 
-/* RISC OS Inspired Keyboard Auto-Repeat Parameters & State (defined in input.c) */
 extern uint32_t g_kbd_repeat_delay_us;
 extern uint32_t g_kbd_repeat_interval_us;
 extern int      g_kbd_repeat_enabled;
@@ -183,11 +131,9 @@ static uint8_t  s_held_kbd_modifiers = 0;
 static uint32_t s_key_press_time_us = 0;
 static uint32_t s_key_last_repeat_us = 0;
 
-/* RISC OS Mouse Multiplier (MouseStep CMOS &C2) & 3-Button Layout (defined in input.c) */
 extern int      g_mouse_step_mult;
 extern int      g_mouse_swap_select_adjust;
 
-/* USB host controller selection: 1 = VL805 xHCI (hardware), 0 = DWC2 (QEMU / legacy) */
 int g_use_xhci = 0;
 
 /* External driver APIs */
@@ -241,14 +187,6 @@ void blit_backbuffer_to_fb(volatile uint32_t *gpu_fb);
 static int usb_poll_devices(GDEV *screen);
 static void input_plane_task(GDEV *screen, uint32_t now_us);
 
-/* ═══════════════════════════════════════════════════════════════════
- * Framebuffer Kernel Text Log Overlay
- * Uses existing BTRON troncode.c / jis_fonts.c 8×16 ASCII bitmaps.
- * Call fb_log_enable(gpu_fb) once the VideoCore mailbox returns a valid
- * framebuffer pointer.  After that, fb_log(msg) renders white text
- * on a semi-transparent black strip directly into GPU VRAM.
- * ═══════════════════════════════════════════════════════════════════ */
-
 #define FB_LOG_W         BTRON_SCREEN_W   /* characters per row  = W/8     */
 #define FB_LOG_GLYPH_H   16              /* glyph height in pixels        */
 #define FB_LOG_ROWS      ((BTRON_SCREEN_H) / FB_LOG_GLYPH_H) /* 48 rows   */
@@ -282,8 +220,6 @@ static inline void arm64_invalidate_cache_range(const void *addr, size_t size) {
     __asm__ volatile("dsb sy" : : : "memory");
 }
 
-/* Strong counterpart of the weak stage timer in dp_core.c: the shared renderer
- * times its own composite stages with it (see g_render_stats). */
 uint32_t btron_render_perf_us(void) {
     return *(volatile uint32_t *)(TIMER_BASE + 0x04);
 }
@@ -300,8 +236,6 @@ static void fb_log_darken_row(int row) {
     }
 }
 
-/* Fast SIMD Framebuffer Scroll:
- * Uses arm64_fast_blit to shift 47 text rows in ~1 ms, then clears bottom row. */
 static void fb_log_scroll(void) {
     if (!s_fb_log_fb) return;
     int stride = BTRON_SCREEN_W;
@@ -357,11 +291,6 @@ static void fb_log_putchar(char c, int col, int row) {
     }
 }
 
-/*
- * fb_log(msg) — write a string to the on-screen kernel log.
- * Wraps at screen right edge; scrolls when reaching bottom row.
- * Call this in addition to (or instead of) uart_puts().
- */
 void fb_log(const char *msg) {
     if (!msg) return;
     uart_puts(msg);          /* always mirror to serial */
@@ -492,12 +421,6 @@ static void fb_log_backspace(void) {
     __asm__ volatile("dsb sy" : : : "memory");
 }
 
-/* ═══════════════════════════════════════════════════════════════════
- * Stage 1 First-Stage Console & Stage 2 B-System Workbench Session
- * Modelled on core_ps2.c: ps2_shell_exec / launch_ps2_desktop_session
- * Input: DWC2 USB keyboard only. No UART required.
- * ═══════════════════════════════════════════════════════════════════ */
-
 static int  s_gui_active  = 0;   /* 1 = workbench is running */
 static ID   s_input_tskid;
 static compositor_t s_comp;
@@ -568,19 +491,6 @@ static void pi4_shell_exec(const char *cmd, uint32_t *gpu_fb)
     }
 }
 
-/* ─────────────────────────────────────────────────────────────────
- * Stage 1 Interactive Terminal Console: Keystroke Polling
- *
- * In Stage 1, BTRON boots into an interactive bare-metal diagnostics
- * and control console rendered directly onto the HDMI display.
- * Keystrokes are polled directly from:
- *   - xHCI Event Ring / Transfer Ring on physical BCM2711 (Pi 400 internal keyboard)
- *   - DWC2 USB Host Controller on emulated QEMU raspi3b / raspi4
- *   - PL011 UART serial line (if serial cable is attached)
- *
- * When the user types commands like 'startx' or 'gui', the system transitions
- * into the Stage 2 graphical Workbench desktop session.
- * ───────────────────────────────────────────────────────────────── */
 static int pi4_shell_poll(uint32_t *gpu_fb)
 {
     static uint8_t s_prev_scancode = 0;
@@ -589,17 +499,9 @@ static int pi4_shell_poll(uint32_t *gpu_fb)
     intercore_poll_signals();
     btron_scheduler_dispatch();
 
-    /* Drain xHCI event ring FIRST (if on physical Pi 400 hardware).
-     * When the 1 kHz IRQ input plane is armed, the ISR owns event-ring
-     * draining and the shell must not touch it (ASYNC.txt §5: single
-     * producer per ring). */
     if (g_use_xhci && !s_async_irq_active) {
         xhci_process_events();
     }
-
-    /* 1. Poll USB Keyboard:
-     *    On Pi 400 (BCM2711, mmio 0xFE000000), read HID reports from xHCI transfer ring.
-     *    On QEMU / Pi 2 / Pi 3 (mmio 0x3F000000), read packets from DWC2 channel registers. */
 
     usb_kbd_report_t rep;
     int kbd_ready = 0;
@@ -620,9 +522,6 @@ static int pi4_shell_poll(uint32_t *gpu_fb)
         }
     }
 
-    /* 2. Poll USB Mouse (motion/clicks in shell cancel autoboot).
-     * With the IRQ plane armed, the ISR consumes the decoded report ring,
-     * so the shell observes the seqlock snapshot instead of polling. */
     if (s_async_irq_active) {
         static uint16_t s_prev_motion_seq = 0;
         uint16_t mseq = s_pointer_slot.motion_seq;
@@ -692,15 +591,6 @@ static int pi4_shell_poll(uint32_t *gpu_fb)
     return 1;
 }
 
-
-/* ═══════════════════════════════════════════════════════════════════
- * B-System Mature Tested Compositor Desktop Session
- * ═══════════════════════════════════════════════════════════════════ */
-
-/* ═══════════════════════════════════════════════════════════════════
- * VideoCore GPU Framebuffer & Display Blitter (Single Physical Buffer)
- * ═══════════════════════════════════════════════════════════════════ */
-
 void blit_backbuffer_to_fb(volatile uint32_t *gpu_fb) {
     if (!gpu_fb) return;
     uint32_t start_us = *(volatile uint32_t *)(TIMER_BASE + 0x04);
@@ -711,8 +601,6 @@ void blit_backbuffer_to_fb(volatile uint32_t *gpu_fb) {
         s_async_rt_stats.blit_max_us = s_async_rt_stats.blit_us;
 }
 
-/* ASYNC.txt plane table for this machine: one policy, read off the same
- * btron_plane_cfg_t the PS2 core installs, instead of per-core constants. */
 static const btron_plane_cfg_t s_arm64_planes = {
     .input_period_us     = ASYNC_INPUT_PERIOD_US,
     .ui_period_us        = ASYNC_UI_PERIOD_US,
@@ -797,9 +685,6 @@ void btron_cooperative_input_pump(void) {
     s_in_pump = 0;
 }
 
-/* ═══════════════════════════════════════════════════════════════════
- * Shared compositor ops (policy: include/btron/compositor.h)
- * ═══════════════════════════════════════════════════════════════════ */
 typedef struct {
     GDEV              *screen;
     volatile uint32_t *gpu_fb;
@@ -811,8 +696,6 @@ static arm64_comp_ctx_t s_comp_ctx;
 
 static uint32_t arm64_comp_now(void *x) { (void)x; return *(volatile uint32_t *)(TIMER_BASE + 0x04); }
 
-/* INPUT is a peer task.  poll_input runs the bounded worker so MOVE is queued
- * before drain (window drag).  The paint pump still follows without snd_evt. */
 static void arm64_comp_poll_input(void *x)
 {
     arm64_comp_ctx_t *c = x;
@@ -891,7 +774,6 @@ static void launch_pi4_desktop_session(uint32_t *gpu_fb)
     fb_log("\n[BOOT] Launching B-System Workbench...\n");
     s_gui_active = 1;
 
-    /* Clean double-buffered atomic cursor: eliminates square bounding box & flicker */
     g_cursor_in_backbuffer = 1;
     s_active_gpu_fb = gpu_fb;
     btron_planes_install(&s_arm64_planes);
@@ -923,8 +805,6 @@ static void launch_pi4_desktop_session(uint32_t *gpu_fb)
     s_held_kbd_modifiers = 0;
     g_prev_mouse_btns = 0;
 
-    /* Resync the seqlock consumer baseline so Stage-1 pointer motion cannot
-     * burst into the first GUI frame as one giant delta. */
     s_input_prev_buttons = s_pointer_slot.buttons;
     s_button_edge_tail = s_button_edge_head;
     s_input_last.acc_dx = s_pointer_slot.acc_dx;
@@ -959,8 +839,6 @@ static void launch_pi4_desktop_session(uint32_t *gpu_fb)
         }
     }
 
-    /* The policy (damage, pacing, throttle, charge) is include/btron/compositor.h and is shared
-     * with the PS2 and POSIX cores; INPUT and UI are equal-priority cre_tsk peers. */
     while (s_gui_active) {
         btron_scheduler_dispatch();
     }
@@ -983,10 +861,6 @@ static void launch_pi4_desktop_session(uint32_t *gpu_fb)
     fb_log("+===============================================================+\n\n");
     fb_log("btron-pi400# ");
 }
-
-/* ═══════════════════════════════════════════════════════════════════
- * Formatted Kernel Output: kprintf
- * ═══════════════════════════════════════════════════════════════════ */
 
 static void print_num(uint32_t num, int base, int width, char pad) {
     char buf[32];
@@ -1075,24 +949,8 @@ void kprintf(const char *fmt, ...) {
     va_end(ap);
 }
 
-
-/* ═══════════════════════════════════════════════════════════════════
- * BCM2711 / BCM2837 System Timer & 60Hz Tick
- * ═══════════════════════════════════════════════════════════════════ */
-
 static volatile uint32_t s_system_ticks = 0;
 
-/* ═══════════════════════════════════════════════════════════════════
- * ASYNC.txt IRQ Input Plane (input_plane_on_irq)
- *
- * Runs in real 1 kHz timer interrupt context (GIC-400 PPI 30, armed by
- * arm64_irq_init after xhci_init).  Strictly bounded:
- *   1. drain at most ASYNC_ISR_TRB_BUDGET xHCI TRBs into SPSC rings
- *   2. fold at most ASYNC_ISR_MOUSE_BUDGET decoded mouse reports into the
- *      wait-free seqlock pointer snapshot
- *   3. record cadence/WCET telemetry and return
- * No rendering, no mailbox calls, no allocation, no event dispatch.
- * ═══════════════════════════════════════════════════════════════════ */
 void rpi_timer_tick(void) {
     s_system_ticks++;
     if (!s_async_irq_active) return;
@@ -1113,9 +971,6 @@ void rpi_timer_tick(void) {
             s_async_rt_stats.trb_max = trbs;
     }
 
-    /* Fold decoded mouse reports into the monotonic seqlock accumulators.
-     * The INPUT worker diffs against its own last-consumed snapshot, so
-     * batches coalesce losslessly without a reset handshake. */
     usb_mouse_report_t rep;
     int32_t dx = 0, dy = 0, wheel = 0;
     uint8_t buttons = 0;
@@ -1155,11 +1010,6 @@ void rpi_timer_tick(void) {
     if (isr_us > s_async_rt_stats.isr_max_us)
         s_async_rt_stats.isr_max_us = isr_us;
 }
-
-/* ═══════════════════════════════════════════════════════════════════
- * InterCore Non-Blocking Queues & Signaling (doc/txt/ASYNC.txt)
- * Lock-free SPSC/MPSC ring topology with two-phase memory barrier commit.
- * ═══════════════════════════════════════════════════════════════════ */
 
 #define MAX_ARM64_TASKS         16
 #define ARM64_TASK_STACK_SIZE   24576u  /* 24 KB stack per worker task */
@@ -1215,11 +1065,6 @@ void intercore_poll_signals(void) {
     }
 }
 
-/* ═══════════════════════════════════════════════════════════════════
- * AArch64 Callee-Saved Context Switch (Zero Preemption Overhead)
- * Preserves AAPCS64 x19-x30 and d8-d15 with strict 16-byte SP alignment.
- * ═══════════════════════════════════════════════════════════════════ */
-
 void btron_ctx_switch(void **old_sp, void *new_sp);
 
 __asm__(
@@ -1255,12 +1100,6 @@ __asm__(
     "    add sp, sp, #160\n"
     "    ret\n"
 );
-
-/* ═══════════════════════════════════════════════════════════════════
- * AArch64 Non-Blocking Cooperative Scheduler (μITRON 2.0 / 3.20)
- * Allows worker tasks (Lil Cu 64, XMB, GLGears, MARS, Quake, MSX)
- * to run concurrently with zero locks and zero priority inversion.
- * ═══════════════════════════════════════════════════════════════════ */
 
 typedef struct {
     ID          tskid;
@@ -1459,10 +1298,6 @@ void btron_scheduler_dispatch(void) {
     }
 }
 
-/* ═══════════════════════════════════════════════════════════════════
- * Synopsys DWC2 USB Keyboard & Mouse Driver
- * ═══════════════════════════════════════════════════════════════════ */
-
 static inline uint16_t usb_to_btron_modifiers(uint8_t usb_mod) {
     uint16_t bmod = BTRON_KMOD_NONE;
     if (usb_mod & 0x01) bmod |= BTRON_KMOD_LCTRL;
@@ -1478,13 +1313,10 @@ static inline uint16_t usb_to_btron_modifiers(uint8_t usb_mod) {
 static int32_t s_mouse_sub_x = 0;
 static int32_t s_mouse_sub_y = 0;
 
-
-
 /* Subpixel residual history for Haiku OS curve, 16.16 fixed-point. */
 static int32_t s_haiku_hist_x;
 static int32_t s_haiku_hist_y;
 
-/* Acceleration Profile: 1 = RISC OS Stepped Curve, 2 = Haiku Continuous Smooth Curve (defined in input.c) */
 extern int g_mouse_accel_profile;
 
 static uint32_t isqrt_u32(uint32_t n)
@@ -1499,11 +1331,6 @@ static uint32_t isqrt_u32(uint32_t n)
     return y;
 }
 
-/*
- * Haiku OS / BeOS Continuous 2D Mouse Accelerator, 16.16 fixed-point.
- * INPUT-plane law: no float.  speed_mult = 1.2 + step*0.4 maps to
- * 78643 + step*26214; idle residual halves each empty sample.
- */
 void mouse_accelerate_pair_haiku(int32_t raw_x, int32_t raw_y, int32_t *out_dx, int32_t *out_dy)
 {
     int32_t speed_mult, accel_scale, deltaX, deltaY, acc, pix_x, pix_y;
@@ -1562,20 +1389,11 @@ static inline int32_t mouse_accelerate_subpixel_raw(int32_t raw, int32_t *subpix
     return raw;          // pure 1:1, no residual, no boost, no mult
 }
 
-/* ─────────────────────────────────────────────────────────────────
- * Shared HID integration helpers.
- * Used by BOTH the legacy cooperative drainer (usb_poll_devices) and the
- * ASYNC.txt 1 ms INPUT worker (input_plane_task).  These run in task
- * context only — never in the ISR.
- * ───────────────────────────────────────────────────────────────── */
-
 static uint8_t s_prev_kbd_keys[6] = {0};
 
-/* 6-Key Rollover (6KRO) decoded keyboard report -> KEY_DOWN/KEY_UP events + repeat arming. */
 static void kbd_report_to_events(const usb_kbd_report_t *rep, uint32_t now_us) {
     if (!rep) return;
 
-    /* 1. Detect released keys: present in s_prev_kbd_keys but missing from rep->keys */
     for (int i = 0; i < 6; i++) {
         uint8_t old_k = s_prev_kbd_keys[i];
         if (old_k == 0) continue;
@@ -1601,7 +1419,6 @@ static void kbd_report_to_events(const usb_kbd_report_t *rep, uint32_t now_us) {
         }
     }
 
-    /* 2. Detect newly pressed keys: present in rep->keys but missing from s_prev_kbd_keys */
     for (int i = 0; i < 6; i++) {
         uint8_t new_k = rep->keys[i];
         if (new_k == 0) continue;
@@ -1692,8 +1509,6 @@ int32_t dp_ptr_riscos(int32_t raw, int step, int32_t *carry)
     return dp_ptr_scale((raw < 0) ? -mag : mag, mult_fp, carry);
 }
 
-/* Raw HID delta batch -> accelerate -> integrate -> clamp.  emit=0 is the
- * paint-pump follow path: position only, the event queue stays SPSC. */
 static void mouse_motion_apply(int32_t rdx, int32_t rdy, int emit) {
     if (rdx == 0 && rdy == 0) return;
 
@@ -1753,11 +1568,6 @@ static void mouse_buttons_apply(uint8_t raw) {
     uint8_t btn_right  = (raw & 2u) >> 1;
     uint8_t btn_middle = (raw & 4u) >> 2;
 
-    /* RISC OS 3-Button Model:
-     * Button 1: Select (Left, or Right if swapped)
-     * Button 2: Adjust (Right, or Left if swapped)
-     * Button 3: Menu   (Middle / Wheel Click)
-     */
     uint8_t sel_raw = g_mouse_swap_select_adjust ? btn_right : btn_left;
     uint8_t adj_raw = g_mouse_swap_select_adjust ? btn_left  : btn_right;
 
@@ -1803,9 +1613,6 @@ static void mouse_buttons_apply(uint8_t raw) {
     }
 }
 
-/* Legacy cooperative HID drain (QEMU / DWC2 / Pi 3, or xHCI without the
- * timer IRQ armed).  The caller has already performed the bounded
- * host-controller drain for this period. */
 static int usb_poll_devices(GDEV *screen) {
     (void)screen;
     int activity = 0;
@@ -1858,16 +1665,6 @@ static int usb_poll_devices(GDEV *screen) {
     return activity;
 }
 
-/* ─────────────────────────────────────────────────────────────────
- * ASYNC.txt INPUT worker (TASK_INPUT, fixed 1 ms period).
- *
- * IRQ plane armed: seqlock snapshot read (wait-free, bounded retry),
- * diff monotonic accumulators, integrate/accelerate, emit KEY/BUTTON
- * edges and gated MOVE.  Never touches the xHCI event ring — the ISR
- * owns it.
- *
- * IRQ plane inactive: legacy bounded cooperative drain.
- * ───────────────────────────────────────────────────────────────── */
 static void input_plane_task(GDEV *screen, uint32_t now_us) {
     if (!s_async_irq_active) {
         (void)usb_poll_devices(screen);
@@ -1909,8 +1706,6 @@ static void input_plane_task(GDEV *screen, uint32_t now_us) {
         mouse_buttons_apply(snap.buttons);
     s_input_prev_buttons = snap.buttons;
 
-    /* 2. Coalesced motion.  If the paint pump already applied this delta
-     * visually, post MOVE at the current position and skip a second integrate. */
     if (snap.present && (rdx != 0 || rdy != 0)) {
         if (s_ptr_followed) {
             s_ptr_followed = 0;
@@ -1985,9 +1780,6 @@ static void ui_plane_entry(VW exinf)
     ext_tsk();
 }
 
-/* ═══════════════════════════════════════════════════════════════════
- * Platform Query & RTOS Services
- * ═══════════════════════════════════════════════════════════════════ */
 void btron_core_banner(void) {
     uint64_t midr = 0;
     __asm__ volatile("mrs %0, midr_el1" : "=r"(midr));
@@ -2140,10 +1932,6 @@ void btron_core_print_ver(ShellOutputFn out_fn, void *user_data, const char *arg
     }
 }
 
-/* ═══════════════════════════════════════════════════════════════════
- * Kernel Main Entry Point
- * ═══════════════════════════════════════════════════════════════════ */
-
 static int dma_framebuffer_selftest(volatile uint32_t *gpu_fb) {
     if (!gpu_fb || g_mmio_base != 0xFE000000UL) return 0;
 
@@ -2192,18 +1980,12 @@ void btron_main(void) {
     fb_log_enable((volatile uint32_t *)gpu_fb);
     s_dma_fb_selftest_passed = dma_framebuffer_selftest((volatile uint32_t *)gpu_fb);
 
-    /* Visual confirmation: immediately paint vivid electric blue alive bar across top */
     if (gpu_fb) {
         for (int i = 0; i < BTRON_SCREEN_W * 12; i++) {
             gpu_fb[i] = 0xFF00B0FFu;
         }
     }
 
-    /* Boot console budget: 768px / 16px glyphs = 48 rows, 1024px / 8px = 128
-     * columns.  Everything above the shell prompt has to fit there, so each
-     * subsystem gets one row and a line stays open (no newline) while its
-     * bring-up runs -- a hang then leaves a half-row on the screen, which
-     * localises it for free. */
     fb_log(g_mmio_base == 0xFE000000UL
            ? "[BOOT] BTRON3 Pi 400  T-Kernel 2.0  BCM2711 Cortex-A72 AArch64\n"
            : "[BOOT] BTRON3 Pi 3B   T-Kernel 2.0  BCM2837 Cortex-A53 AArch64\n");
@@ -2211,63 +1993,28 @@ void btron_main(void) {
     fb_log(s_dma_fb_selftest_passed ? "[DMA] framebuffer coherency: PASS\n"
                                     : "[DMA] framebuffer coherency: FAIL (DMA stays disabled)\n");
 
-    /* Turn on the MMU and both caches.  Until this point the kernel has run
-     * with SCTLR M=C=I=0, i.e. every RAM access went to DRAM at ~100 MB/s and
-     * every byte loop ran ~30x below the core's rate.  Two regions must not be
-     * cached once that changes: the attr2 window that holds the xHCI rings,
-     * DMA control blocks and every mailbox buffer, and the scanout framebuffer
-     * the VideoCore just allocated at an address it chose (see
-     * arm64_mem.h), which is passed in here rather than assumed.  Placed after
-     * the framebuffer and DMA self-test have finished their mailbox
-     * transactions, before PCIe/USB bring-up.  The markers bracket the call so
-     * a console photo localises a hang either way.
-     *
-     * arm64_mmu_init() invalidates the I-cache but not the D-cache by set/way
-     * (the AArch64 encoding has no all-lines D invalidation the assembler
-     * accepts, and a hand-rolled CCSIDR walk is a worse failure mode than the
-     * hazard it avoids).  So stamp one word in each of .bss, the stack and the
-     * bump heap while caches are off and read them back afterwards: a surviving
-     * stale line shows up as a mismatch here, on the console, in this boot. */
     static volatile uint32_t s_bss_stamp;
     volatile uint32_t stack_stamp = 0x57A7F00Du;
     s_bss_stamp = 0xB05F11D5u;
     const uint32_t heap_stamp = *(volatile uint32_t *)HEAP_BASE;
 
-    /* The console font is drawn into the framebuffer with fb_log() below, so
-     * map a span wide enough for the double scanout page that
-     * mailbox_set_virtual_offset() can select. */
     uint32_t fb_span = (uint32_t)BTRON_SCREEN_W * BTRON_SCREEN_H * 4u * 2u;
     if (g_pi_fb_size > fb_span) fb_span = g_pi_fb_size;
 
     fb_log("[MMU] enabling");
     arm64_mmu_init((uintptr_t)gpu_fb, fb_span);
 
-    /* Read the pre-enable stamps back before overwriting them: a D-cache line
-     * that survived M=1 shows up as a mismatch here. */
     const int mmu_read_ok = (s_bss_stamp == 0xB05F11D5u) &&
                             (stack_stamp == 0x57A7F00Du) &&
                             (*(volatile uint32_t *)HEAP_BASE == heap_stamp);
 
-    /* Then prove a store lands.  QEMU is what caught the need for this: a
-     * descriptor whose shareability field overlaps AP[2:1] makes every RAM
-     * block read-only, so every load still works, the next push faults, the
-     * vector table's fault-skip handler steps over the store, and a check that
-     * only reads reports success.  The heap word is 1MB into the bump heap --
-     * past anything allocated so far, and in a different 2MB block than .bss
-     * and the stack, which both sit in the first. */
     volatile uint32_t * const heap_probe = (volatile uint32_t *)(HEAP_BASE + 0x100000UL);
     s_bss_stamp = 0x67E11E71u;
     *heap_probe = 0x67E11E71u;
 
     const int mmu_store_ok = (s_bss_stamp == 0x67E11E71u) && (*heap_probe == 0x67E11E71u);
     const int mmu_integrity_ok = mmu_read_ok && mmu_store_ok;
-    /* Completes the row "[MMU] enabling" opened.  Read the installed tables
-     * back and print the attribute each region actually got, so the descriptor
-     * encoding is verified on the device instead of on the screen of the person
-     * who wrote it.  Expected: bss=1 heap=1 dma=2 mmio=0 fb=2 layout=1 -- fb=2
-     * because the firmware puts the scanout at 0x3C000000 (960MB), inside the
-     * 1GB the L2 table covers, so its attr2 span is what the walk reaches.  (An
-     * unmapped address walks back as -1 and prints as 4294967295.) */
+
     fb_log(mmu_integrity_ok ? " on" : " INTEGRITY FAIL");
     if (!mmu_integrity_ok) {
         fb_log(" rd="); fb_log_dec((uint32_t)mmu_read_ok);
@@ -2294,9 +2041,6 @@ void btron_main(void) {
 
     /* 4. Initialize BCM2711 Hardware Device Drivers */
 
-    /* One row for all three: the open "[DRV]" prefix is the hang marker, and
-     * each driver appends its own verdict.  Failures print their code, which
-     * uart_hex32() used to send to a serial port nobody is watching. */
     fb_log("[DRV] ");
     ER sdrv_res = ScreenDrv(0, NULL);
     fb_log("ScreenDrv=");
@@ -2315,10 +2059,7 @@ void btron_main(void) {
     fb_log("\n");
 
     /* Initialize USB Subsystem */
-    /* The board revision is what picks the host controller, so print it on the
-     * same row that says which one was chosen.  The row is written before the
-     * mailbox call and completed after it, so a firmware that never answers
-     * leaves this open as the hang marker. */
+
     fb_log("[USB] probing host controllers, board rev=");
     if (g_mmio_base == 0xFE000000UL) {
         extern uint32_t bcm283x_get_board_revision(void);
@@ -2326,20 +2067,11 @@ void btron_main(void) {
         fb_log_hex32(board_rev);
         fb_log("\n");
 
-        /* QEMU raspi4b identifies as 0xB03111 or 0xB03115 without PCIe hardware.
-         * Real physical hardware (Pi 400 0xC03130/1, Pi 4B 0xC0311x) has Broadcom PCIe + VL805.
-         *
-         * If board_rev == 0, the mailbox returned no data (possible timing issue or
-         * firmware not responding yet). Treat 0 as physical hardware — QEMU always returns
-         * a valid non-zero revision code.
-         */
         bool is_qemu = (board_rev != 0) && (
             ((board_rev & 0x00F00000u) == 0x00B00000u) ||
             (board_rev == 0x00B03115u) || (board_rev == 0x00B03111u));
         if (!is_qemu) {
-            /* No row narrates this: the [PCIE] and [XHCI] rows it triggers say
-             * the same thing with the timings, and each of their failure paths
-             * already prints its own verdict. */
+
             if (bcm2711_pcie_init() == 0) {
                 uintptr_t vl805_mmio = bcm2711_pcie_get_vl805_mmio();
                 if (vl805_mmio) {
@@ -2357,9 +2089,6 @@ void btron_main(void) {
             dwc2_init();
         }
 
-        /* Arm the ASYNC.txt 1 kHz IRQ input plane — only after the xHCI
-         * host controller is fully enumerated, so the ISR never observes
-         * half-initialized rings. */
         if (g_use_xhci) {
             extern int arm64_irq_init(uint32_t hz);
             extern void arm64_irq_disable(void);
@@ -2367,12 +2096,7 @@ void btron_main(void) {
             g_arm64_timer_hook = rpi_timer_tick;
             int irq_ret = arm64_irq_init(1000);
             if (irq_ret == 0) {
-                /* Confirm ticks actually arrive before trusting the IRQ plane.
-                 * Arming s_async_irq_active gates the cooperative xHCI drain
-                 * off everywhere, so if the timer/GIC never delivers (an EL or
-                 * firmware variant we did not anticipate) input would be dead.
-                 * Poll for up to 50 ms; if s_system_ticks never advances, tear
-                 * the timer down and keep the cooperative path. */
+
                 uint32_t tick0 = s_system_ticks;
                 uint32_t t_start = *(volatile uint32_t *)(TIMER_BASE + 0x04);
                 int confirmed = 0;
@@ -2384,12 +2108,7 @@ void btron_main(void) {
                     s_async_irq_active = 1;
                     fb_log("[IRQ] tick confirmed -> 1 kHz ASYNC input plane armed\n");
                 } else {
-                    /* No real tick: say whether the CPU ever took an interrupt
-                     * (entries/hits) rather than re-dumping the GIC, whose
-                     * per-config pending and HPPIR readings arm64_irq_init()
-                     * already printed on its probe rows.  hits=0 with
-                     * selftest=1 is a timer fault; entries=0 is the vector
-                     * path. */
+
                     typedef struct {
                         uint32_t el, timer_intid, dispatch_hits, stub_entries;
                         uint32_t selftest_seen;
@@ -2434,9 +2153,7 @@ void btron_main(void) {
     v3d_init();
 
     /* 6. Stage 1 Interactive Terminal Shell on GPU Framebuffer */
-    /* This is the part of the log that stays on screen under the prompt, so it
-     * is the one place decoration costs visible rows: four instead of the
-     * boxed ten. */
+
     fb_log("[CORE] B-System / BTRON3 3.20  Raspberry Pi 400 / Pi 4B  [BCM2711 Cortex-A72 AArch64]\n");
     fb_log("[CORE] Cleanroom TRON kernel, Stage 1 terminal console.  Input: built-in USB keyboard / UART\n");
     fb_log("[CORE] Commands: help, mem, ver, clear, gui, startx, desktop, reboot\n");
@@ -2476,9 +2193,6 @@ void btron_main(void) {
             autoboot_secs = 0;
         }
 
-        /* Brief memory barrier pause — keeps the polling rate high without
-         * burning excessive CPU.  Shorter than the old 200-nop spin so
-         * keyboard events are captured with <10 µs latency. */
         __asm__ volatile("dsb sy" : : : "memory");
     }
 }

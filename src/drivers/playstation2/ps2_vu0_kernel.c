@@ -1,11 +1,3 @@
-/*
- * src/drivers/ps2/ps2_vu0_kernel.c — VU0 SIMD Procedural Geometry Kernel
- *
- * Implements Layer 3 (L3) of the Clean-Room OpenGL Architecture.
- *
- * Copyright 2026 Synrc Research Center. MIT License.
- */
-
 #include "ps2_vu0_kernel.h"
 #include <math.h>
 #include <string.h>
@@ -63,7 +55,6 @@ void ps2_vu0_ribbon_lattice_batch(float phase, float amplitude, float frequency,
             const float u = (float)c / (float)(cols > 1 ? cols - 1 : 1);
             const float x = (u - 0.5f) * 2.0f;
 
-            /* Sinusoidal floating ribbon wave equation */
             const float wave = sinf(u * frequency * 6.283185f + phase) *
                                cosf(v * frequency * 3.141592f + phase * 0.5f);
             const float z = wave * amplitude;
@@ -245,9 +236,7 @@ void ps2_vu0_transform_batch(const float mvp[16],
     if (!mvp || !in || !out || n == 0) return;
 
 #if defined(__r5900__)
-    /* VU0 macro mode: one vec4 × column-major 4×4 per iteration.
-     * vf1 = vertex, vf5..vf8 = MVP columns, vf2 = result.  MVP is copied
-     * into an aligned quad so lqc2 cannot take an address exception. */
+
     {
         vu0_vec4_t cols[4];
         memcpy(cols, mvp, sizeof(cols));
@@ -280,4 +269,3 @@ void ps2_vu0_transform_batch(const float mvp[16],
     }
 #endif
 }
-

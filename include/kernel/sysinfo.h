@@ -1,49 +1,5 @@
-/*
- *----------------------------------------------------------------------
- *    T-Kernel 2.0 Software Package
- *
- *    Copyright 2011 by Ken Sakamura.
- *    This software is distributed under the latest version of T-License 2.x.
- *----------------------------------------------------------------------
- *
- *    Released by T-Engine Forum(http://www.t-engine.org/) at 2011/05/17.
- *    Modified by TRON Forum(http://www.tron.org/) at 2015/06/01.
- *
- *----------------------------------------------------------------------
- */
-
-/*
- *	@(#)sysinfo.h (sys)
- *
- *	System shared information
- */
-
 #ifndef __SYS_SYSINFO_H__
 #define __SYS_SYSINFO_H__
-
-/*
- *----------------------------------------------------------------------
- *    T-Kernel 2.0 Software Package
- *
- *    Copyright 2011 by Ken Sakamura.
- *    This software is distributed under the latest version of T-License 2.x.
- *----------------------------------------------------------------------
- *
- *    Released by T-Engine Forum(http://www.t-engine.org/) at 2011/05/17.
- *    Modified by TRON Forum(http://www.tron.org/) at 2015/06/01.
- *
- *----------------------------------------------------------------------
- *
- *    Modified by T.Yokobayashi since 2015/11/25.
- *
- *----------------------------------------------------------------------
- */
-
-/*
- *	@(#)sysinfo_common.h (sys) 2019/05/31
- *
- *	System shared information
- */
 
 #ifndef __SYS_SYSINFO_COMMON_H__
 #define __SYS_SYSINFO_COMMON_H__
@@ -57,9 +13,6 @@ extern "C" {
 
 #ifndef _in_asm_source_
 
-/*
- * Boot mode/Operation mode
- */
 typedef union {
 	struct {
 		UW	debug:1;	/* When in debug mode 1 */
@@ -75,9 +28,6 @@ typedef union {
 #define BM_FSRCV	0x00000002U	/* Disk repair mode */
 #define BM_BASIC	0x00004000U	/* Basic operation mode */
 
-/*
- * System shared information
- */
 typedef struct {
 	void		*ramtop;	/* RAM free space top */
 	void		*ramend;	/* RAM free space end */
@@ -91,9 +41,6 @@ typedef struct {
 	VW		rsv[6];		/* Reserved (always 0) */
 } SysCommonInfo;
 
-/*
- * System common area
- */
 #define N_INTVEC	256
 typedef struct {
 	FP		intvec[N_INTVEC];	/* EIT vector */
@@ -109,9 +56,6 @@ typedef struct {
 #define TASKINDP	(0x10004400 + 4*4)	/* Task independent flag */
 #define TASKMODE	(0x10004400 + 5*4)	/* Task mode flag */
 
-/*
- * Vector table address
- */
 #define EIT_VECTBL	0x10004000	/* Vector table top */
 
 #define EITVEC(n)	( EIT_VECTBL + (n) * 4 )
@@ -130,15 +74,6 @@ typedef struct {
 }
 #endif
 #endif /* __SYS_SYSINFO_DEPEND_H__ */
-
-
-/*----------------------------------------------------------------------
-#|History of "sysinfo_depend.h"
-#|======================
-#|* 2016/04/14	It's copied from "../tef_em1d/" and it's modified.
-#|
-*/
-
 
 #endif /* __SYS_SYSINFO_COMMON_H__ */
 #endif /* __SYS_SYSINFO_H__ */

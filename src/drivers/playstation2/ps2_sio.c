@@ -1,14 +1,5 @@
-/*
- * ps2_sio.c — Sony PlayStation 2 Cleanroom Debug Serial / Console Output
- *
- * Implements SIO / BIOS syscall output to the PCSX2 console log and hardware UART.
- *
- * Copyright 2026 Synrc Research Center. MIT License.
- */
-
 #include "ps2_sio.h"
 
-/* Emotion Engine SIO0 Hardware Registers */
 #define SIO_LCR     (*(volatile uint32_t *)0x1000F100)
 #define SIO_LSR     (*(volatile uint32_t *)0x1000F110)
 #define SIO_IER     (*(volatile uint32_t *)0x1000F120)
@@ -20,7 +11,7 @@
 
 void ps2_sio_init(void)
 {
-    /* Configure SIO0 for 115200 8N1 (CPU clock = 294.912 MHz) */
+
     SIO_LCR = (1 << 5); /* LCR_SCS_VAL */
     SIO_IER = 0;        /* Disable SIO interrupts */
     SIO_FCR = 0x07;     /* Reset TX/RX FIFOs */

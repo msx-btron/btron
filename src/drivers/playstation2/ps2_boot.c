@@ -1,11 +1,3 @@
-/*
- * ps2_boot.c — PlayStation 2 Cleanroom Boot Telemetry & Diagnostics
- *
- * Implements hardware bring-up logging and ASYNC plane calibration reports.
- *
- * Copyright 2026 Synrc Research Center. MIT License.
- */
-
 #include "ps2_boot.h"
 #include "ps2_console.h"
 #include "ps2_irq.h"
@@ -152,4 +144,3 @@ void ps2_log_async_calibration(void)
                     (unsigned int)ps2_irq_overruns());
     }
 }
-

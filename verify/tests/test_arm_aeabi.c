@@ -33,10 +33,10 @@
 #include <math.h>
 #include <float.h>
 
-/* The runtime's source, not a link against it: the helpers are file-static, and on
- * a host the __aeabi_* names would otherwise be resolved by compiler-rt, which
- * would grade its own code instead of ours. */
-#include "../../src/kernel/libaeabi.c"
+/* The runtime's source, not a link against it: on a host the __aeabi_* names
+ * would otherwise be resolved by compiler-rt, which would grade its own code
+ * instead of ours. */
+#include "../../src/rt/common/scalar/aeabi.c"
 
 static int s_checks;
 static int s_failures;

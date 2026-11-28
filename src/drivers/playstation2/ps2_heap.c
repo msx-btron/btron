@@ -1,12 +1,3 @@
-/*
- * ps2_heap.c - PlayStation 2 Cleanroom Kernel Heap Allocator
- *
- * Implements a first-fit RDRAM allocator with block coalescing, reentrant tolerance,
- * and memory owner telemetry for B-System on PS2.
- *
- * Copyright 2026 Synrc Research Center. MIT License.
- */
-
 #include "ps2_heap.h"
 #include <rt/libstr.h>
 
@@ -101,8 +92,7 @@ void ps2_heap_holders(const char *why)
             ras[hit] = b->ra; tot[hit] = 0; cnt[hit] = 0; big[hit] = 0;
         }
         if (hit < 0) {
-            /* Keep the largest sites: first-seen order hid gl_image_alloc
-             * (1878 kB of 256 kB miptex planes past the old 24 slots). */
+
             worst = 0;
             for (i = 1; i < n; i++) if (tot[i] < tot[worst]) worst = i;
             if (b->size > tot[worst]) {
@@ -201,7 +191,7 @@ static void* ps2_heap_take(size_t size, const void *ra)
             s_oom_rpt = 1;
         s_heap_oom_site = site;
         s_heap_oom_size = size;
-        /* A failed rsz_wnd used to log this every compositor pass (~17 ms). */
+
         if (s_oom_rpt <= 2u || (s_oom_rpt & 15u) == 0u)
             ps2_kprintf("[HEAP] out of memory asking %u kB from 0x%x: used=%u kB in %u kB, largest free hole %u kB\n",
                     (unsigned int)(size / 1024u), site,
@@ -306,8 +296,7 @@ void *Irealloc(void *ptr, size_t size)
     size = (size + PS2_HEAP_ALIGN - 1u) & ~(size_t)(PS2_HEAP_ALIGN - 1u);
     if (size <= old)
         return ptr;
-    /* Eat the next free block when it is large enough so a GDEV/zbuf
-     * grow does not need old+new contiguous at once. */
+
     if (b->next && !b->next->used) {
         size_t room = old + PS2_HEAP_HDR + b->next->size;
         if (room >= size) {

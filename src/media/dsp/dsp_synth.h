@@ -14,10 +14,6 @@
 #include <stddef.h>
 #include <stdbool.h>
 
-extern int isnanf(float x);
-extern float fmaxf(float x, float y);
-extern float fminf(float x, float y);
-
 /* Moved unchanged from lilcu64_synth.c so the desk and the demo share one body. */
 static inline float master_soft_clamp(float x)
 {

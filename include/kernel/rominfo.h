@@ -1,49 +1,5 @@
-/*
- *----------------------------------------------------------------------
- *    T-Kernel 2.0 Software Package
- *
- *    Copyright 2011 by Ken Sakamura.
- *    This software is distributed under the latest version of T-License 2.x.
- *----------------------------------------------------------------------
- *
- *    Released by T-Engine Forum(http://www.t-engine.org/) at 2011/05/17.
- *    Modified by TRON Forum(http://www.tron.org/) at 2015/06/01.
- *
- *----------------------------------------------------------------------
- */
-
-/*
- *	@(#)rominfo.h (sys)
- *
- *	ROM information
- */
-
 #ifndef __SYS_ROMINFO_H__
 #define __SYS_ROMINFO_H__
-
-/*
- *----------------------------------------------------------------------
- *    T-Kernel 2.0 Software Package
- *
- *    Copyright 2011 by Ken Sakamura.
- *    This software is distributed under the latest version of T-License 2.x.
- *----------------------------------------------------------------------
- *
- *    Released by T-Engine Forum(http://www.t-engine.org/) at 2011/05/17.
- *    Modified by TRON Forum(http://www.tron.org/) at 2015/06/01.
- *
- *----------------------------------------------------------------------
- *
- *    Modified by T.Yokobayashi since 2015/11/25.
- *
- *----------------------------------------------------------------------
- */
-
-/*
- *	@(#)rominfo_common.h (sys) 2019/05/31
- *
- *	ROM information
- */
 
 #ifndef __SYS_ROMINFO_COMMON_H__
 #define __SYS_ROMINFO_COMMON_H__
@@ -55,9 +11,6 @@
 extern "C" {
 #endif
 
-/*
- * ROM information
- */
 typedef struct {
 	FP	kernel;		/* Kernel startup address */
 	UB	*sysconf;	/* SYSCONF top */
@@ -76,7 +29,6 @@ typedef struct {
 /* Start address of ROMInfo */
 #define ROMInfo	( (RomInfo*)0x00004000 )
 
-
 /* common tag in DEVCONF[] --> config/src/sysdepend/<TARGET>/DEVCONF */
 #define DCTAG_DEBUGMODE	((UB*)"DEBUGMODE")	/* Debug mode (1:debug, 0:normal) */
 
@@ -89,7 +41,6 @@ typedef struct {
 #define SCTAG_SPECVER	((UB*)"SpecVer")	/* Specification Version */
 #define SCTAG_PRODUCTVER ((UB*)"ProductVer")	/* Product Version */
 #define SCTAG_PRODUCTNO	((UB*)"ProductNo")	/* Product Number [0]-[3] */
-
 
 /* T-Kernel/OS */
 #define SCTAG_TMAXTSKID	((UB*)"TMaxTskId")	/* Maximum task ID */
@@ -111,7 +62,6 @@ typedef struct {
 #define SCTAG_TSVCLIMIT	((UB*)"TSVCLimit")	/* SVC protection level */
 #define SCTAG_TTIMPERIOD ((UB*)"TTimPeriod")	/* Timer interval (msec) */
 
-
 /* T-Kernel/SM */				/* Maximum number of ... */
 #define SCTAG_TMAXREGDEV ((UB*)"TMaxRegDev")	/* devices registration */
 #define SCTAG_TMAXOPNDEV ((UB*)"TMaxOpnDev")	/* devices open */
@@ -121,7 +71,6 @@ typedef struct {
 						/* buffer size (byte), */
 						/* Maximum length of message (byte) */
 
-
 /* Task Event(1-8) */				/* Message management */
 #define SCTAG_TEV_MSGEVT ((UB*)"TEV_MsgEvt")	/* Receive message */
 #define SCTAG_TEV_MSGBRK ((UB*)"TEV_MsgBrk")	/* Release of an message waiting state */
@@ -129,10 +78,8 @@ typedef struct {
 #define SCTAG_TEV_GDI	 ((UB*)"TEV_GDI")	/* GDI interface */
 #define SCTAG_TEV_FFLOCK ((UB*)"TEV_FFLock")	/* Release of an FIFO lock waiting state */
 
-
 /* Segment manager */
 #define SCTAG_REALMEMEND ((UB*)"RealMemEnd")	/* RAM bottom address (logical address) */
-
 
 /* Stack Size for ARM */
 #define SCTAG_ABTSTKSZ	((UB*)"AbtStkSz")	/* Abort(MMU) */
@@ -140,21 +87,10 @@ typedef struct {
 #define SCTAG_IRQSTKSZ	((UB*)"IrqStkSz")	/* IRQ interrupt */
 #define SCTAG_FIQSTKSZ	((UB*)"FiqStkSz")	/* FIQ interrupt */
 
-
 #ifdef __cplusplus
 }
 #endif
 #endif /* __SYS_ROMINFO_DEPEND_H__ */
-
-
-/*----------------------------------------------------------------------
-#|History of "rominfo_depend.h"
-#|======================
-#|* 2016/04/14	It's copied from "../tef_em1d/" and it's modified.
-#|* 2016/08/18	ROMINFOは0x4000番地配置に変更
-#|
-*/
-
 
 #endif /* __SYS_ROMINFO_COMMON_H__ */
 #endif /* __SYS_ROMINFO_H__ */

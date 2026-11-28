@@ -1,8 +1,3 @@
-/*
- * B-System (BTRON 3.20) Desktop Compositor: desktop.c
- * Pure Specification-based implementation of Sakamura BTRON / BTRON3 Architecture.
- */
-
 #include <btron/desktop.h>
 #include <btron/dp.h>
 #include <btron/troncode.h>
@@ -69,7 +64,6 @@ ER init_desktop_vram(H width, H height, COLOR *vram_ptr) {
     return E_OK;
 }
 
-
 static void get_desktop_icon_layout(int idx, int *out_dim, RECT *out_plate, int *out_icon_x, int *out_icon_y, int *out_lbl_x, int *out_lbl_y, RECT *out_hit) {
     BTRON_ICON_SIZE sz = appearance_get_icon_size();
     if (sz == BTRON_ICON_SIZE_64) {
@@ -125,17 +119,6 @@ static void get_desktop_icon_layout(int idx, int *out_dim, RECT *out_plate, int 
     }
 }
 
-/* The capacity is the largest screen in the tree, so a 1024x768 device fills the
- * array exactly and an 800x600 one leaves the tail unused.
- *
- * This used to be a pair of literals -- `dev->width == 1024 && dev->height == 768`
- * -- which meant the cache could only ever latch on a 1024x768 canvas.  On the
- * PS2's 800x600 it never did, so every banded present fell through to the
- * procedural rebuild below: a whole-canvas fill, some fifteen thousand grid dots
- * and five scaled LZW icon decodes, once per band.  Keying by the device instead
- * of by one resolution is what makes the rect path a rect path there.  The array
- * below is sized by this macro rather than by a second copy of the same literal, so
- * the capacity the code checks is the memory the code has. */
 #if defined(__STDC_HOSTED__) && __STDC_HOSTED__ == 1
 #  define BTRON_BG_CAP_PX (1024u * 768u)
 #else
@@ -166,12 +149,6 @@ BOOL desktop_get_icons_visible(void) {
     return s_desktop_icons_visible;
 }
 
-/* What the cached plates depend on: the canvas they were painted into, and the
- * icon size `get_desktop_icon_layout()` was reading while painting them.  The
- * second is why the applet does not have to tell this module that the setting
- * changed -- the cache notices the same getter the art does, so the dependency
- * lives in one place and a settings applet that links without desktop.c still
- * builds. */
 static BOOL bg_cache_holds(const GDEV *dev)
 {
     return s_bg_cached && dev->width == s_bg_w && dev->height == s_bg_h &&
@@ -184,7 +161,7 @@ void render_desktop_background(GDEV *dev) {
     if (!dev) return;
 
     if (bg_cache_holds(dev)) {
-        /* Instant restore from cached buffer — 0.3 ms instead of 35 ms of LZW decodes */
+
         const uint32_t n = (uint32_t)dev->width * (uint32_t)dev->height;
         for (uint32_t i = 0; i < n; i++) {
             dev->pixels[i] = s_cached_bg[i];
@@ -253,10 +230,7 @@ void render_desktop_background_rect(GDEV *dev, const RECT *damage) {
     uint32_t t0 = btron_render_perf_us();
 
     if (!bg_cache_holds(dev)) {
-        /* The procedural rebuild: teal fill, dot grid and five LZW icon
-         * decodes.  Nothing in the tree invalidates the cache, so a non-zero
-         * count here means the cache is not latching and the rect path is not
-         * the one running. */
+
         g_render_stats.bg_full_calls++;
         render_desktop_background(dev);
         btron_render_stat_worst(&g_render_stats.bg_us, &g_render_stats.bg_worst_px,
@@ -277,9 +251,7 @@ void render_desktop_background_rect(GDEV *dev, const RECT *damage) {
         const COLOR *src = &s_cached_bg[y * dev->width + x0];
         btron_row_blit(dst, src, (size_t)width * sizeof(COLOR));
     }
-    /* Paired with the pixel count so the band can print a byte rate: this
-     * writes cacheable RAM, so anything near the framebuffer's rate means the
-     * cache is not doing its job. */
+
     btron_render_stat_worst(&g_render_stats.bg_us, &g_render_stats.bg_worst_px,
                             btron_render_perf_us() - t0,
                             (uint32_t)width * (uint32_t)(y1 - y0));
@@ -295,13 +267,11 @@ BOOL desktop_handle_click(H x, H y) {
         get_desktop_icon_layout(i, NULL, NULL, NULL, NULL, NULL, NULL, &hit);
         if (x >= hit.left && x <= hit.right && y >= hit.top && y <= hit.bottom) {
             if (s_desktop_icons[i].action) {
-                /* The icon plate sits under whatever the action opens, and the
-                 * action may create a window without invalidating it itself. */
+
                 RECT plate;
                 get_desktop_icon_layout(i, NULL, &plate, NULL, NULL, NULL, NULL, NULL);
                 wnd_inval_damage_rect(&plate);
-                /* The whole canvas, not a literal one: an icon opens a window, and
-                 * restacking is not something a band can be trusted to catch. */
+
                 const GDEV *scr = wnd_mgr_get_screen();
                 if (scr) {
                     RECT whole = { 0, 0, scr->width, scr->height };
@@ -321,7 +291,6 @@ void render_system_panel(GDEV *dev) {
     if (!dev) return;
     global_menu_render_bar(dev);
 }
-
 
 #include <btron/tip.h>
 #include <btron/apps.h>
@@ -385,17 +354,6 @@ void draw_baremetal_mouse_cursor(GDEV *screen, H mx, H my, H w, H h) {
 void redraw_baremetal_desktop(GDEV *screen, H w, H h) {
     if (!screen) return;
 
-    /* The whole-canvas composite runs the same stages the damage composite does, and
-     * from here on it reports them the same way.  It used to report nothing at all,
-     * which left this path's own desktop art visible only as the residue between a
-     * present's `render=` and its window columns.
-     *
-     * `render_desktop_background_rect()` with the full canvas is the identical restore
-     * -- it clamps to the device and blits every row -- and it is the one that owns the
-     * cache, so a whole-canvas miss now increments `bfn` instead of hiding in that
-     * residue.  The pixels cannot differ: on a miss this calls the same procedural
-     * builder the old line called directly, and on a hit both restore all of
-     * `s_cached_bg`. */
     RECT full = { 0, 0, w, h };
     uint32_t t_all = btron_render_perf_us(), t_mark;
 
@@ -416,9 +374,6 @@ void redraw_baremetal_desktop(GDEV *screen, H w, H h) {
     fill_rec(screen, &gold_bar, COLOR_GOLD);
     btron_render_stat_max(&g_render_stats.panel_us, btron_render_perf_us() - t_mark);
 
-    /* The panel is desktop chrome drawn over every window, so a window the GS
-     * draws (doc/txt/PS2.txt, increment 5c) would bury it: the stream is what reaches VRAM last.
-     * Registering the rect is what makes the present put it back. */
     const RECT panel_rows = { 0, 0, w, 28 };
     wnd_gl_cover_add(&panel_rows);
     btron_render_stat_max(&g_render_stats.comp_us, btron_render_perf_us() - t_all);
@@ -452,9 +407,6 @@ static void redraw_baremetal_desktop_mode(GDEV *screen, const RECT *damage, BOOL
     if (d.bottom > screen->height) d.bottom = screen->height;
     if (d.right <= d.left || d.bottom <= d.top) return;
 
-    /* The composite's own stage split for the on-device profile; the window
-     * stages (decoration / paint / client blit) are timed inside
-     * redraw_all_windows_clip(), which this drives. */
     uint32_t t_all = btron_render_perf_us();
     uint32_t t_mark;
     render_desktop_background_rect(screen, &d);
@@ -486,12 +438,6 @@ void redraw_baremetal_desktop_rect(GDEV *screen, const RECT *damage) {
     redraw_baremetal_desktop_mode(screen, damage, TRUE);
 }
 
-/* Damage composite that re-runs the paint callback of every intersecting window whose
- * client image is stale.  Required whenever a client GDEV itself changed (resize
- * re-opens it, so its contents are gone); the blit-only variant would copy
- * stale/off-size pixels.  Windows whose image is valid are blitted by this pass too,
- * which is the point: one app's invalidation used to re-render every other window in
- * the band on every frame. */
 void redraw_baremetal_desktop_rect_paint(GDEV *screen, const RECT *damage) {
     redraw_baremetal_desktop_mode(screen, damage, FALSE);
 }
@@ -532,19 +478,12 @@ void draw_btron_pattern(uint32_t *fb, uint32_t w, uint32_t h) {
     init_baremetal_desktop(fb, w, h);
 }
 
-
 /* End baremetal desktop block */
 
 BTRON_DESKTOP* get_btron_desktop(void) {
     return &g_desktop;
 }
 
-/* init_baremetal_desktop() builds the screen GDEV but, unlike init_desktop(), it
- * leaves BTRON_DESKTOP zeroed -- so an app that asks the desktop how big it is gets
- * 0x0 and falls back to its own hardcoded size.  On an 800x600 target that fallback
- * is a 960x600 window: wider than the screen, and 2 MB of surface and depth plane
- * for a 1.6 MB client.  A bare-metal port that wants its apps sized from the real
- * desktop says so here. */
 void btron_desktop_note_size(H width, H height) {
     g_desktop.width = width;
     g_desktop.height = height;

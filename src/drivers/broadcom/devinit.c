@@ -1,27 +1,3 @@
-/*
- *----------------------------------------------------------------------
- *    T-Kernel 2.0 Software Package
- *
- *    Copyright 2011 by Ken Sakamura.
- *    This software is distributed under the latest version of T-License 2.x.
- *----------------------------------------------------------------------
- *
- *    Released by T-Engine Forum(http://www.t-engine.org/) at 2011/05/17.
- *    Modified by T-Engine Forum at 2014/09/10.
- *    Modified by TRON Forum(http://www.tron.org/) at 2015/06/01.
- *
- *----------------------------------------------------------------------
- *
- *    Modified by T.Yokobayashi at 2016/07/21.
- *
- *----------------------------------------------------------------------
- */
-
-/*
- *	@(#)devinit.c (BCM283x) 2016/07/21
- *	Device-Dependent Initialization
- */
-
 #include "sysinit.h"
 #include "kernel.h"
 #include <kernel/syslib.h>
@@ -32,23 +8,10 @@
 #include <drivers/broadcom/devconf.h>
 #include <rt/libstr.h>
 
-/*
- * Display the progress of start processing
- *	0x10 - 0x1F : Initialization (before kernel starts)
- *	0x20 - 0x2F : Kernel start processing
- *	0x30 - 0x3F : Start processing (after kernel starts)
- */
 EXPORT void DispProgress( W n )
 {
 }
 
-/* ------------------------------------------------------------------------ */
-
-/*
- * Initialization at ROM startup
- *	This function is called before 'main()'.
- *	(same as 'SBOOT' for disk boot)
- */
 EXPORT ER ROM_startup( void )
 {
 	INT	val[L_DEVCONF_VAL];
@@ -68,9 +31,6 @@ EXPORT ER ROM_startup( void )
 	return E_OK;
 }
 
-/*
- * Set stack by exception mode
- */
 LOCAL void setExcStack( UW mode, UW stack )
 {
 #if defined(__arm__) && !defined(__aarch64__)
@@ -83,9 +43,6 @@ LOCAL void setExcStack( UW mode, UW stack )
 #endif
 }
 
-/*
- * Initialization before T-Kernel starts
- */
 #define SYSCONF_VAL_MAX (16)
 
 EXPORT ER init_device( void )
@@ -103,7 +60,7 @@ IMPORT	UW	lowmem_top;
 
 #if 0		/* for debug */
 	tm_putstring("*** debug ***\n");
-//	tm_monitor();
+
 	while (1) {
 		int i;
 		for (i=500; i>0; i--) WaitUsec(1000);	// 0.5秒待ち
@@ -140,40 +97,16 @@ IMPORT	UW	lowmem_top;
 	return E_OK;
 }
 
-/* ------------------------------------------------------------------------ */
-/*
- * Start processing after T-Kernel starts
- *	Called from the initial task contexts.
- */
 EXPORT ER start_device( void )
 {
 	return E_OK;
 }
 
-/* ------------------------------------------------------------------------ */
-/*
- * System finalization
- *	Called just before system shutdown.
- *	Execute finalization that must be done before system shutdown.
- */
 EXPORT ER finish_device( void )
 {
 	return E_OK;
 }
 
-/* ------------------------------------------------------------------------ */
-/*
- *	Re-starting processing
- */
-
-/*
- * Re-starting processing
- *	mode = -1		Reset and re-start	(cold boot)
- *	mode = -2		Re-start		(warm boot)
- *	mode = -3		Reboot			(normal boot)
- *	mode = 0xFFhhmmss	Re-start at hh:mm:ss
- *				0 <= hh < 24, 0 <= mm,ss < 60
- */
 EXPORT ER restart_device( W mode )
 {
 	if ( mode == -1 ) {
@@ -207,11 +140,3 @@ EXPORT ER restart_device( W mode )
 
 	return E_PAR;
 }
-
-
-/* ------------------------------------------------------------------------
-#|History of "devinit.c"
-#|=====================
-#|* 2016/07/21	It's copied from "../tef_em1d/" and it's modified.
-#|
-*/

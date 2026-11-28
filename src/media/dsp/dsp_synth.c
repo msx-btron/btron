@@ -90,24 +90,6 @@ static volatile double s_tl_base = 0.0;
 #define PUMP_CHUNK_FRAMES 1024
 static int16_t s_pcm_chunk[PUMP_CHUNK_FRAMES * 2];
 
-int isnanf(float x) {
-    uint32_t bits;
-    memcpy(&bits, &x, sizeof(bits));
-    return (bits & 0x7FFFFFFFU) > 0x7F800000U;
-}
-
-float fmaxf(float x, float y) {
-    if (isnanf(x)) { return y; }
-    if (isnanf(y)) { return x; }
-    return (x > y) ? x : y;
-}
-
-float fminf(float x, float y) {
-    if (isnanf(x)) { return y; }
-    if (isnanf(y)) { return x; }
-    return (x < y) ? x : y;
-}
-
 /* ── Voice Allocation & Lifecycle ─────────────────────────────────── */
 
 static SynthVoice* alloc_voice(void) {

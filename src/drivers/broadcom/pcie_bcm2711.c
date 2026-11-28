@@ -1,11 +1,3 @@
-/*
- * B-TRON Retro OS — BCM2711 PCIe Root Complex & VL805 Driver
- * Cleanroom implementation for Raspberry Pi 400 (AArch64 / BCM2711)
- *
- * On Raspberry Pi 400, the built-in keyboard and USB ports are wired
- * to the VIA VL805 USB 3.0 (xHCI) controller behind the PCIe bridge.
- */
-
 #include <drivers/broadcom/pcie.h>
 #include <btron/arm64_mem.h>
 #include <stdint.h>
@@ -34,11 +26,6 @@ static inline void dsb(void) {
     __asm__ volatile("dsb sy" : : : "memory");
 }
 
-/* Accurate delays driven by the BCM2835 system timer (1 MHz free-running
- * counter at g_mmio_base + 0x3004).  The previous nop-loop was mis-calibrated
- * (~150 iterations per "us" is closer to 1 us than the requested value and
- * varies with CPU clock), which starved the SerDes/link-training settle times
- * the Broadcom RC actually needs and produced intermittent link failures. */
 static inline uint32_t systimer_clo(void) {
     return *(volatile uint32_t *)(g_mmio_base + 0x00003004UL);
 }
@@ -57,18 +44,6 @@ static inline uint32_t pcie_rc_read(uint32_t reg) {
 static inline void pcie_rc_write(uint32_t reg, uint32_t val) {
     mmio_write32(BCM2711_PCIE_REG_BASE + reg, val);
 }
-
-/* ─────────────────────────────────────────────────────────────────
- * PCI Configuration Space Access via BCM2711 ECAM / EXT_CFG Window
- *
- * For Bus 0 (Root Complex): Configuration registers are accessed
- * directly at offset & 0x0FFC from RC base (0xFD500000).
- *
- * For Bus > 0 (e.g. Bus 1 Device 00.0 VIA VL805):
- * 1. Write BDF to PCIE_EXT_CFG_INDEX (0x9000):
- *    Bits [27:20] = Bus, [19:15] = Device, [14:12] = Function
- * 2. Read / write data via PCIE_EXT_CFG_DATA window (0x8000 + offset)
- * ───────────────────────────────────────────────────────────────── */
 
 uint32_t pci_read_config32(uint32_t bus, uint32_t dev, uint32_t func, uint32_t offset) {
     if (bus == 0) {
@@ -101,13 +76,6 @@ void pci_write_config32(uint32_t bus, uint32_t dev, uint32_t func, uint32_t offs
     dsb();
 }
 
-/* ─────────────────────────────────────────────────────────────────
- * VideoCore Mailbox VL805 Firmware Bootstrap
- *
- * Mailbox Property Tag: 0x00030058 (RPI_FIRMWARE_NOTIFY_XHCI_RESET)
- * Device Address: 0x00100000 (Bus 1, Device 0, Function 0)
- * ───────────────────────────────────────────────────────────────── */
-
 #define MBOX_CH_PROP      8
 #define MBOX_STATUS       0x18
 #define MBOX_WRITE        0x20
@@ -115,22 +83,15 @@ void pci_write_config32(uint32_t bus, uint32_t dev, uint32_t func, uint32_t offs
 #define MBOX_FULL         0x80000000u
 #define MBOX_EMPTY        0x40000000u
 
-/* Outcomes are distinct on purpose.  The caller used to print one benign
- * sentence for "the VideoCore said no" and "we stopped listening" alike,
- * which made it impossible to tell from the boot log whether step 10 does
- * anything at all. */
 #define VL805_NOTIFY_OK        0   /* VideoCore replied 0x80000000 */
 #define VL805_NOTIFY_REJECTED  1   /* VideoCore replied with an error code */
 #define VL805_NOTIFY_TIMEOUT   2   /* no channel-8 reply was consumed */
 #define VL805_NOTIFY_SKIPPED   3
 
-/* Flip to 1 for the A/B that decides whether the notification is load-bearing
- * on this board: if xHCI still enumerates and HID still works with it skipped,
- * step 10 and its settle are dead weight and can go. */
 #define VL805_SKIP_FW_NOTIFY   0
 
 static int bcm2711_reload_vl805_firmware(uint32_t *elapsed_us) {
-    /* Use the Non-Cacheable DMA window (Attr 2) so the VideoCore sees coherent memory */
+
     volatile uint32_t *mbox_buf = (volatile uint32_t *)BTRON_NOCACHE_MBOX_PCIE;
     uintptr_t mbox_base = g_mmio_base + 0x0000B880UL;
     volatile uint32_t *status_reg = (volatile uint32_t *)(mbox_base + MBOX_STATUS);
@@ -148,11 +109,6 @@ static int bcm2711_reload_vl805_firmware(uint32_t *elapsed_us) {
     uint32_t mbox_addr = (uint32_t)BTRON_NOCACHE_MBOX_PCIE;
     dsb();
 
-    /* One deadline for the whole round-trip, in microseconds.  The previous
-     * code shared a single iteration counter between the outer wait and the
-     * inner EMPTY poll, so the effective timeout was neither value and moved
-     * with the cache state -- the same bug class that killed USB HID when the
-     * caches came on. */
     uint32_t t0 = systimer_clo();
     const uint32_t budget_us = 1000000u;
 
@@ -177,10 +133,6 @@ static int bcm2711_reload_vl805_firmware(uint32_t *elapsed_us) {
     return mbox_buf[1] == 0x80000000u ? VL805_NOTIFY_OK : VL805_NOTIFY_REJECTED;
 }
 
-/* ─────────────────────────────────────────────────────────────────
- * BCM2711 PCIe Root Complex Bring-up & VL805 Discovery
- * ───────────────────────────────────────────────────────────────── */
-
 static uintptr_t s_vl805_mmio_base = 0;
 
 uintptr_t bcm2711_pcie_get_vl805_mmio(void) {
@@ -193,27 +145,10 @@ int bcm2711_pcie_init(void) {
         return -1;
     }
 
-    /* The row stays open until the link poll below completes it, so a hang
-     * anywhere in the reset sequence leaves a half-line on the console. */
     fb_log("[PCIE] RC 0xFD500000 PERST# sequence, link ");
 
-    /* Every wait below is now a poll with a deadline, so the only way to know
-     * what the bring-up actually costs is to print what it took. */
     uint32_t t_init = systimer_clo();
 
-    /* 1. Controller Reset Sequence (Linux pcie-brcmstb.c style)
-     *
-     * RGR1_SW_INIT_1 (0x9210):
-     *   bit 1 = BRIDGE_INIT (bridge software reset)   -- resets RC logic
-     *   bit 0 = PERST#      (PCIe Fundamental Reset)  -- resets VL805 endpoint
-     *
-     * Sequence:
-     *   a) Assert both BRIDGE_INIT and PERST# simultaneously
-     *   b) Enable SERDES (clear HARD_PCIE_HARD_DEBUG bit 27 = SERDES_IDDQ)
-     *   c) De-assert BRIDGE_INIT (RC logic comes out of reset)
-     *   d) Wait for SERDES PLL lock (~100us)
-     *   e) De-assert PERST# (VL805 comes out of fundamental reset)
-     */
     uint32_t val;
 
     /* a) Assert BRIDGE_INIT (bit 1) + PERST# (bit 0) */
@@ -240,30 +175,13 @@ int bcm2711_pcie_init(void) {
     pcie_rc_write(0x9210, val);
     delay_us(100);
 
-    /* 2. Configure Inbound DMA Window (Linux pcie-brcmstb.c brcm_pcie_setup)
-     *
-     *  RC_BAR2 = 4GB inbound window: PCI 0x00000000 -> CPU RAM 0x00000000
-     *
-     *  PCIE_MISC_RC_BAR2_CONFIG_LO  (0x4034): SIZE field = 0x11 (4GB)
-     *  PCIE_MISC_RC_BAR2_CONFIG_HI  (0x4038): base high = 0
-     *  PCIE_MISC_MISC_CTRL          (0x4008): SCB0_SIZE (17<<27) + flags
-     *  PCIE_MISC_UBUS_BAR2_CONFIG_REMAP (0x40B4): ACCESS_ENABLE = 1
-     *  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-     *  THIS REGISTER ACTIVATES THE INBOUND DMA PATH ON THE UBUS FABRIC.
-     *  Without it, RC_BAR2 size is set but DMA from VL805 to ARM RAM
-     *  is DISABLED — all TRB/DCBAA reads by xHCI hardware return garbage.
-     */
     pcie_rc_write(0x4034, 0x11);   /* RC_BAR2_CONFIG_LO: 4GB (size code 17) */
     pcie_rc_write(0x4038, 0x00);   /* RC_BAR2_CONFIG_HI: PCI base addr = 0 */
-    /* SCB0_SIZE=17 (4GB) at bits[31:27], SCB_ACCESS_EN, CFG_READ_UR_MODE, RCB_MPS_MODE, RCB_64B_MODE */
+
     pcie_rc_write(0x4008, (17u << 27) | 0x2000u | 0x1000u | 0x400u | 0x80u);
     pcie_rc_write(0x402C, 0);      /* RC_BAR1: disable */
     pcie_rc_write(0x403C, 0);      /* RC_BAR3: disable */
 
-    /* CRITICAL: Enable UBUS access for the inbound BAR2 window.
-     * Ref: Linux pcie-brcmstb.c PCIE_MISC_UBUS_BAR2_CONFIG_REMAP_ACCESS_ENABLE_MASK
-     * This bit connects the inbound PCIe DMA path to the UBUS interconnect
-     * so that the VL805 can DMA-read DCBAA, Command Ring, Event Ring from RAM. */
     pcie_rc_write(0x40B4, 0x1);    /* UBUS_BAR2_CONFIG_REMAP: ACCESS_ENABLE = 1 */
     dsb();
 
@@ -275,13 +193,6 @@ int bcm2711_pcie_init(void) {
 
     /* (Controller already enabled by PERST# de-assertion above) */
 
-    /* 4. Wait for controller and link training.
-     *    PCIE_MISC_PCIE_STATUS (0x4068): bit 4 = PHYLINKUP, bit 5 = DL_ACTIVE.
-     *    PCIe tolerates the link reaching L0 up to ~100 ms after PERST#
-     *    de-assertion, so 100 ms is a ceiling we refuse to exceed, not a wait.
-     *    The previous loop slept 5 ms per attempt, so a link that locked in
-     *    1 ms still cost 5 ms.  This register is root-complex local -- polling
-     *    it puts no traffic on the link, so there is nothing to space out. */
     uint32_t t_link = systimer_clo();
     const uint32_t link_deadline = t_link + 100000u;
     for (;;) {
@@ -311,9 +222,6 @@ int bcm2711_pcie_init(void) {
     pcie_rc_write(0x043C, (0x06 << 16) | (0x04 << 8)); /* PCI_ID_VAL3 */
     dsb();
 
-    /* 7. Configure CLKREQ and L1SS in REG_PCIE_HARD_DEBUG (0x4204).
-     *    Root-complex local control bits with no settle semantics, so the
-     *    100 us that used to follow this write was pure boot cost. */
     uint32_t hd = pcie_rc_read(0x4204);
     hd |= 0x2;        /* CLKREQ_ENABLE */
     hd |= 0x00200000; /* L1SS_ENABLE */
@@ -336,17 +244,7 @@ int bcm2711_pcie_init(void) {
     uint16_t device = (uint16_t)(id_reg >> 16);
 
     if (vendor == VL805_VENDOR_ID && device == VL805_DEVICE_ID) {
-        /* 10. Tell the VideoCore that we fundamental-reset the xHCI device.
-         *
-         * This is RPI_FIRMWARE_NOTIFY_XHCI_RESET, not a firmware upload: the
-         * kernel never sends VL805 bytes, start4.elf owns the RPIBOOT load of
-         * VL805.bin.  Step 1 asserted PERST# (RGR1_SW_INIT_1 bit 0), which
-         * drops the chip's runtime firmware, and this notification is how the
-         * VideoCore knows to reload it.  Whether a Pi 400 needs that reload --
-         * an SPI EEPROM would self-load on reset -- is what the ready= figure
-         * below measures: a real reload restarts the endpoint and costs a
-         * visible settle, a chip that never lost its firmware answers as
-         * itself on the very first read. */
+
         uint32_t notify_us = 0;
         int notify = VL805_SKIP_FW_NOTIFY ? VL805_NOTIFY_SKIPPED
                                          : bcm2711_reload_vl805_firmware(&notify_us);
@@ -360,11 +258,7 @@ int bcm2711_pcie_init(void) {
         fb_log_dec(notify_us);
         fb_log("us");
         if (notify != VL805_NOTIFY_SKIPPED) {
-            /* Wait for the condition the 50 ms sleep was standing in for: the
-             * endpoint answering as itself again.  A dropped config read
-             * returns all-ones rather than hanging (CFG_READ_UR_MODE was set
-             * at step 2), and a completion timeout paces the loop by itself,
-             * so no sleep is needed.  500 ms is a ceiling, not a wait. */
+
             uint32_t t_ready = systimer_clo();
             const uint32_t ready_deadline = t_ready + 500000u;
             const uint32_t vl805_id = ((uint32_t)VL805_DEVICE_ID << 16) |
@@ -403,9 +297,6 @@ int bcm2711_pcie_init(void) {
         /* Map VL805 MMIO to CPU 64-bit address 0x600000000 */
         s_vl805_mmio_base = (uintptr_t)BCM2711_PCIE_CPU_MEM_BASE;
 
-        /* One row proves the whole path: the BAR took the value, the endpoint
-         * answers through the outbound window, and what it answers with is the
-         * xHCI CAPLENGTH/revision word the controller brings up with. */
         uint32_t test_read = *(volatile uint32_t *)s_vl805_mmio_base;
         fb_log("[PCIE] BAR0=");
         fb_log_hex32(check_bar0);

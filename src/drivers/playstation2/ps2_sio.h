@@ -1,9 +1,3 @@
-/*
- * ps2_sio.h — Sony PlayStation 2 Cleanroom Debug Serial / Console Output
- *
- * Copyright 2026 Synrc Research Center. MIT License.
- */
-
 #ifndef PS2_SIO_H
 #define PS2_SIO_H
 

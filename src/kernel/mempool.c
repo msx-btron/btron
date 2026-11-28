@@ -1,25 +1,3 @@
-/*
- *----------------------------------------------------------------------
- *    T-Kernel 2.0 Software Package
- *
- *    Copyright 2011 by Ken Sakamura.
- *    This software is distributed under the latest version of T-License 2.x.
- *----------------------------------------------------------------------
- *
- *    Released by T-Engine Forum(http://www.t-engine.org/) at 2011/05/17.
- *    Modified by T-Engine Forum at 2011/09/08.
- *    Modified by T-Engine Forum at 2012/10/24.
- *    Modified by T-Engine Forum at 2014/09/10.
- *    Modified by TRON Forum(http://www.tron.org/) at 2015/06/01.
- *
- *----------------------------------------------------------------------
- */
-
-/*
- *	mempool.c (T-Kernel/OS)
- *	Variable Size Memory Pool
- */
-
 #include "kernel.h"
 #include "task.h"
 #include "wait.h"
@@ -31,11 +9,6 @@
 
 EXPORT ID	max_mplid;	/* Maximum variable size memory pool ID */
 
-/*
- * Variable size memory pool control block
- *	'areaque' connects memory blocks in address ascending order
- *	'freeque' connects memory blocks in size increasing order
- */
 typedef struct memorypool_control_block {
 	QUEUE	wait_queue;	/* Memory pool wait queue */
 	ID	mplid;		/* Variable size memory pool ID */
@@ -54,10 +27,6 @@ LOCAL QUEUE	free_mplcb;	/* FreeQue */
 
 #define get_mplcb(id)	( &mplcb_table[INDEX_MPL(id)] )
 
-
-/*
- * Initialization of variable size memory pool control block
- */
 EXPORT ER memorypool_initialize( void )
 {
 	MPLCB	*mplcb, *end;
@@ -86,29 +55,12 @@ EXPORT ER memorypool_initialize( void )
 	return E_OK;
 }
 
-/* ------------------------------------------------------------------------ */
-
-/*
- * Minimum unit of subdivision
- *	The lower 3 bits of the address is always 0
- *	because memory is allocated by ROUNDSZ.
- *	AreaQue uses the lowest bits for flag.
- */
 #define ROUNDSZ		( sizeof(QUEUE) )	/* 8 bytes */
 
-/*
- * Minimum fragment size (the smallest size to store FreeQue)
- */
 #define MIN_FRAGMENT	( sizeof(QUEUE) * 2 )
 
-/*
- * Maximum allocatable size (to check for parameter)
- */
 #define	MAX_ALLOCATE	( INT_MAX & ~(ROUNDSZ-1) )
 
-/*
- * Adjusting the size which can be allocated
- */
 Inline INT roundSize( INT sz )
 {
 	if ( sz < (INT)MIN_FRAGMENT ) {
@@ -117,9 +69,6 @@ Inline INT roundSize( INT sz )
 	return (INT)(((UINT)sz + (ROUNDSZ-1)) & ~(ROUNDSZ-1));
 }
 
-/*
- * Flag that uses the lower bits of AreaQue's 'prev'.
- */
 #define AREA_USE	0x00000001U	/* In-use */
 #define AREA_MASK	0x00000001U
 
@@ -130,15 +79,9 @@ Inline INT roundSize( INT sz )
 #define Mask(x)		( (QUEUE*)((UINT)(x) & ~AREA_MASK) )
 #define Assign(x, y)	( (x) = (QUEUE*)(((UINT)(x) & AREA_MASK) | (UINT)(y)) )
 
-/*
- * Area size
- */
 #define AreaSize(aq)	( (VB*)(aq)->next - (VB*)((aq) + 1) )
 #define FreeSize(fq)	( (VB*)((fq) - 1)->next - (VB*)(fq) )
 
-/*
- * Maximum free area size
- */
 Inline INT MaxFreeSize( MPLCB *mplcb )
 {
 	if ( isQueEmpty(&mplcb->freeque) ) {
@@ -147,20 +90,10 @@ Inline INT MaxFreeSize( MPLCB *mplcb )
 	return FreeSize(mplcb->freeque.prev);
 }
 
-/*
- * FreeQue search
- *	Search the free area whose size is equal to 'blksz',
- *	or larger than
- *      'blksz' but closest.
- *	If it does not exist, return '&mplcb->freeque'.
- */
 LOCAL QUEUE* searchFreeArea( MPLCB *mplcb, INT blksz )
 {
 	QUEUE	*q = &mplcb->freeque;
 
-	/* For area whose memory pool size is less than 1/4,
-	   search from smaller size.
-	   Otherwise, search from larger size. */
 	if ( blksz > mplcb->mplsz / 4 ) {
 		/* Search from larger size. */
 		INT fsz = 0;
@@ -182,35 +115,13 @@ LOCAL QUEUE* searchFreeArea( MPLCB *mplcb, INT blksz )
 	}
 }
 
-/*
- * Registration of free area on FreeQue
- *	FreeQue is composed of 2 types: Queue that links the
- *	different size of areas by size and queue that links the
- *	same size of areas.
- *
- *	freeque
- *	|
- *	|   +-----------------------+	    +-----------------------+
- *	|   | AreaQue		    |	    | AreaQue		    |
- *	|   +-----------------------+	    +-----------------------+
- *	*---> FreeQue Size order    |  *----> FreeQue Same size   ----->
- *	|   | FreeQue Same size   -----*    | EmptyQue		    |
- *	|   |			    |	    |			    |
- *	|   |			    |	    |			    |
- *	|   +-----------------------+	    +-----------------------+
- *	|   | AreaQue		    |	    | AreaQue		    |
- *	v   +-----------------------+	    +-----------------------+
- */
 LOCAL void appendFreeArea( MPLCB *mplcb, QUEUE *aq )
 {
 	QUEUE	*fq;
 	INT	size = AreaSize(aq);
 
 	/* Registration position search */
-	/*  Search the free area whose size is equal to 'blksz',
-	 *  or larger than 'blksz' but closest.
-	 *  If it does not exist, return '&mplcb->freeque'.
-	 */
+
 	fq = searchFreeArea(mplcb, size);
 
 	/* Register */
@@ -223,9 +134,6 @@ LOCAL void appendFreeArea( MPLCB *mplcb, QUEUE *aq )
 	QueInit(aq + 2);
 }
 
-/*
- * Delete from FreeQue
- */
 LOCAL void removeFreeQue( QUEUE *fq )
 {
 	if ( !isQueEmpty(fq + 1) ) {
@@ -240,10 +148,6 @@ LOCAL void removeFreeQue( QUEUE *fq )
 	QueRemove(fq);
 }
 
-/*
- * Register area
- *	Insert 'ent' just after 'que.'
- */
 LOCAL void insertAreaQue( QUEUE *que, QUEUE *ent )
 {
 	ent->prev = que;
@@ -252,20 +156,12 @@ LOCAL void insertAreaQue( QUEUE *que, QUEUE *ent )
 	que->next = ent;
 }
 
-/*
- * Delete area
- */
 LOCAL void removeAreaQue( QUEUE *aq )
 {
 	Mask(aq->prev)->next = aq->next;
 	Assign(aq->next->prev, Mask(aq->prev));
 }
 
-/*
- * Get memory block
- *	'blksz' must be larger than minimum fragment size
- *	and adjusted by ROUNDSZ unit.
- */
 LOCAL void* get_blk( MPLCB *mplcb, INT blksz )
 {
 	QUEUE	*q, *aq;
@@ -280,8 +176,6 @@ LOCAL void* get_blk( MPLCB *mplcb, INT blksz )
 	removeFreeQue(q);
 	aq = q - 1;
 
-	/* If there is a fragment smaller than the minimum fragment size,
-	   allocate them together */
 	if ( AreaSize(aq) - (UINT)blksz >= MIN_FRAGMENT + sizeof(QUEUE) ) {
 
 		/* Divide the area into 2. */
@@ -296,9 +190,6 @@ LOCAL void* get_blk( MPLCB *mplcb, INT blksz )
 	return (void*)(aq + 1);
 }
 
-/*
- * Free memory block
- */
 LOCAL ER rel_blk( MPLCB *mplcb, void *blk )
 {
 	QUEUE	*aq;
@@ -330,9 +221,6 @@ LOCAL ER rel_blk( MPLCB *mplcb, void *blk )
 	return E_OK;
 }
 
-/*
- * Memory pool initial setting
- */
 LOCAL void init_mempool( MPLCB *mplcb, void *mempool, INT mempsz )
 {
 	QUEUE	*tp, *ep;
@@ -354,12 +242,6 @@ LOCAL void init_mempool( MPLCB *mplcb, void *mempool, INT mempsz )
 	appendFreeArea(mplcb, tp);
 }
 
-/* ------------------------------------------------------------------------ */
-
-/*
- * Allocate memory and release wait task,
- * as long as there are enough free memory.
- */
 LOCAL void mpl_wakeup( MPLCB *mplcb )
 {
 	TCB	*top;
@@ -384,11 +266,6 @@ LOCAL void mpl_wakeup( MPLCB *mplcb )
 	}
 }
 
-/*
- * Processing if the priority of wait task changes
- *	Since you need to execute with interrupt disable,
- *	you cannot use it for the non-resident memory.
- */
 LOCAL void mpl_chg_pri( TCB *tcb, INT oldpri )
 {
 	MPLCB	*mplcb;
@@ -399,29 +276,17 @@ LOCAL void mpl_chg_pri( TCB *tcb, INT oldpri )
 		gcb_change_priority((GCB*)mplcb, tcb);
 	}
 
-	/* From the new top task of a wait queue, free the assign
-	   wait of memory blocks as much as possible. */
 	mpl_wakeup(mplcb);
 }
 
-/*
- * Processing if the wait task is freed
- */
 LOCAL void mpl_rel_wai( TCB *tcb )
 {
 	mpl_chg_pri(tcb, -1);
 }
 
-/*
- * Definition of variable size memory pool wait specification
- */
 LOCAL CONST WSPEC wspec_mpl_tfifo = { TTW_MPL, NULL,        mpl_rel_wai };
 LOCAL CONST WSPEC wspec_mpl_tpri  = { TTW_MPL, mpl_chg_pri, mpl_rel_wai };
 
-
-/*
- * Create variable size memory pool
- */
 SYSCALL ID _tk_cre_mpl( CONST T_CMPL *pk_cmpl )
 {
 #if CHK_RSATR
@@ -485,9 +350,6 @@ SYSCALL ID _tk_cre_mpl( CONST T_CMPL *pk_cmpl )
 	return ercd;
 }
 
-/*
- * Delete variable size memory pool
- */
 SYSCALL ER _tk_del_mpl( ID mplid )
 {
 	MPLCB	*mplcb;
@@ -523,9 +385,6 @@ SYSCALL ER _tk_del_mpl( ID mplid )
 	return ercd;
 }
 
-/*
- * Get variable size memory block
- */
 SYSCALL ER _tk_get_mpl( ID mplid, INT blksz, void **p_blk, TMO tmout )
 {
 	return _tk_get_mpl_u(mplid, blksz, p_blk, to_usec_tmo(tmout));
@@ -584,9 +443,6 @@ SYSCALL ER _tk_get_mpl_u( ID mplid, INT blksz, void **p_blk, TMO_U tmout )
 	return ercd;
 }
 
-/*
- * Return variable size memory block
- */
 SYSCALL ER _tk_rel_mpl( ID mplid, void *blk )
 {
 	MPLCB	*mplcb;
@@ -624,9 +480,6 @@ SYSCALL ER _tk_rel_mpl( ID mplid, void *blk )
 	return ercd;
 }
 
-/*
- * Refer variable size memory pool state
- */
 SYSCALL ER _tk_ref_mpl( ID mplid, T_RMPL *pk_rmpl )
 {
 	MPLCB	*mplcb;
@@ -661,15 +514,8 @@ SYSCALL ER _tk_ref_mpl( ID mplid, T_RMPL *pk_rmpl )
 	return ercd;
 }
 
-/* ------------------------------------------------------------------------ */
-/*
- *	Debugger support function
- */
 #if USE_DBGSPT
 
-/*
- * Get object name from control block
- */
 #if USE_OBJECT_NAME
 EXPORT ER memorypool_getname(ID id, UB **name)
 {
@@ -697,9 +543,6 @@ EXPORT ER memorypool_getname(ID id, UB **name)
 }
 #endif /* USE_OBJECT_NAME */
 
-/*
- * Refer variable size memory pool usage state
- */
 SYSCALL INT _td_lst_mpl( ID list[], INT nent )
 {
 	MPLCB	*mplcb, *end;
@@ -721,9 +564,6 @@ SYSCALL INT _td_lst_mpl( ID list[], INT nent )
 	return n;
 }
 
-/*
- * Refer variable size memory pool state
- */
 SYSCALL ER _td_ref_mpl( ID mplid, TD_RMPL *pk_rmpl )
 {
 	MPLCB	*mplcb;
@@ -757,9 +597,6 @@ SYSCALL ER _td_ref_mpl( ID mplid, TD_RMPL *pk_rmpl )
 	return ercd;
 }
 
-/*
- * Refer variable size memory pool wait queue
- */
 SYSCALL INT _td_mpl_que( ID mplid, ID list[], INT nent )
 {
 	MPLCB	*mplcb;

@@ -1,31 +1,7 @@
-/*
- *----------------------------------------------------------------------
- *    T-Kernel 2.0 Software Package
- *
- *    Copyright 2011 by Ken Sakamura.
- *    This software is distributed under the latest version of T-License 2.x.
- *----------------------------------------------------------------------
- *
- *    Released by T-Engine Forum(http://www.t-engine.org/) at 2011/05/17.
- *    Modified by TRON Forum(http://www.tron.org/) at 2015/06/01.
- *
- *----------------------------------------------------------------------
- */
-
-/*
- *	wait.c (T-Kernel/OS)
- *	Common Routine for Synchronization
- */
-
 #include "kernel.h"
 #include "task.h"
 #include "wait.h"
 
-/*
- * Update the task state to release wait. When it becomes ready state,
- * connect to the ready queue.
- * Call when the task is in the wait state (including double wait).
- */
 Inline void make_non_wait( TCB *tcb )
 {
 	if ( tcb->state == TS_WAIT ) {
@@ -35,9 +11,6 @@ Inline void make_non_wait( TCB *tcb )
 	}
 }
 
-/*
- * Release wait state of the task.
- */
 Inline void wait_release( TCB *tcb )
 {
 	timer_delete(&tcb->wtmeb);
@@ -75,19 +48,6 @@ EXPORT void wait_release_tmout( TCB *tcb )
 	}
 }
 
-/*
- * Change the active task state to wait state and connect to the
- * timer event queue.
- *	Normally, 'ctxtsk' is in the RUN state, but when an interrupt
- *	occurs during executing system call, 'ctxtsk' may become the
- *	other state by system call called in the interrupt handler.
- *	However, it does not be in WAIT state.
- *
- *	"include/tk/typedef.h"
- *	typedef	INT		TMO;
- *	typedef UINT		RELTIM;
- *	#define TMO_FEVR	(-1)
- */
 EXPORT void make_wait( TMO_U tmout, ATR atr )
 {
 	switch ( ctxtsk->state ) {
@@ -118,10 +78,6 @@ EXPORT void make_wait_reltim( RELTIM_U tmout, ATR atr )
 	timer_insert_reltim(&ctxtsk->wtmeb, tmout, (CBACK)wait_release_tmout, ctxtsk);
 }
 
-/*
- * Release all tasks connected to the wait queue, and define it
- * as E_DLT error.
- */
 EXPORT void wait_delete( QUEUE *wait_queue )
 {
 	TCB	*tcb;
@@ -133,9 +89,6 @@ EXPORT void wait_delete( QUEUE *wait_queue )
 	}
 }
 
-/*
- * Get ID of the head task in the wait queue.
- */
 EXPORT ID wait_tskid( QUEUE *wait_queue )
 {
 	if ( isQueEmpty(wait_queue) ) {
@@ -145,10 +98,6 @@ EXPORT ID wait_tskid( QUEUE *wait_queue )
 	return ((TCB*)wait_queue->next)->tskid;
 }
 
-/*
- * Change the active task state to wait state and connect to the timer wait
- * queue and the object wait queue. Also set 'wid' in 'ctxtsk'.
- */
 EXPORT void gcb_make_wait( GCB *gcb, TMO_U tmout )
 {
 	ctxtsk->wid = gcb->objid;
@@ -160,9 +109,6 @@ EXPORT void gcb_make_wait( GCB *gcb, TMO_U tmout )
 	}
 }
 
-/*
- * 'gcb_make_wait' with wait disable check function
- */
 EXPORT void gcb_make_wait_with_diswai( GCB *gcb, TMO_U tmout )
 {
 	if ( is_diswai(gcb, ctxtsk, ctxtsk->wspec->tskwait) ) {
@@ -175,22 +121,12 @@ EXPORT void gcb_make_wait_with_diswai( GCB *gcb, TMO_U tmout )
 	}
 }
 
-/*
- * When the task priority changes, adjust the task position at the wait queue.
- * It is called only if the object attribute TA_TPRI is specified.
- *
- */
 EXPORT void gcb_change_priority( GCB *gcb, TCB *tcb )
 {
 	QueRemove(&tcb->tskque);
 	queue_insert_tpri(tcb, &gcb->wait_queue);
 }
 
-/*
- * Search the first task of wait queue include "tcb" with target.
- * (Not insert "tcb" into wait queue.)
- *
- */
 EXPORT TCB* gcb_top_of_wait_queue( GCB *gcb, TCB *tcb )
 {
 	TCB	*q;

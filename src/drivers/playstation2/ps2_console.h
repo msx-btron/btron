@@ -1,12 +1,3 @@
-/*
- * ps2_console.h — PlayStation 2 Cleanroom Debug Console & Shell Editor
- *
- * Implements SIO0 UART + GS Text Console output, kprintf formatting,
- * and Stage 1 ANSI terminal line editing.
- *
- * Copyright 2026 Synrc Research Center. MIT License.
- */
-
 #ifndef PS2_CONSOLE_H
 #define PS2_CONSOLE_H
 
@@ -31,4 +22,3 @@ void ps2_console_shell_char(int c);
 void ps2_console_shell_poll(void);
 
 #endif /* PS2_CONSOLE_H */
-

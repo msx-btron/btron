@@ -1,8 +1,3 @@
-/*
- * B-System (BTRON 3.20) Window Manager: wnd.c
- * Sakamura style retro double-bordered windows and client region management.
- */
-
 #include <btron/wnd.h>
 #include <btron/app_menu.h>
 #include <btron/dp.h>
@@ -21,68 +16,26 @@ static WND *g_wnd_head = NULL;
 static ID g_next_wnd_id = 1;
 static GDEV *g_screen_dev = NULL;
 
-/* Accumulated app invalidation damage for the pending composite.  Apps render
- * into their offscreen GDEV and call inval_wnd(); without this the UI plane had
- * no way to learn what a click changed and repainted the whole top window (or
- * the whole desktop) on every button edge. */
 static RECT s_wnd_inval_damage = { 0, 0, 0, 0 };
 static BOOL s_wnd_inval_valid = FALSE;
 
-/* The EE/GS layer's two facts (doc/txt/PS2.txt, increment 5c).  A layer is a property of the
- * window (`wnd->gl_layer`, set by egl_create_window_surface()), so the layer is found by
- * walking the stack rather than remembered here -- one truth, and no second copy of the z-order
- * that can go out of date when a window closes or a second GL app opens.  The topmost wins when
- * more than one is visible: the environment packet names one rect, so a second layer draws
- * inside the first one's, which is increment 5c's documented limit rather than a secret.
- *
- * `s_gl_pending` is set by the composite walk when it runs a layer window's paint callback, i.e.
- * when a GIF stream now exists that nobody has put on the bus yet; `s_gl_client` is that window's
- * client rect in screen coordinates, which is where the environment packet's XYOFFSET and SCISSOR
- * come from.  Both are cleared by wnd_gl_layer_take(), so a present that does not happen cannot
- * make the next one draw a stale stream -- the staging buffer is rewritten by the next frame
- * that records. */
 static RECT s_gl_client = { 0, 0, 0, 0 };
 static BOOL s_gl_pending = FALSE;
-/* The last rect the window that is the layer NOW had, kept for the passes where that window is on
- * the screen but its device is momentarily gone.  The GS owns those pixels either way, so the
- * present path must keep cutting them out of the canvas upload; a stale rect here costs one frame of
- * desktop, while a missing one costs the picture.  Keyed by window, so a different layer can never
- * inherit it.  See wnd_gl_layer_rect(). */
+
 static RECT s_gl_rect_last = { 0, 0, 0, 0 };
 static WND *s_gl_rect_last_wnd;
-/* Task #165: the layer's one-paint-per-pass latch, and it is a LATCH and not a policy.
- *
- * A layer window is the only window in this walk whose staleness is not a fact about its image:
- * `wnd_owes_callback()` gives it the callback whenever a band reaches it, because its picture is
- * the stream the callback records and there is no pixmap to blit.  That is right for the band that
- * carries the stream and wasteful for every later band of the same pass, which today re-records
- * an identical stream and sends it again -- and it is why the latch has to outrank `img_valid`
- * rather than sit beside it: an app that animates dirties its own client rect every frame, so an
- * `img_valid` term would re-run the callback on a pass that just refused to afford it.  Only the
- * presentation plane knows which passes already have a frame of this window on the page, so the
- * decision lives there and this flag is the seam: a caller that has put the layer's frame on the GS
- * -- or has decided this frame cannot pay for one -- raises it, and the rest of the walk behaves
- * exactly as it would for a window whose image is valid.
- *
- * It is clear at boot and nothing outside the PS2 core's paint pass ever raises it, so every other
- * target compiles the same two boolean tests into the same answer they always gave.  See
- * wnd_gl_freeze(). */
+
 static BOOL s_gl_frozen = FALSE;
 static RECT s_gl_cover[WND_GL_COVER_MAX];
 static int s_gl_cover_n;
 static int s_gl_cover_dropped;
 static int s_gl_cover_merged;   /* adds the list refused because an earlier rect already covered them */
-/* -1 = machine default (PS2: 1 TinyGL per composite, round-robin;
- * hosted: unlimited).  s_gl_pick is the window this pass may rasterize;
- * s_gl_rr_last is where the next pass resumes so closing a window
- * advances the remaining ones instead of freezing them. */
+
 static int s_gl_pass_quota = -1;
 static WND *s_gl_pick;
 static WND *s_gl_rr_last;
 static int s_gl_layer_recorded; /* first EEGS stream has landed; freeze may apply */
-/* Grip-held resize: chrome updates per MOVE, GDEV realloc waits for flush.
- * Declared here because rsz_wnd (above the event dispatcher) reads it to
- * decide GDEV slack. */
+
 static BOOL s_wnd_resizing = FALSE;
 static WND *s_gdev_oom_wnd;
 static H    s_gdev_oom_w;
@@ -91,15 +44,10 @@ static H    s_gdev_oom_h;
 static void wnd_mgr_window_destroyed(WND *wnd);
 static void wnd_inval_rect(const RECT *r);
 
-/* The GL surface bridge's binder, installed by wnd_set_gl_bind().  NULL on every target and
- * suite that links no OpenGL stack, which is why this is a registered pointer and not a call:
- * see the header comment on WndGLBind. */
 static WndGLBind s_gl_bind = NULL;
 
 void wnd_set_gl_bind(WndGLBind bind) { s_gl_bind = bind; }
 
-/* The window whose paint callback currently owns the GL context (NULL outside a paint),
- * and how many nested paints the scope refused.  Single-threaded compositor state. */
 static WND *s_gl_scope_owner;
 static uint32_t s_gl_nest_refused;
 uint32_t wnd_gl_nest_refused(void) { return s_gl_nest_refused; }
@@ -118,8 +66,6 @@ GDEV* wnd_mgr_get_screen(void) {
     return g_screen_dev;
 }
 
-/* Width of the title as it actually renders, using the same per-glyph advance
- * as drw_tc_string so the compact tab always fits its caption text exactly. */
 static H calculate_title_display_width(const char *s) {
     if (!s) return 0;
     return tc_calc_string_width(s, 64 /* WND title buffer */);
@@ -228,7 +174,6 @@ WND* opn_wnd(const char *title, H x, H y, H w, H h, UW attr) {
     wnd->client.right = x + w - border;
     wnd->client.bottom = y + h - border;
 
-    /* BTRON3 3.20 Conformance: Windows with borders/titles support corner resize and sliding tabs */
     if (attr & (WND_ATTR_TITLE | WND_ATTR_BORDER)) {
         attr |= WND_ATTR_RESIZE | WND_ATTR_COMPACT_TAB | WND_ATTR_SLIDING_TAB;
     }
@@ -237,10 +182,6 @@ WND* opn_wnd(const char *title, H x, H y, H w, H h, UW attr) {
     wnd->focused = TRUE;
     wnd->tab_offset_x = 0;
 
-    /* Calculate compact tab width from the title content. It is a pure
-     * function of the caption text and is deliberately NOT clamped to the
-     * window width here (wget_tab_rect clamps at draw time), so resizing a
-     * window never permanently grows or shrinks the title tab. */
     H text_w = calculate_title_display_width(wnd->title);
     H tw = text_w + 48; /* text + left margin/grip + close box + padding */
     if (tw < 100) tw = 100;
@@ -268,7 +209,6 @@ ER cls_wnd(WND *wnd) {
     wnd_mgr_window_destroyed(wnd);
     app_menu_overlay_clear_wnd(wnd);
 
-    /* Unlink from z-stack immediately so re-entrant calls or walks cannot find it */
     if (wnd->prev) wnd->prev->next = wnd->next;
     if (wnd->next) wnd->next->prev = wnd->prev;
     if (g_wnd_head == wnd) g_wnd_head = wnd->next;
@@ -287,8 +227,7 @@ ER cls_wnd(WND *wnd) {
 
     if (g_wnd_head) {
         g_wnd_head->focused = TRUE;
-        /* Remaining top window owes a frame: the slot the closed window
-         * occupied in the round-robin is now this one's. */
+
         g_wnd_head->img_valid = FALSE;
         wnd_inval_rect(&g_wnd_head->bounds);
     }
@@ -387,10 +326,7 @@ static void gdev_set_view(GDEV *d, H w, H h)
     d->clip.right = w;
     d->clip.bottom = h;
 }
-/* Grow slack while the grip is held so OHCI MOVE bursts do not realloc
- * the pixmap every report.  64 px on hosted; 16 px on PS2 so a just-EEGS
- * client (321×221) asks ~301 kB instead of 384×256 = 384 kB, which is
- * larger than the typical first-fit hole after the eight-app set. */
+
 #if defined(BTRON_PS2_TARGET)
 #define GDEV_SLACK 16
 #else
@@ -421,9 +357,6 @@ static GDEV *gdev_acquire(H need_w, H need_h, int grow_slack)
     return d;
 }
 
-/* Replace the pixmap.  Alloc the new buffer first so a failure keeps the
- * old one.  If that fails, free the old buffer and retry so first-fit can
- * coalesce.  Never leaves d->pixels NULL when the old pixmap existed. */
 static int gdev_fit(GDEV *d, H need_w, H need_h, int grow_slack)
 {
     H cap_w, cap_h, old_cw, old_ch, old_vw, old_vh;
@@ -451,9 +384,7 @@ static int gdev_fit(GDEV *d, H need_w, H need_h, int grow_slack)
         n = (size_t)cap_w * (size_t)cap_h;
         npx = (COLOR *)calloc(n, sizeof(COLOR));
     }
-    /* During a drag, keep the old pixmap.  Free-old-and-retry was the
-     * UART storm: fail 459 kB, free 416, land 427, hole shrinks, next
-     * MOVE asks more. */
+
     if (!npx && grow_slack)
         return 0;
     if (!npx) {
@@ -556,9 +487,7 @@ ER rsz_wnd(WND *wnd, H w, H h) {
             }
             wnd->img_valid = FALSE;
         } else if (s_gdev_oom_wnd == wnd) {
-            /* This window already missed a grow; keep the pixmap.
-             * `new <= latched` used to miss a growing drag: each MOVE
-             * asked a larger size and stormed calloc (0x267b3c). */
+
         } else if (!gdev_fit(wnd->dev, new_dev_w, new_dev_h, slack)) {
             s_gdev_oom_wnd = wnd;
             s_gdev_oom_w = new_dev_w;
@@ -648,11 +577,6 @@ void wnd_gl_layer_release(WND *wnd)
     if (s_gl_rect_last_wnd == wnd) s_gl_rect_last_wnd = NULL;
 }
 
-/* The screen rect a layer window's client covers -- the one rect the GS owns.  It is computed
- * from the window the way the composite computes it, in one place, because the present path has
- * to ask the same question on a pass that did NOT re-record the layer: the composite's copy is
- * only written when the paint callback runs, and a band that reaches the layer's rows without
- * repainting it is exactly the pass that must be told where the canvas has no picture. */
 static BOOL gl_client_rect(const WND *wnd, RECT *out) {
     if (!wnd || !wnd->visible || !wnd->gl_layer) return FALSE;
     if (!wnd->dev || !wnd->dev->pixels) return FALSE;
@@ -697,11 +621,9 @@ void wnd_gl_cover_add(const RECT *r) {
     RECT c;
     int i;
     if (!r || r->right <= r->left || r->bottom <= r->top) return;
-    /* No layer: nothing was buried, so there is nothing to re-upload and the list must not
-     * collect a rect no present path will ever ask for. */
+
     if (!find_gl_layer()) return;
-    /* Clamped to the screen: each rect is re-uploaded on its own, and a caller that adds a
-     * rect partly off-screen would otherwise ask the DMA for rows outside the canvas. */
+
     c = *r;
     if (g_screen_dev) {
         if (c.left < 0) c.left = 0;
@@ -710,12 +632,7 @@ void wnd_gl_cover_add(const RECT *r) {
         if (c.bottom > g_screen_dev->height) c.bottom = g_screen_dev->height;
     }
     if (c.right <= c.left || c.bottom <= c.top) return;
-    /* An opaque rect already on the list that contains this one re-lays these very pixels after
-     * the stream, so a second upload of the same rows would cost the bus and change the page not
-     * at all.  Measured cost of not having this test: one open Tracker menu put the same rect on
-     * the list twice per pass -- `global_menu_get_open_rect()` answers the Tracker's rect while
-     * the Tracker menu is open, and workbench_cover_overlays() asks both getters -- and the census
-     * counted 383,748 px laid where 95,937 distinct were needed. */
+
     for (i = 0; i < s_gl_cover_n; i++) {
         const RECT *e = &s_gl_cover[i];
         if (e->left <= c.left && e->top <= c.top && e->right >= c.right && e->bottom >= c.bottom) {
@@ -742,8 +659,7 @@ int wnd_gl_cover_take(wnd_gl_cover *out) {
 
 ER inval_wnd(WND *wnd) {
     if (!wnd) return E_PAR;
-    /* BTRON semantics: the app declares its client image stale, so the next
-     * composite over this window must re-run its paint callback. */
+
     wnd->img_valid = FALSE;
     wnd_inval_rect(&wnd->bounds);
     return E_OK;
@@ -756,10 +672,6 @@ ER wnd_set_title(WND *wnd, const char *title) {
     for (; i < 63 && title[i]; i++) wnd->title[i] = title[i];
     wnd->title[i] = '\0';
 
-    /* Grow-only tab width: reserve for the widest caption seen so far.  A live
-     * FPS readout pads its number to a fixed field, so the very first update
-     * (which already carries the "999 FPS" worst case) sets the width once and
-     * every later update fits it -- the title bar never re-flows frame to frame. */
     H need = calculate_title_display_width(wnd->title) + 48;
     if (need < 100) need = 100;
     if (need > wnd->tab_width) wnd->tab_width = need;
@@ -772,11 +684,7 @@ ER wnd_set_title(WND *wnd, const char *title) {
 
 int wnd_gl_is_costly(const WND *w)
 {
-    /* TinyGL software raster is the expensive one.  The live EEGS layer
-     * records a GIF stream and must not consume PS2_TILE_GL_PER_PASS:
-     * counting it left the demoted window unpainted (GDEV never written)
-     * while the focused layer animated.  POSIX quota is 0, so this
-     * answer is unused there. */
+
     if (!w || !w->gl_surf) return 0;
     if (w->gl_layer && w == find_gl_layer()) return 0;
     return 1;
@@ -815,12 +723,6 @@ static int gl_quota_now(void)
 #endif
 }
 
-/* Next visible TinyGL window that still owes a software raster, wrapping
- * after `after`.  The EEGS layer is not costly: it paints through
- * wnd_owes_callback without taking this slot, so a demoted window can
- * fill its GDEV in the same composite.  Focused TinyGL outranks
- * round-robin.  An unrecorded layer still paints: owes_callback is true
- * while !s_gl_layer_recorded even under freeze. */
 static WND *gl_next_owed(WND *after)
 {
     WND *start;
@@ -848,26 +750,6 @@ void wnd_gl_pass_begin(void)
     if (s_gl_pick) s_gl_rr_last = s_gl_pick;
 }
 
-/* The one place that answers "does this window's callback have to run in this composite".
- *
- * Two different facts, and conflating them is what made a paint budget do nothing.  For a pixmap
- * window staleness IS a fact about its image, so `img_valid` is the whole answer and the walk has
- * always used it.  For a layer window it is not: its picture is the stream its callback records, the
- * pixmap is never blitted, and the application dirties its own client rect every frame it animates
- * -- so `img_valid` says "stale" on a pass where the page already carries a better picture than the
- * one the callback would make.  A layer's schedule is therefore the PASS's, and the pass says it with
- * `wnd_gl_freeze()`: raised either because this pass already sent the layer's stream (one recording
- * per pass, however many bands reach it) or because the presentation plane decided the frame cannot
- * afford a second one (the app keeps its last picture and the desktop takes the frame).
- *
- * Nothing outside the PS2 core's paint pass ever raises the freeze, so on every other target this
- * reduces to the `!img_valid` it has always answered.
- *
- * PS2 (quota 1): one TinyGL software raster per composite.  The EEGS
- * layer is not in that quota (GIF record is cheap); a demoted window
- * therefore still fills its GDEV.  Focused TinyGL is picked whenever it
- * owes; remaining slots round-robin.  Five TinyGL paints in one pass
- * were ~140 ms (~7 FPS each).  A skipped window stays invalid. */
 static BOOL wnd_owes_callback(const WND *w) {
     BOOL owes;
     if (!w->paint) return FALSE;
@@ -892,9 +774,7 @@ BOOL wnd_damage_needs_paint(const RECT *damage) {
             curr->bounds.bottom <= damage->top || curr->bounds.top >= damage->bottom)
             continue;
         if (wnd_owes_callback(curr)) return TRUE;
-        /* Quota deferred this GL: it still owes a later pass, so this
-         * composite cannot be blit-only or the pick never runs.  A frozen
-         * layer is the exception: its stream is the page's, not stale. */
+
         if (gl_quota_now() > 0 && wnd_gl_is_costly(curr) && !curr->img_valid) {
             if (curr->gl_layer && s_gl_frozen && s_gl_layer_recorded) continue;
             return TRUE;
@@ -903,16 +783,9 @@ BOOL wnd_damage_needs_paint(const RECT *damage) {
     return FALSE;
 }
 
-/* Task #165's seam: see the comment on `s_gl_frozen`.  Set from a paint pass, cleared by the same
- * pass before it ends; nothing else in the tree raises it, which is what lets the two tests above
- * be free for every other target.  Reading it back is for the caller that has to decide whether a
- * band it is about to composite is the one that owns the stream. */
 void wnd_gl_freeze(int frozen) { s_gl_frozen = frozen ? TRUE : FALSE; }
 int  wnd_gl_is_frozen(void) { return s_gl_frozen ? 1 : 0; }
 
-/* A visible layer window counts as invalid for both of these: its image is the GIF stream, not
- * the pixmap, and a band that overlaps it has to re-record the stream or it uploads a canvas
- * over a region nothing draws into. */
 BOOL wnd_any_image_invalid(void) {
     WND *lay = find_gl_layer();
     for (WND *curr = g_wnd_head; curr; curr = curr->next)
@@ -936,16 +809,8 @@ void wnd_get_invalid_image_bounds(RECT *out) {
     *out = u;
 }
 
-/* The body fill's area, summed over the walk in progress.  draw_retro_window_frame() owns the
- * rectangle, so it owns the count -- a second copy of the geometry in the walk would be a number
- * that can disagree with the pixels.  The walk publishes it as `frame_body_px` because frame= is
- * a microsecond maximum and cannot say whether the stage was slow or simply enormous, and because
- * a GS layer window covers exactly this rect: that is the difference between a fill that is a
- * window's background and a fill that paints nothing the screen will ever show. */
 static uint32_t s_frame_body_px;
-/* The complement: px of a layer window's body this pass chose not to write, counted at the moment
- * of the decision rather than derived afterwards, so a row cannot report a saving the code did not
- * take.  Published as `frame_body_skip_px`; body+skip is the area the fill used to move. */
+
 static uint32_t s_frame_body_skip_px;
 
 static void fill_body_part(GDEV *dev, H l, H t, H r, H b) {
@@ -972,20 +837,6 @@ static void draw_retro_window_frame(GDEV *dev, WND *wnd, BOOL layer_records) {
     body.right = wnd->bounds.right;
     body.bottom = wnd->bounds.bottom;
 
-    /* A GS layer window's client rect belongs to the stream, not to the canvas: the pass that
-     * records it (layer_records) is the pass whose environment packet scissors that rect, and the
-     * present cuts that rect from the canvas upload so wallpaper and windows underneath never
-     * DMA into the GS hole (WHY_NOCUT used to upload them, then the stream buried them a few
-     * microseconds later -- flicker of those windows through focused Quake).  Skipping the
-     * fill there is the same refusal increment 5c already made for the client blit -- the
-     * unconditional `if (wnd->gl_layer) continue` further down this walk -- charged on the other
-     * side of the ledger, where a measured full-desktop pass spends essentially all of frame= at
-     * the rate `body=` now prices.  The rect the stream owns is the client rect, not the body, so
-     * the fill keeps the ring between them: four strips that tile body-minus-rect with no gap and
-     * no overlap, the border and the grip still canvas-drawn.
-     *
-     * layer_records is the walk's own predicate, passed in instead of recomputed here, because a
-     * skip on a pass that sends no stream would put desktop art where a grey plate belongs. */
     RECT buried = { 0, 0, 0, 0 };
     if (layer_records) {
         const H border = (wnd->attr & WND_ATTR_BORDER) ? 4 : 0;
@@ -1088,25 +939,14 @@ static void draw_retro_window_frame(GDEV *dev, WND *wnd, BOOL layer_records) {
 void redraw_all_windows(void) {
     if (!g_screen_dev) return;
 
-    /* The scalar client-area composite this used to do cost ~100 ms per full
-     * desktop (the documented mouse-freeze culprit, and the 'f' 99 ms the HUD
-     * reports for a click or a drag start).  The clipped walk is the same
-     * painter's order with the same transparency rule, but row-at-a-time. */
     RECT full = { 0, 0, g_screen_dev->width, g_screen_dev->height };
     redraw_all_windows_clip(&full, FALSE);
 }
-
-/* The client-area row rule lives in <btron/fused_row.h>, which holds both measured
- * shapes and the dial that picks one; the copy this function used to wrap is reached
- * there, by the scan-then-copy shape every non-PS2 port still runs. */
 
 void redraw_all_windows_clip(const RECT *damage, BOOL blit_only) {
     if (!g_screen_dev || !damage) return;
     wnd_gl_pass_begin();
 
-    /* The row copies below are raw memory writes, so the span must already be
-     * on-device: mov_wnd() does not clamp, and a window dragged past a screen
-     * edge would otherwise write outside the backbuffer. */
     RECT vis = *damage;
     if (vis.left < 0) vis.left = 0;
     if (vis.top < 0) vis.top = 0;
@@ -1123,9 +963,6 @@ void redraw_all_windows_clip(const RECT *damage, BOOL blit_only) {
         if (count < 32) stack[count++] = curr;
     }
 
-    /* Stage split for the on-device profile: the HUD only says that a
-     * composite cost N ms, so the walk reports the decoration, the application
-     * paint callbacks and the client composite separately. */
     uint32_t t_frame = 0, t_paint = 0, t_blit = 0, t_blit_px = 0, t_mark;
     int drawn = 0;
     s_frame_body_px = 0u;
@@ -1144,11 +981,6 @@ void redraw_all_windows_clip(const RECT *damage, BOOL blit_only) {
         WND *wnd = stack[i];
         if (!wnd || !wnd->visible) continue;
 
-        /* If this window is in front of the active GL layer in z-order,
-         * its opaque regions (compact title tab and main body) cover the GL layer.
-         * Register them before the damage clip so partial-band streams restore
-         * all overlapping front windows without uploading the transparent strip
-         * to the right of a compact title tab. */
         if (gl_idx >= 0 && i < gl_idx && gl_wnd) {
             H cov_th = (wnd->attr & WND_ATTR_TITLE) ? WND_TITLE_HEIGHT : 0;
             if (cov_th > 0) {
@@ -1177,18 +1009,9 @@ void redraw_all_windows_clip(const RECT *damage, BOOL blit_only) {
             continue;
 
         drawn++;
-        /* Staleness is a property of one window's image, not of the composite: the
-         * walk's caller has already decided that some window in this band has to be
-         * re-rendered, and repainting the valid ones with it cost 55 ms of every XMB
-         * frame on the PS2 ([XMBT] cycle's comp= column, doc/txt/PS2.txt).  A layer window
-         * is the exception the rule cannot cover, and `wnd_owes_callback()` is that exception
-         * stated once -- its picture is the stream, so its schedule belongs to the pass, not
-         * to a pixmap nobody blits from.  Reading it here rather than spelling the two terms
-         * again is what keeps this walk and `wnd_damage_needs_paint()` from disagreeing about
-         * a window this band is about to draw. */
+
         BOOL must_repaint = wnd_owes_callback(wnd);
-        /* Quota skipped this GL: blit the last pixmap and leave it
-         * invalid so the next pass's round-robin picks it. */
+
         const BOOL records = !blit_only && wnd->paint && must_repaint &&
                              wnd->dev && wnd->dev->pixels;
 
@@ -1203,18 +1026,7 @@ void redraw_all_windows_clip(const RECT *damage, BOOL blit_only) {
 
         if (records) {
             t_mark = btron_render_perf_us();
-            /* Bind this window's own GL context before handing it to the app, so the callback
-             * cannot inherit the previous window's.  Keyed on `gl_surf`, not on `gl_layer`:
-             * the software backends need a per-window context exactly as much as the GS does,
-             * and a window with no surface has nothing to bind.  Cheap by construction -- the
-             * virgl backend swaps a pointer and TinyGL's resize already returns when the array
-             * and size are unchanged, so a window that paints alone pays nothing extra and only
-             * a genuine switch between two GL windows re-opens a raster buffer. */
-            /* Scoped GL ownership: exactly one window owns the current context for the
-             * span of its paint callback.  A paint that is entered while another window's
-             * scope is open (re-entry through an input pump or a delay) is refused and
-             * counted instead of drawing into the wrong context or target; the window
-             * stays invalid and repaints on the next pass. */
+
             if (s_gl_scope_owner) {
                 s_gl_nest_refused++;      /* image stays invalid: repaints next pass */
             } else {
@@ -1238,8 +1050,7 @@ void redraw_all_windows_clip(const RECT *damage, BOOL blit_only) {
                 }
             }
         }
-        /* The GS draws these pixels.  Present cuts this client from the canvas
-         * upload, so skipping the blit here does not leave wallpaper in VRAM. */
+
         if (wnd->gl_layer && wnd == gl_wnd) continue;
 
         H cx0 = damage->left - dest_x;
@@ -1259,24 +1070,12 @@ void redraw_all_windows_clip(const RECT *damage, BOOL blit_only) {
             const COLOR *src = &wnd->dev->pixels[cy * wnd->dev->width + cx0];
             COLOR *dst = &g_screen_dev->pixels[(dest_y + cy) * g_screen_dev->width + dest_x + cx0];
 
-            /* The same rule the two passes in this loop used to spell, in the shape this
-             * port has measured: read the row once, decide sixteen pixels at a time, store
-             * what is not the sentinel.  The walk paid for a SECOND read of bytes the
-             * decision had already brought in: 39.84 ns/px for a row whose copy floor is
-             * 15.96, of which the fused shape leaves 4.99 on the table as the price of the
-             * decision and none of it for the read.  include/btron/fused_row.h carries
-             * both shapes and the ladder that ranks them.
-             *
-             * It is the port's dial that picks, not a judgement made here: on every other
-             * target the call is the code that used to be in this loop, scan-then-copy,
-             * because the copy it goes through is aarch64's 64-byte NEON loop and a
-             * per-pixel decision inside that loop would take the benefit away. */
             btron_row_copy_skip_zero(dst, src, (int)span);
         }
         t_blit += btron_render_perf_us() - t_mark;
     }
     set_clip(g_screen_dev, NULL);
-    /* Paint any open in-app dropdown/cascading menu unclipped on top of all windows */
+
     app_menu_render_overlay(g_screen_dev);
     btron_render_stat_max(&g_render_stats.frame_us, t_frame);
     btron_render_stat_max(&g_render_stats.frame_body_px, s_frame_body_px);
@@ -1292,9 +1091,6 @@ void redraw_top_window(void) {
     WND *wnd = get_top_wnd();
     if (!g_screen_dev || !wnd || !wnd->visible) return;
 
-    /* Bounded to the top window's rect; NEON rows instead of the scalar loop
-     * that cost ~100 ms per call.  Windows under it that overlap the rect are
-     * re-composited first, which is the correct painter's order. */
     redraw_all_windows_clip(&wnd->bounds, FALSE);
 }
 
@@ -1326,11 +1122,7 @@ WND* find_wnd_at(H x, H y) {
                 y >= curr->bounds.top + title_h && y <= curr->bounds.bottom) {
                 return curr;
             }
-            /* 2. Compact title tab area (only inside tab rect).
-             *    The PMC/Cho-Kanji close switch sits outside the titleband's
-             *    drag region (pmc_hit_test_title excludes it by contract), so
-             *    it is tested here as well; otherwise find_wnd_at returns NULL
-             *    over the close box and the click never reaches cls_wnd. */
+
             if ((curr->attr & WND_ATTR_TITLE) &&
                 (whit_test_tab(curr, x, y) || whit_test_close_btn(curr, x, y))) {
                 return curr;
@@ -1462,10 +1254,6 @@ void wnd_cycle_focus(void) {
     }
 }
 
-/* ═══════════════════════════════════════════════════════════════════
- * BTRON 3.20 Window Manager Interaction & Event Dispatcher
- * ═══════════════════════════════════════════════════════════════════ */
-
 static BOOL s_wnd_dragging = FALSE;
 static WND *s_wnd_drag_target = NULL;
 static H    s_wnd_drag_off_x = 0;
@@ -1537,8 +1325,6 @@ BOOL wnd_mgr_flush_resize(void) {
     if (dev_h < 10) dev_h = 10;
     slack = s_wnd_resizing ? 1 : 0;
 
-    /* Chrome may already match (MOVE applied it); GDEV still owes a
-     * realloc or a view, and button-up drops slack to the exact size. */
     if (target->bounds.right - target->bounds.left != need_w ||
         target->bounds.bottom - target->bounds.top != need_h ||
         !target->dev ||
@@ -1566,8 +1352,6 @@ BOOL wnd_mgr_handle_event(const EVT *ev) {
             top_wnd(clicked);
         }
 
-        /* 1. Resize: 28x28 bottom-right corner, plus 10 px right and bottom
-         * edges below the title so a half-screen terminal can grow up. */
         if (clicked->attr & WND_ATTR_RESIZE) {
             H grip_top = clicked->bounds.top;
             int in_br, in_right, in_bottom;
@@ -1652,9 +1436,7 @@ BOOL wnd_mgr_handle_event(const EVT *ev) {
             s_wnd_resize_pending_h = s_wnd_resize_orig_h + (ev->pos.y - s_wnd_resize_start_y);
             if (s_wnd_resize_pending_w < 160) s_wnd_resize_pending_w = 160;
             if (s_wnd_resize_pending_h < 64) s_wnd_resize_pending_h = 64;
-            /* Chrome follows the pointer on every report; GDEV realloc waits
-             * for the compositor pass (OHCI bursts after a long GL paint
-             * must not cls_dev/opn_dev per MOVE). */
+
             wnd_resize_chrome(s_wnd_resize_target,
                               s_wnd_resize_pending_w, s_wnd_resize_pending_h);
             return TRUE;
