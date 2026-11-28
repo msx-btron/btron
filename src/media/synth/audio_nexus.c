@@ -115,6 +115,9 @@ void audio_nexus_stop_all_except(AudioNexusEngine keep) {
     if (keep != AUDIO_NEXUS_ENGINE_LILCU64 && lilcu64_synth_get_active_track() > 0) {
         lilcu64_synth_stop_track();
     }
+    if (keep == AUDIO_NEXUS_ENGINE_LILCU64) {
+        lilcu64_set_audio_owner(0);
+    }
     if (keep != AUDIO_NEXUS_ENGINE_ORCH) {
         OrchView *ov = gst_view();
         if (ov && ov->state == ORCH_GST_PLAYING) {
@@ -317,6 +320,7 @@ int audio_nexus_core_step(void) {
         for (int iter = 0; iter < 2 && total_queued < AUDIO_NEXUS_TARGET_FRAMES; iter++) {
             if (AudioNexusPcmRing_len(&s_pcm_ring) >= AUDIO_NEXUS_PCM_SLOTS) break;
             AudioNexusPcmChunk chunk;
+            memset(chunk.pcm, 0, sizeof(chunk.pcm));
             chunk.frames = AUDIO_NEXUS_CHUNK_FRAMES;
             chunk.engine = engine;
             if (engine == AUDIO_NEXUS_ENGINE_BSF) {

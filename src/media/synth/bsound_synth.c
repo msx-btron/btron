@@ -446,7 +446,13 @@ static void timeline_tick(void) {
     int gen = s_track_gen;
     if (gen != s_applied_gen) {
         s_applied_gen = gen;
-        wa_stop_all();                         /* stopAllTracks(true) */
+        s_audio_owner = 0;
+        if (s_sample_rate != LILCU64_AUDIO_RATE) {
+            s_sample_rate = LILCU64_AUDIO_RATE;
+            wa_init(s_sample_rate);
+        } else {
+            wa_stop_all();                     /* stopAllTracks(true) */
+        }
         int trk = s_active_track;
         s_tl_track = (lc_score_length(trk) > 0.0) ? trk : 0;
         if (s_tl_track) {
@@ -622,8 +628,11 @@ static void render_block(int16_t *out_pcm, size_t frames) {
 }
 
 void lilcu64_synth_render_frames(int16_t *out_pcm, size_t frames) {
-    if (s_audio_owner) return;
     if (!out_pcm || frames == 0) return;
+    if (s_audio_owner) {
+        memset(out_pcm, 0, frames * 2u * sizeof(int16_t));
+        return;
+    }
     size_t off = 0;
     while (off < frames) {
         size_t n = frames - off;
@@ -699,7 +708,7 @@ void lilcu64_synth_set_rate(uint32_t sample_rate)
 }
 
 int lilcu64_synth_init(uint32_t sample_rate) {
-    if (s_audio_owner) return 0;
+    s_audio_owner = 0;
     s_sample_rate = sample_rate ? sample_rate : LILCU64_AUDIO_RATE;
     memset(s_voices, 0, sizeof(s_voices));
     s_active_track = 0;
@@ -713,10 +722,6 @@ int lilcu64_synth_init(uint32_t sample_rate) {
     s_tl_base = 0.0;
 
     wa_init(s_sample_rate);
-
-    if (virtio_sound_open(s_sample_rate, LILCU64_AUDIO_CHANNELS) == 0) {
-        s_virtio_opened = true;
-    }
     return 0;
 }
 
@@ -724,10 +729,8 @@ void lilcu64_synth_close(void) {
     if (s_audio_owner) return;
     s_active_track = 0;
     memset(s_voices, 0, sizeof(s_voices));
-    if (s_virtio_opened) {
-        virtio_sound_close();
-        s_virtio_opened = false;
-    }
+    s_track_gen++;
+    s_virtio_opened = false;
 }
 
 void lilcu64_synth_play_track(int track_num) {
@@ -740,6 +743,7 @@ void lilcu64_synth_play_track(int track_num) {
         lilcu64_synth_stop_track();
         return;
     }
+    s_audio_owner = 0;
     s_active_track = track_num;
     for (int i = 0; i < MAX_VOICES; i++) {
         s_voices[i].active = false;

@@ -354,9 +354,24 @@ static inline void reverb_process(const float *dry, float *out_l, float *out_r, 
     float damp = s_reverb.damping;
     float wet  = s_reverb.wet;
     int   d_sz = s_reverb.delay_size;
+    if (d_sz <= delay_tap_r || d_sz > 44100) {
+        for (size_t i = 0; i < n; i++) {
+            out_l[i] += dry[i];
+            out_r[i] += dry[i];
+        }
+        return;
+    }
+    if (fb > 0.90f) fb = 0.90f;
+    if (fb < 0.0f)  fb = 0.0f;
+    if (room > 0.92f) room = 0.92f;
+    if (room < 0.0f)  room = 0.0f;
+    if (damp > 0.98f) damp = 0.98f;
+    if (damp < 0.0f)  damp = 0.0f;
 
     for (size_t i = 0; i < n; i++) {
-        float x = dry[i];
+        float x = isfinite(dry[i]) ? dry[i] : 0.0f;
+        if (x > 4.0f) x = 4.0f;
+        if (x < -4.0f) x = -4.0f;
 
         /* 1. Dual-tap cross-feedback delay with damping */
         int r_l = s_reverb.delay_idx - delay_tap_l;

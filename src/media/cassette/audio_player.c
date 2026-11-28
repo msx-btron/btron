@@ -240,13 +240,20 @@ static void cassette_release(void) {
 
 static void cassette_play_demo(int track) {
     audio_nexus_ensure_started();
-    audio_nexus_stop_all_except(AUDIO_NEXUS_ENGINE_LILCU64);
-    if (s_owner != 1) {
-        (void)lilcu64_synth_init(LILCU64_AUDIO_RATE);
-        s_owner = 1;
+    s_owner = 1;
+    if (audio_nexus_is_async()) {
+        AudioNexusCmd c;
+        memset(&c, 0, sizeof(c));
+        c.type = AUDIO_NEXUS_CMD_LC_STOP;
+        (void)audio_nexus_post_cmd(&c);
+        c.type = AUDIO_NEXUS_CMD_LC_PLAY;
+        c.arg0 = track;
+        (void)audio_nexus_post_cmd(&c);
+    } else {
+        audio_nexus_stop_all_except(AUDIO_NEXUS_ENGINE_LILCU64);
+        lilcu64_synth_stop_track();
+        lilcu64_synth_play_track(track);
     }
-    lilcu64_synth_stop_track();
-    lilcu64_synth_play_track(track);
     g_deck.pl_on = track - 1;
     g_deck.state = DECK_PLAY;
     if (open_synth_window) {
