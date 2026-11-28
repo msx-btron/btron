@@ -95,7 +95,7 @@
           driver surface in <code>src/drivers/virtio/virtio.c</code> declared by
           <code>include/device/virtio.h</code> (device id <code>VIRTIO_ID_SOUND 25</code>), the weak-stub
           fallbacks that let every port link, the Control Panel semantics in <code>src/settings/sound.c</code>,
-          and the shipping consumers: the Cassette Hi-Fi deck (<code>src/apps/audio_player.c</code>), the
+          and the shipping consumers: the Cassette Hi-Fi deck (<code>src/media/player/audio_player.c</code>), the
           Orchestra pipeline sink (<code>virtiosndsink</code>, see <a href="index.html">B-Media</a>),
           the lilcu64 synthesizer pump (<a href="sound.html">B-Sound</a>), the tronMSX PSG
           mixer (<a href="msx.html">B-MSX</a>), and terminal/event
@@ -151,7 +151,7 @@ device queue  ── SDL_QueueAudio (QEMU/POSIX host-backed)
             <tr><td>QEMU / VirtIO, POSIX desktop</td><td>SDL2 QueueAudio, <code>AUDIO_S16LSB</code>, period 1024</td><td>live device; rate/channels as requested</td></tr>
             <tr><td>ARM bare-metal (Pi 400 / arm64)</td><td>BCM2835 PWM audio path (Control Panel radio)</td><td>live via PWM backend where wired</td></tr>
             <tr><td>x86_64 UEFI SMP</td><td>VirtIO-Sound / Intel HDA labelled backend</td><td><code>VIO_ERR_INVAL</code> until the HDA register driver lands; callers fall back silently</td></tr>
-            <tr><td>Ports without <code>virtio.c</code></td><td>weak stubs in <code>src/demo/lilcu64_synth.c</code></td><td><code>−1</code> / <code>false</code> / <code>0</code> — link-compatible no-ops</td></tr>
+            <tr><td>Ports without <code>virtio.c</code></td><td>weak stubs in <code>src/media/dsp/dsp_synth.c</code></td><td><code>−1</code> / <code>false</code> / <code>0</code> — link-compatible no-ops</td></tr>
           </tbody>
         </table>
         <div class="callout">
@@ -202,7 +202,7 @@ typedef int vio_status_t;
 
       <section id="deck">
         <h3>2.2 Deck &amp; Panel State (application contract)</h3>
-        <pre><code>/* src/apps/audio_player.c — the Cassette Hi-Fi deck */
+        <pre><code>/* src/media/player/audio_player.c — the Cassette Hi-Fi deck */
 typedef enum { TAPE_TYPE_I_NORM, TAPE_TYPE_II_CRO2,
                TAPE_TYPE_III_FECR, TAPE_TYPE_IV_METAL } CASSETTE_TAPE_TYPE;  /* 120 µs / 70 µs EQ */
 typedef enum { DOLBY_OFF, DOLBY_B, DOLBY_C } DOLBY_MODE;

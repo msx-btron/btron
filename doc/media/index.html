@@ -96,7 +96,7 @@
         <p>
           B-Media specifies the <strong>abstract media pipes</strong>: a pipeline/graph subsystem in the
           shape of GStreamer, built into the kernel tree with zero external dependencies
-          (<code>src/apps/orchestra.c</code>), and the <strong>real-time substrate</strong> those pipes are
+          (<code>src/media/orchestra/orchestra.c</code>), and the <strong>real-time substrate</strong> those pipes are
           budgeted on — plane periods and WCET budgets (<code>include/btron/async_rt.h</code>), the CAS
           multicursor ring with per-producer lanes (<code>src/cores/core_smp.c</code>), the AMP I/O-core
           heartbeat/takeover handshake, and the wait-free seqlock pointer snapshot.
@@ -115,7 +115,7 @@
           Normative sources: <code>doc/txt/ASYNC.txt</code> §0.1/§9/§10 (planes, budgets, pass table),
           <code>doc/txt/SMP-AMP-SYNC-IO-HARDENING.txt</code> §6.5/§7.2–§7.4 (ring geometry, heartbeat bars,
           the <code>BTRON_MP</code> gate), <code>doc/md/SMP.md</code> (address space, actor runtime,
-          <code>core_smp.c</code> plan), <code>src/apps/orchestra.c</code> (the shipped C graph), and the
+          <code>core_smp.c</code> plan), <code>src/media/orchestra/orchestra.c</code> (the shipped C graph), and the
           oracles <code>verify/models/media_model.ml</code> / <code>media_smp_model.ml</code>.
         </p>
       </section>
@@ -208,7 +208,7 @@
       <!-- ═══════ Part 2 ═══════ -->
       <section id="gsttypes">
         <h2>Part 2 — Data Structures, Types &amp; Enumerations</h2>
-        <h3>2.1 Graph Types (verbatim from <code>src/apps/orchestra.c</code>)</h3>
+        <h3>2.1 Graph Types (verbatim from <code>src/media/orchestra/orchestra.c</code>)</h3>
         <pre><code>typedef enum { GST_STATE_VOID_PENDING, GST_STATE_NULL, GST_STATE_READY,
                GST_STATE_PAUSED, GST_STATE_PLAYING } GstState;
 typedef enum { GST_STATE_CHANGE_FAILURE, GST_STATE_CHANGE_SUCCESS,

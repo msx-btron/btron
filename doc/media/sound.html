@@ -98,10 +98,12 @@
       <section id="scope">
         <h2>Scope &amp; the 0-Byte Doctrine</h2>
         <p>
-          B-Sound specifies the synthesis side of audio: <code>src/demo/lilcu64_synth.c/.h</code>
-          (lifecycle, voice pool, shims, VirtIO pump), <code>src/demo/lilcu64_wa.c/.h</code>
-          (scheduled node engine), <code>src/demo/lilcu64_score.c</code> (1:1 transcriptions of the
-          four <code>index.html</code> track scores), and <code>src/demo/lilcu64_demo.c/.h</code>
+          B-Sound specifies the synthesis side of audio: <code>src/media/dsp/dsp_synth.c/.h</code>
+          (lifecycle, voice pool, shims, VirtIO pump), <code>src/media/dsp/dsp_wa.c/.h</code>
+          (scheduled node engine), <code>src/media/dsp/dsp_shims.c/.h</code> (1:1 transcriptions of the
+          four <code>index.html</code> track scores and Orchestra shims), <code>src/media/dsp/dsp_insert.c/.h</code>
+          (insert DSP effects), <code>src/media/dsp/dsp_bsf.c</code> / <code>dsp_task.c</code> / <code>dsp_window.c</code>
+          (BSF real-time DSP, InterCore audio task, and Synth window), and <code>src/media/sdk/lilcu64_demo.c/.h</code>
           (the demoscene window that consumes them). Normative prose: <code>doc/txt/SOUND.txt</code>
           (shim physics, DSP primitives, timing equations) and <code>doc/txt/LILCU64-DEMOSCENE.txt</code>
           (kinematics ↔ shim wiring, track cue tables).
@@ -115,7 +117,7 @@
         <p>
           B-Sound never touches hardware: it renders into an <code>int16_t</code> buffer and hands it to the
           five B-Audio driver calls (<a href="audio.html">virtio_sound_write and friends</a>),
-          whose weak stubs — declared right here in <code>lilcu64_synth.c</code> — keep every port of the
+          whose weak stubs — declared right here in <code>dsp_synth.c</code> — keep every port of the
           build matrix linkable with no audio device at all.
         </p>
       </section>
@@ -132,7 +134,7 @@
           ADSR envelopes convolved through biquad bodies — then self-disposes when its envelope reaches
           zero. Shims are stateless at call time; state lives only in the voice pool.
         </p>
-        <pre><code> 3D kinematics (lilcu64_demo.c)          procedural DSP (lilcu64_synth.c)
+        <pre><code> 3D kinematics (lilcu64_demo.c)          procedural DSP (dsp_synth.c)
  ┌────────────────────────────┐   phase-locked   ┌────────────────────────────┐
  │ IDLE   isovolumetric breath │ ───────────────▶ │ shimPulseBell  (chi drone)  │
  │ WADDLE zero-crossings       │ ───────────────▶ │ shimWaddle root/fifth +kick │
@@ -237,7 +239,7 @@
       </section>
 
       <section id="voice">
-        <h3>2.2 Legacy Voice (<code>lilcu64_synth.c</code>)</h3>
+        <h3>2.2 Legacy Voice (<code>dsp_synth.c</code>)</h3>
         <pre><code>typedef struct {
     bool   active;
     int    wave_type;      /* 0 SINE, 1 TRIANGLE, 2 SAW, 3 PULSE, 4 NOISE, 5 FM_BELL */
@@ -260,7 +262,7 @@
       </section>
 
       <section id="wanode">
-        <h3>2.3 Scheduled Node &amp; Automation Events (<code>lilcu64_wa.h</code>)</h3>
+        <h3>2.3 Scheduled Node &amp; Automation Events (<code>dsp_wa.h</code>)</h3>
         <pre><code>/* Oscillator waveforms */
 #define WA_SINE 0 · WA_TRIANGLE 1 · WA_SAWTOOTH 2 · WA_SQUARE 3 · WA_NOISE 4
 /* BiquadFilterNode types */
@@ -418,7 +420,7 @@ void lilcu64_shim_chirp(void);   /* chirp == pulse_squash(1.0, 1.0) */</div>
           </table>
         </div>
 
-        <h3 id="waapi">3.6 WebAudio Engine (<code>lilcu64_wa.h</code>)</h3>
+        <h3 id="waapi">3.6 WebAudio Engine (<code>dsp_wa.h</code>)</h3>
         <div class="api-card">
           <div class="api-header"><span class="api-name">wa_* graph surface</span><span class="ret-badge">WaNode* / void</span></div>
           <p>The score-authoring API — a re-implementation of exactly the WebAudio subset
@@ -446,7 +448,7 @@ void    wa_render(float *mono, size_t frames);   /* advances the clock */</div>
           </table>
         </div>
 
-        <h3 id="scoreapi">3.7 Score API (<code>lilcu64_score.h</code>) &amp; demo window</h3>
+        <h3 id="scoreapi">3.7 Score API (<code>dsp_shims.h</code>) &amp; demo window</h3>
         <div class="api-card">
           <div class="api-header"><span class="api-name">lc_score_*</span><span class="ret-badge">double / void</span></div>
           <div class="api-signature">double lc_score_length(int track);        /* loop seconds; 0.0 = not a score */
@@ -492,7 +494,7 @@ WND   *open_lilcu64_demo_window(void);          /* demo.h; NULL on failure */</d
 
       <section id="choreo">
         <h3>4.2 Choreography dispatch (audio clock drives animation)</h3>
-        <pre><code>/* src/demo/lilcu64_demo.c — update_mascot() pattern, LILCU64-DEMOSCENE §8 */
+        <pre><code>/* src/media/sdk/lilcu64_demo.c — update_mascot() pattern, LILCU64-DEMOSCENE §8 */
 if (lilcu64_synth_get_active_track() == 1) {
     float t = lilcu64_synth_get_track_time();     /* sample-accurate, 0..25.8 */
     if      (t &lt;  4.280f) { set_animation(ANIM_FLOAT); }

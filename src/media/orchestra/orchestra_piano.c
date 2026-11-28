@@ -1,6 +1,6 @@
 #include "orchestra_desk.h"
 #include <media/orch_chk.h>
-#include "bsound_score.h"
+#include "../dsp/dsp_shims.h"
 #include <math.h>
 
 static WND *s_wnd;

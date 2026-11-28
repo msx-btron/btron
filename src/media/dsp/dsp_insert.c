@@ -1,5 +1,5 @@
-#include "bsound_insert.h"
-#include "bsound_synth.h"
+#include "dsp_insert.h"
+#include "dsp_synth.h"
 #include <math.h>
 #include <string.h>
 

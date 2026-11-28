@@ -5,8 +5,8 @@
  */
 #include <media/orchestra.h>
 #include <media/orch_chk.h>
-#include "bsound_wa.h"
-#include "bsound_insert.h"
+#include "../dsp/dsp_wa.h"
+#include "../dsp/dsp_insert.h"
 #include <stdio.h>
 #include <string.h>
 #include <btron/libc_shim.h>

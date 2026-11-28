@@ -1,5 +1,5 @@
 /*
- * B-System (BTRON 3.20) — src/media/synth/audio_nexus.c
+ * B-System (BTRON 3.20) — src/media/dsp/dsp_task.c
  * InterCore Nexus SPSC Lock-Free Audio Tract Implementation
  *
  * Decouples DSP synthesis (BSF & LilCu64) from UI/compositor threads via
@@ -15,7 +15,7 @@
 #include <media/orch_rt.h>
 #include <btron/bsf.h>
 #include <btron/itron.h>
-#include "bsound_synth.h"
+#include "dsp_synth.h"
 #include <string.h>
 
 /* Weak Orchestra/SMF & clock hooks so standalone tests link without orch_rt.c */

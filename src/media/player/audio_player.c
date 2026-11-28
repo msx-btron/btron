@@ -1,5 +1,5 @@
 /*
- * B-System (BTRON 3.20) — src/media/cassette/audio_player.c
+ * B-System (BTRON 3.20) — src/media/player/audio_player.c
  * Pro B-System DJ/VJ Event Console & Hierarchical BSF Track Deck.
  *
  * Clean pro-audio instrument layout: real-time Stereo Peak/RMS/LIM metering,
@@ -20,7 +20,7 @@
 #include <media/orchestra.h>
 #include <media/audio_nexus.h>
 #include <media/synth.h>
-#include "bsound_synth.h"
+#include "../dsp/dsp_synth.h"
 #include <btron/libc_shim.h>
 #include <math.h>
 #include <string.h>

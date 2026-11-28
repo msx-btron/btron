@@ -4,9 +4,9 @@
  */
 #include <media/orchestra.h>
 #include <media/orch_chk.h>
-#include "bsound_wa.h"
-#include "bsound_insert.h"
-#include "bsound_score.h"
+#include "../dsp/dsp_wa.h"
+#include "../dsp/dsp_insert.h"
+#include "../dsp/dsp_shims.h"
 #include <btron/bsf.h>
 #include <media/audio_nexus.h>
 extern void synth_set_orch_mode(const char *label);

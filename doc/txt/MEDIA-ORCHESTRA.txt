@@ -11,10 +11,10 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
          doc/md/MEDIA.md,
          doc/media/index.html, doc/media/audio.html,
          doc/media/sound.html,
-         src/media/orchestra.c, src/media/gst_rt.c,
-         src/media/orchestra_session.c, src/media/orchestra_smf.c,
-         include/media/gst_rt.h, include/apps/orchestra.h,
-         include/apps/orch_chk.h,
+         src/media/orchestra/orchestra.c, src/media/orchestra/orch_rt.c,
+         src/media/orchestra/orchestra_session.c, src/media/orchestra/orchestra_smf.c,
+         include/media/orch_rt.h, include/media/orchestra.h,
+         include/media/orch_chk.h,
          include/device/virtio.h.
 
 Анотація
@@ -32,7 +32,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   фіксованої довжини. Латентність звуку є довжиною черги пристрою. Час, за
   який процесор встигає блок, цієї довжини не замінює.
 
-  Тіло описує зібраний пульт: десять файлів у src/media, одне ядро gst_rt.c і
+  Тіло описує зібраний пульт: десять файлів у src/media, одне ядро orch_rt.c і
   файл сесії, який читається з реального дерева. Стан дерева до цього
   контракту і план робіт PR 1–11, виконаний повністю, винесені в розділ 18;
   розділ 18 не є нормативним. Там само лежать імена, які зникли з дерев:
@@ -160,18 +160,18 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
       orchestra_session.c   1761   файл сесії, undo, відкриті шляхи
       orchestra_smf.c       1317   SMF
 
-  Разом 7712 рядків. Медіа — src/media/gst_rt.c, 1761 рядок, разом із
-  include/media/gst_rt.h, 239; разом рівно 2000 і в пультовий лічильник не
-  входять. Спільний заголовок src/media/orchestra_desk.h, 56 рядків, тримає
-  шви малюнка і три положення layout. include/apps/orchestra.h тримає
+  Разом 7712 рядків. Медіа — src/media/orchestra/orch_rt.c, 1761 рядок, разом із
+  include/media/orch_rt.h, 239; разом рівно 2000 і в пультовий лічильник не
+  входять. Спільний заголовок src/media/orchestra/orchestra_desk.h, 56 рядків, тримає
+  шви малюнка і три положення layout. include/media/orchestra.h тримає
   кольори ORCH_COL_*, три шляхи й ідентифікатори команд. include/apps/
   orch_chk.h, 15 рядків, тримає orch_check: перевірка без side-ефекту,
   відмова записує рядок і повертає керування викликацькому, не робить abort,
   не алокує і не друкує (правило JPL 5).
 
   Файла src/apps/orchestra.c у дереві немає. Пульт малює, тримає меню і
-  викликає лише те, що опубліковано в gst_rt.h. orchestra_session.c і
-  orchestra_smf.c не включають wnd.h і app_menu.h; gst_rt.c не включає wnd.h,
+  викликає лише те, що опубліковано в orch_rt.h. orchestra_session.c і
+  orchestra_smf.c не включають wnd.h і app_menu.h; orch_rt.c не включає wnd.h,
   app_menu.h і dp.h. Про шари — §3.1.
 
 
@@ -180,17 +180,17 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
 
   Синтез лежить у src/demo і цією статтею не замінюється іншим рушієм.
 
-  lilcu64_synth.c має MAX_VOICES 48, структуру SynthVoice і alloc_voice,
+  dsp_synth.c має MAX_VOICES 48, структуру SynthVoice і alloc_voice,
   який забирає голос із найменшою амплітудою. RENDER_BLOCK дорівнює 32.
   master_soft_clamp вже написаний. Множник 30000/32767 живе лише всередині
   render_block. lilcu64_shim_pulse_bell є двохоператорним FM; літерал
-  v->fm_index = 1.8f стоїть у lilcu64_synth.c рядок 173, як вимагає §5, і
+  v->fm_index = 1.8f стоїть у dsp_synth.c рядок 173, як вимагає §5, і
   літерала 2.2f там більше немає. lilcu64_synth_init (рядок 513),
   lilcu64_synth_close і lilcu64_synth_pump_virtio повертаються одразу, коли
   lilcu64_set_audio_owner тримає власника 1; без цього прапорця init
   відкриває пристрій власною частотою. Прапорець і шов власника — §3.2.
 
-  lilcu64_wa.c має WA_MAX_NODES 4096, а за ознаки BTRON_PS2_TARGET — 512
+  dsp_wa.c має WA_MAX_NODES 4096, а за ознаки BTRON_PS2_TARGET — 512
   (рядки 20 і 23). wa_time є часткою s_clock / s_sr, рядок 90. Ревербератор
   має WA_REVERB_COMBS 4 і WA_REVERB_APS 4 на канал, плюс лінії 93 BPM.
   wa_set_reverb і reverb_process уже є. WaNode має один біквад. wa_filter не
@@ -199,12 +199,12 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   для BP добротність лінійна, біля рядка 163. reverb_process додає сухий
   сигнал до мокрого, а при вимкненому ревербераторі додає лише сухий.
 
-  lilcu64_score.c містить тіла всіх шимів 1–23, включно з shimViolin (рядок
+  dsp_shims.c містить тіла всіх шимів 1–23, включно з shimViolin (рядок
   1844), shimCello (1895) і shimTimpani (1954); тіла 40, 41, 42, 43, 46, 47,
   52, 56–60, 68, 70–73 з карти §5 саме звідти. Диспетчер lc_shim_note приймає
   номери 1..12 і 13..23 двома гілками (рядки 2088–2089) і рахує відмову
   поза ними; лічильник читає lc_shim_refusals. Номери тримає enum LC_SHIM у
-  lilcu64_score.h: 1 є squash, 21 — violin, 22 — cello, 23 — timpani; 24 і 25
+  dsp_shims.h: 1 є squash, 21 — violin, 22 — cello, 23 — timpani; 24 і 25
   є лише ідентифікаторами захоплення, hammer і swoosh, і диспетчеру не їдуть.
   Демо лишається на LILCU64_AUDIO_RATE 44100. У doc/media/index.html оголошені
   25 функцій shim*, рядки 3373–4390. doc/pdf/btron-sound.tex і
@@ -215,7 +215,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   висоту MIDI. shimKick приймає висоту в герцах; типове значення в JS — 65.
   shimGrandPiano уже містить атаку 8 мс і параметр duration; типове значення
   в JS — 1.2 с. shimKickD має тривалість 0.16 с. Адитивний shimPulseBell у
-  lilcu64_score.c і в index.html є вісьмома синусами; це не
+  dsp_shims.c і в index.html є вісьмома синусами; це не
   lilcu64_shim_pulse_bell. doc/media/sound.html у §2.2 називає для FM пару
   2.76 і 1.8.
 
@@ -252,7 +252,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
 
   Публічне ядро GStreamer, media/*.c, у дереві, з якого для цієї статті
   рахувались лише заголовки, має 113528 рядків і тягне GLib, GObject, потоки
-  GstTask і алокації. src/media/gst_rtc.c є Linux MCU для WebRTC і json-glib,
+  GstTask і алокації. src/media/dsp/dsp_graph.c є Linux MCU для WebRTC і json-glib,
   не звуковим трактом Orchestra. Жодне з цих тіл не копіювалось. Жоден
   репозиторій читача SMF для цієї статті не відкривався. Норма SMF — текст
   Standard MIDI Files 1.0 асоціації MMA.
@@ -263,11 +263,11 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   демо-сцени; коментар біля нього каже, що ціль, яка вже тягне DEMO_SRCS,
   повторно цей список не лінкує. GL_SRCS тягне DEMO_SRCS, і те саме робить
   PS2_GL_SRCS. COMMON_SRCS і COMMON_NO_SDL_SRCS містять десять файлів пульта
-  з §2.2 і gst_rt.c. LILCU64_ENGINE_SRCS додається лише там, де COMMON уже є,
+  з §2.2 і orch_rt.c. LILCU64_ENGINE_SRCS додається лише там, де COMMON уже є,
   а DEMO_SRCS немає: у PC98_SRCS, ARM32_BAREMETAL_SRCS,
   ARM64_BAREMETAL_SRCS і M68K_SRCS. FOMA_SRCS Orchestra не містить:
   src/desktop/main_mobile.c його не лінкує. Host-ціль album_encode лінкує
-  album_encode.c з orchestra_session.c, orchestra_smf.c, gst_rt.c і рушієм
+  album_encode.c з orchestra_session.c, orchestra_smf.c, orch_rt.c і рушієм
   lilcu64 (wa, score, insert) на бібліотеці C; в образ вона не входить. Вона
   пише SYS/*.orch і SYS/*.mid альбому §7.2.
 
@@ -299,26 +299,26 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   Три шари. Стрілка залежності веде лише вниз.
 
       Пульт і сесія
-      src/media/orchestra.c            (меню, тік, команди)
-      src/media/orchestra_stage.c      W_STAGE
-      src/media/orchestra_arrange.c    W_ARRANGE
-      src/media/orchestra_piano.c      W_PIANO
-      src/media/orchestra_score.c      W_SCORE
-      src/media/orchestra_mix.c        W_MIX
-      src/media/orchestra_insert.c     W_INSERT
-      src/media/orchestra_about.c      W_ABOUT
-      src/media/orchestra_session.c    файл сесії, undo
-      src/media/orchestra_smf.c        SMF
+      src/media/orchestra/orchestra.c            (меню, тік, команди)
+      src/media/orchestra/orchestra_stage.c      W_STAGE
+      src/media/orchestra/orchestra_arrange.c    W_ARRANGE
+      src/media/orchestra/orchestra_piano.c      W_PIANO
+      src/media/orchestra/orchestra_score.c      W_SCORE
+      src/media/orchestra/orchestra_mix.c        W_MIX
+      src/media/orchestra/orchestra_insert.c     W_INSERT
+      src/media/orchestra/orchestra_about.c      W_ABOUT
+      src/media/orchestra/orchestra_session.c    файл сесії, undo
+      src/media/orchestra/orchestra_smf.c        SMF
                  |
                  v
       Медіа
-      src/media/gst_rt.c, include/media/gst_rt.h
+      src/media/orchestra/orch_rt.c, include/media/orch_rt.h
                  |
                  v
       Система
       virtio_sound_*, async_rt.h, файли /SYS
 
-  Пульт малює, тримає меню і викликає лише те, що опубліковано в gst_rt.h:
+  Пульт малює, тримає меню і викликає лише те, що опубліковано в orch_rt.h:
   зміна стану, публікація знімка і читання телеметрії. Пульт не викликає
   virtio_sound_write і не містить тіл chain. Сесія тримає знімок подій, файл
   і SMF. Сесія не включає wnd.h, не малює і не пише в пристрій. Медіа
@@ -327,9 +327,9 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   wnd.h, app_menu.h і dp.h. Система не бачить меню і не знає імен Rock,
   Classic, Orchestra.
 
-  Типи Orch* живуть у include/media/gst_rt.h: OrchView, OrchTrack, OrchScene,
+  Типи Orch* живуть у include/media/orch_rt.h: OrchView, OrchTrack, OrchScene,
   OrchEvent, OrchPort. Тіла ланцюга — render_graph, sound_on, chase_on,
-  ring_apply — статичні в gst_rt.c і з заголовка не видні.
+  ring_apply — статичні в orch_rt.c і з заголовка не видні.
   orchestra_dispatch_midi_event живе в медіа: його має кликати доставка MIDI
   системи, не paint. Живого викликацького у дереві поки немає: драйвера
   MIDI-входу в цій збірці немає, port 0 існує описом (§7), і ця функція
@@ -345,19 +345,19 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   orchestra_piano.c 697. Стелю можна підняти свідомим рішенням або різати
   редактори; розрив тримає §15, ризик 14. orchestra_session.c — не
   довший за 1800; тепер 1761. orchestra_smf.c — не довший за 1400; тепер
-  1317. gst_rt.c разом із заголовком не довший за 2000 і в ці три лічильники
+  1317. orch_rt.c разом із заголовком не довший за 2000 і в ці три лічильники
   не входить; тепер рівно 2000. Таблиці шаблонів і альбому входять у стелю
-  сесії. Окремий файл lilcu64_insert.c лежить у шарі синтезу з §2.3, не є
+  сесії. Окремий файл dsp_insert.c лежить у шарі синтезу з §2.3, не є
   двадцять четвертим шимом і в жодну зі стель не входить. Ріжемося на
   стелі так, як і раніше: paint і коментарі, не алгоритми і не таблиці.
 
   Лінковка спирається на списки Makefile з §2.4 і не дублює їх.
-  LILCU64_ENGINE_SRCS складається з lilcu64_wa.c, lilcu64_score.c,
-  lilcu64_synth.c і lilcu64_insert.c; lilcu64_demo.c туди не входить. У
+  LILCU64_ENGINE_SRCS складається з dsp_wa.c, dsp_shims.c,
+  dsp_synth.c і dsp_insert.c; lilcu64_demo.c туди не входить. У
   COMMON_NO_SDL_SRCS цей список не додається, бо UEFI і PS2 уже тягнуть
   DEMO_SRCS. Список додається лише в ARM32_BAREMETAL_SRCS,
   ARM64_BAREMETAL_SRCS, PC98_SRCS і M68K_SRCS, де пульт уже є, а DEMO_SRCS
-  немає. lilcu64_insert.c входить у той самий ENGINE, у DEMO_SRCS і в
+  немає. dsp_insert.c входить у той самий ENGINE, у DEMO_SRCS і в
   CAPTURE_SCREENS_SRCS, кожного списку один раз. FOMA_SRCS Orchestra не
   отримує.
 
@@ -470,7 +470,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   чвертю. Інтервал — 40 тіків, той самий крок, що в контрольній четвірці.
   Байт 0xF8 нікуди не виводиться: ні в UART, ні в DIN, ні в RTP, ні в порт.
   Лічильник імпульсів — поле OrchView midi_clock, яке росте через
-  orch_count_sat (gst_rt.c:1126 і 1142). У 6/8 на долю припадає 12
+  orch_count_sat (orch_rt.c:1126 і 1142). У 6/8 на долю припадає 12
   таких імпульсів, на чверть — 24. Фаза від такту 0: перший імпульс на тіку
   0. Імпульс додається до лічильника, коли tick(N)/40 зростає, і один раз на
   переході в PLAYING, якщо tick(N) ділиться на 40, включно з тіком 0.
@@ -481,7 +481,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
 
   Слова цього підрозділу — контракт пайплайна для RTOS класу NuttX і BTRON.
   Вони покривають механізм, не дерево media/*.c з §2.4. Тіла звідти і з
-  gst_rtc.c не входять у шар медіа.
+  dsp_graph.c не входять у шар медіа.
 
   Елемент, пад і ланка. Граф — статичний s_kind[16] медіа-шару з лічильником
   s_made_n; лічильник публікується як OrchView.element_count і читається
@@ -526,7 +526,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
                                    virtiosndsink
                                 virtio_sound_write
 
-  Стан пайплайна — NULL, READY, PAUSED або PLAYING; enum лежить у gst_rt.h, і
+  Стан пайплайна — NULL, READY, PAUSED або PLAYING; enum лежить у orch_rt.h, і
   він же годує рядок показу з §12.4. VOID_PENDING лишається словом B-Media і в
   цей автомат не входить. Відмова переходу не змінює попередній стан. ASYNC
   означає таку відмову, не очікування годинника. gst_rt_boot лишає сесію в
@@ -580,7 +580,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
 
   Поза контрактом, і тому в шар медіа не входить: GObject, GLib, gst-launch,
   завантажувач .so, ghost pad, вкладений bin, request pad з алокацією,
-  відео, теги, TOC, RTP, WebRTC, кодеки. src/media/gst_rtc.c у цей список не
+  відео, теги, TOC, RTP, WebRTC, кодеки. src/media/dsp/dsp_graph.c у цей список не
   переноситься.
 
 
@@ -619,7 +619,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
 
   lc_shim_note ставить s_T = 0 викликом lc_set_score_base(0) і передає t =
   wa_time(). Статичний шим рахує S = s_T + t. Фраза рахує nT = S + Note.t,
-  як shimGuitar біля lilcu64_score.c:227. Note.t = 0 у диспетчері є зсувом
+  як shimGuitar біля dsp_shims.c:227. Note.t = 0 у диспетчері є зсувом
   фрази всередині S, не ремонтом годинника. Orchestra lc_score_schedule не
   викликає.
 
@@ -660,19 +660,19 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
            x in [-1, 1]
 
   Крива рівняння 10 живе в OrchView як float curve[1024] з сусіднім int16
-  curve_k (include/media/gst_rt.h:195–196). Тіло lc_curve_build у
-  src/demo/lilcu64_insert.c:84–97 бере k з обмежувачем 0..100 і ставить
+  curve_k (include/media/orch_rt.h:195–196). Тіло lc_curve_build у
+  src/media/dsp/dsp_insert.c:84–97 бере k з обмежувачем 0..100 і ставить
   x = -1 + 2i/1023 для i = 0..1023; воно не аллокує і не пише нікуди крім
   dst. gst_rt_boot викликає lc_curve_build(g.curve, 25) і присвоює
-  g.curve_k = 25 (src/media/gst_rt.c:1387–1388), тобто таблиця не буває
+  g.curve_k = 25 (src/media/orchestra/orch_rt.c:1387–1388), тобто таблиця не буває
   незакритою навіть до першого тіка. Дальше її перераховує orch_build_curve
-  (src/media/orchestra_session.c:1745–1761), яку orchestra_ui_tick кличе
+  (src/media/orchestra/orchestra_session.c:1745–1761), яку orchestra_ui_tick кличе
   перед gst_seq_begin: функція обходить доріжки 0..track_count, бере k з P0
   або P1 кожного інсерта SAT залежно від слота — переможцем стає останній
   знайдений, — обмежує його 0..100 і повертається, не торкаючись таблиці,
   якщо k збігся з curve_k. Рендер лише читає:
-  lc_insert_apply дістає g.curve як аргумент (src/media/gst_rt.c:927), а
-  apply_sat через lc_curve_read (lilcu64_insert.c:100–113) клампить x у
+  lc_insert_apply дістає g.curve як аргумент (src/media/orchestra/orch_rt.c:927), а
+  apply_sat через lc_curve_read (dsp_insert.c:100–113) клампить x у
   [-1, 1], рахує i = (int)((x+1)*511.5) і бере одне значення без
   інтерполяції. JS-зразок на 44100 точок є тим самим виразом; тут він
   дискретизований у 1024 точки, щоб BSS не ріс на кожен інсерт.
@@ -795,75 +795,75 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   Програма є рядком виклику шима з §2.3. Нових C-функцій інструмента немає.
   Імен shim* в index.html — 25, і всі 25 мають тіло в дереві, але окремий
   номер у диспетчері беруть лише 23 з них. Нумерація — enum LC_SHIM_* у
-  src/demo/lilcu64_score.h:26–49, від LC_SHIM_SQUASH = 1 до
+  src/media/dsp/dsp_shims.h:26–49, від LC_SHIM_SQUASH = 1 до
   LC_SHIM_TIMPANI = 23; номера 24 не існує. Двоє без власного номера,
   shimPianoHammer і shimPedalSwoosh, — допоміжні тіла, які інші шими кличуть
   напряму, і з диспетчера вони не викликаються. Розкладка — lc_shim_note у
-  lilcu64_score.c:2084–2091: номери 1..12 ідуть у note_1_12, номери 13..23 у
+  dsp_shims.c:2084–2091: номери 1..12 ідуть у note_1_12, номери 13..23 у
   note_13_23, будь-який інший номер збільшує s_shim_refuse, а лічильник
   віддає lc_shim_refusals(). Тіла 21–23 — shimViolin, shimCello й
   shimTimpani — у дереві вже є, тому відмови для цих трьох не рахуються;
   чинний шлях у медіа-шарі стороннього номера не породжує, бо sound_on дістає
   shim лише з рядка таблиці PROG.
 
-  Висоту на вході складає sound_on (src/media/gst_rt.c:552–575). Спершу
+  Висоту на вході складає sound_on (src/media/orchestra/orch_rt.c:552–575). Спершу
   зона key split фільтрує вхідну ноту: key поза [lo, hi] дає -2, і нота не
   звучить; пара lo = 0, hi = 0 читається як 0..127. Далі йде transpose
-  доріжки — LatTrk.tr з OrchTrack.transpose (gst_rt.c:395), — далі transpose
+  доріжки — LatTrk.tr з OrchTrack.transpose (orch_rt.c:395), — далі transpose
   програми ProgRow.tr, далі затискання в 0..127, і лише потім рівняння 5,
-  причому не powf на кожен виклик, а таблиця s_pitch[128] (gst_rt.c:99), яку
-  один раз заповнює pitch_build на gst_rt.c:250–258. Зона split має три
+  причому не powf на кожен виклик, а таблиця s_pitch[128] (orch_rt.c:99), яку
+  один раз заповнює pitch_build на orch_rt.c:250–258. Зона split має три
   положення: 0..127, 0..59, 60..127; їх перемикає orch_cmd_split
-  (src/media/orchestra_session.c:1169–1191) циклом за mod 3. Іншого розкладу
+  (src/media/orchestra/orchestra_session.c:1169–1191) циклом за mod 3. Іншого розкладу
   пари таблиця не бачить, а рядка сесії, який зберіг би її інакше, немає:
   key_lo і key_hi йдуть байтами 51 і 52.
 
   Слот DAW — одна MIDI-нота, не часткова шима. Пул — static OrchSlot
-  s_slot[48] на gst_rt.c:105, і межа 48 в обходах записана літералом
-  (slot_count_tr, gst_rt.c:482–489). Окремо, у самому синтезаторі, є
-  MAX_VOICES 48 (src/demo/lilcu64_synth.c:36) з власним масивом s_voices;
+  s_slot[48] на orch_rt.c:105, і межа 48 в обходах записана літералом
+  (slot_count_tr, orch_rt.c:482–489). Окремо, у самому синтезаторі, є
+  MAX_VOICES 48 (src/media/dsp/dsp_synth.c:36) з власним масивом s_voices;
   два числа збігаються, але це різні пули, і посилатися на MAX_VOICES як на
   довжину слотів медіа-шар не має права.
 
-  Порядок видачі — slot_pick (gst_rt.c:521–535), і він не «вільний слот
+  Порядок видачі — slot_pick (orch_rt.c:521–535), і він не «вільний слот
   спершу». Спершу рахується зайнятість доріжки (slot_count_tr). Якщо вона
   вже не менша за poly, найменш чутний слот цієї ж доріжки забирається
   (slot_quiet з track >= 0) і крадіжка позначена. Якщо ні — береться перший
   вільний (slot_free_idx, индекси зростають від 0), а коли вільних немає,
   крадеться найменш чутний слот узагалі (slot_quiet з track = -1). Проксі —
-  slot_proxy (gst_rt.c:498–505): gain * expf(-(npos - t0)/f_s), тобто tau = 1
-  с, а gain — гучність, записана в слот на note-on (gst_rt.c:605), не поле
+  slot_proxy (orch_rt.c:498–505): gain * expf(-(npos - t0)/f_s), тобто tau = 1
+  с, а gain — гучність, записана в слот на note-on (orch_rt.c:605), не поле
   SynthVoice.amp. Крадіжка збільшує g.steal_voice лише поза експортом
-  (gst_rt.c:609); експортний прохід рахує ті самі крадіжки мовчки, щоб
+  (orch_rt.c:609); експортний прохід рахує ті самі крадіжки мовчки, щоб
   вимір не залежав від того, хто слухає. alloc_voice із §2.3 як і раніше
   краде найменший amp; ця крадіжка в g.steal_voice не додається і саме
   alloc_voice не переписується.
 
-  Відібраний слот замовкає через slot_silence (gst_rt.c:537–543):
+  Відібраний слот замовкає через slot_silence (orch_rt.c:537–543):
   wa_release_bus_key(slots[idx].bus, key) і, якщо слот був FM-дзвоном,
   lilcu64_voice_release(bus, key). Той самий slot_silence стоїть в обході
-  release_all_slots (gst_rt.c:1277–1285), яку кличе єдиний вихід із PLAYING
+  release_all_slots (orch_rt.c:1277–1285), яку кличе єдиний вихід із PLAYING
   у set_state (1446–1451) — і в PAUSED, і в READY, — і gst_rt_panic
   (1296–1310), куди приходить orchestra_session.c:1736 і де слот клацання
   метрона обходиться. gst_rt_stop_voices (1311–1315) теж викликає
   release_all_slots, але в збірці її ніхто не кличе: опублікована,
   невикористана. Після виклику шима sound_on перевіряє, чи щось з'явилось:
-  shim_landed (gst_rt.c:544–550) для дзвона дивиться, чи не ріс
+  shim_landed (orch_rt.c:544–550) для дзвона дивиться, чи не ріс
   lc_shim_refusals, а для решти — чи збільшився
   wa_active_count; якщо ні, слот повертається у пул і нота рахується
   відмовою. Це єдиний випадок, коли відмова синтезатора повертає слот, а не
   лишає його висіти.
 
   poly_max є стелею слотів однієї доріжки. Сімейство може лише знизити її,
-  не підняти: gst_resolve_track (gst_rt.c:352–374) бере r->poly, робить 1 для
+  не підняти: gst_resolve_track (orch_rt.c:352–374) бере r->poly, робить 1 для
   ROCK і ORCHESTRA, для CLASSIC робить 1 на всіх рядках, крім програми 0, і
   наприкінці ще раз обмежує значенням r->poly. Перед видачею слота poly
-  нижче 1 піднімається до 1 (gst_rt.c:579), а slot_pick перевіряє, що стеля не
+  нижче 1 піднімається до 1 (orch_rt.c:579), а slot_pick перевіряє, що стеля не
   більша за 48. Число 6 у рядка 0 — це стеля фортепіано, а не пулу.
 
   One-shot — це дев'ять рядків таблиці з shot = 1: 47 Timpani, 80 Pulse,
   102 Dance, 103 Zap, 112 Chime, 116 Kick, 117 Snare, 118 Hat і 119 Ind.Kick.
-  Тривалість їм дає не політика рядка, а pick_dur (gst_rt.c:456–468), який
+  Тривалість їм дає не політика рядка, а pick_dur (orch_rt.c:456–468), який
   для shot повертає fixed = dur10 / 100: 1.2 с литаврам, 2.4 с пульсу, 0.85 с
   танцю, 0.12 с запу, 0.70 с дзвіночку, 0.16 с керу, 0.15 с снару і 0.22 с
   промисловому керу. Hat має dur10 = 0 і відловлюється раніше за решту:
@@ -871,32 +871,32 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   one-shot у цьому змісті: її shot = 0, а sound_on веде її окремою гілкою до
   lilcu64_shim_pulse_bell, не до lc_shim_note. Адитивний shimPulseBell із
   score до пулу подій не дійшов і програмою не є. One-shot не слухає
-  note-off: slot_drop_key (gst_rt.c:626–637) пропускає слоти з oneshot = 1, і
+  note-off: slot_drop_key (orch_rt.c:626–637) пропускає слоти з oneshot = 1, і
   вони знімаються лише строком у slots_expire (612–625). Решта отримує
   тривалість події, а живий note-on — 8.0 с із обрізанням на note-off.
   Виняток — зброєний прохід: mode = 2 з evsec > 0.02 повертає evsec ще до
   перевірки shot, тож після пошуку one-shot звучить тривалість події, а не
   свою фіксовану довжину. Note-on із velocity 0 є note-off, як у MIDI 1.0
-  (gst_rt.c:1554), а sound_on відхиляє vel <= 0 на вході (562).
+  (orch_rt.c:1554), а sound_on відхиляє vel <= 0 на вході (562).
 
-  Живий шлях — note_on_tracks і note_off_tracks (gst_rt.c:1478–1535) — у
+  Живий шлях — note_on_tracks і note_off_tracks (orch_rt.c:1478–1535) — у
   дереві є, але викликається лише з orchestra_dispatch_midi_event (1536), а
   її в збірці ніхто не кличе: драйвера MIDI-in тут немає. Тому mode = 1 із
   8.0-секундним note-on і обрізанням по note-off у робочому пульті поки що
   нечутий; чутні mode 0 і mode 2 із chase_on.
 
   Ударні три номери несуть velocity в полі частоти. sound_on для kind =
-  SNARE, HAT і INDKICK замінює play_hz на (float)vel (gst_rt.c:577–578), і
+  SNARE, HAT і INDKICK замінює play_hz на (float)vel (orch_rt.c:577–578), і
   диспетчер порівнює вже його: shimSnare(t, vol, hz >= 110.0f) дає
   isRimshot = 1 при velocity не менше 110, shimHiHat(t, hz >= 100.0f, vol)
-  дає open = 1 при velocity не менше 100 (lilcu64_score.c:2050–2051).
+  дає open = 1 при velocity не менше 100 (dsp_shims.c:2050–2051).
   Висота MIDI для цих трьох справді ігнорується — її підміняє velocity, а
   сигнатура шима другого аргумента не має. shimIndustrialKick(t, vol)
   частоти не бере взагалі. shimKick отримує f(n) як pitch у герцах: kind =
   KICK у заміну не входить.
 
   Фразові шими shimGuitar, shimSaxFlute, shimCyberLead, shimViolin і
-  shimCello отримують один Note на стеку (lilcu64_score.c:2035, 2059),
+  shimCello отримують один Note на стеку (dsp_shims.c:2035, 2059),
   заповнений fill_note (1975–1984): {f = hz, d = max(dur, 0.02), v = vol,
   t = 0, slide = 0}, і викликаються як (t, &n, 1, 1.0f) — один нотний
   елемент, без акорду. shimCello дістає п'ятий аргумент 0, тобто isPizz = 0.
@@ -905,7 +905,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   таких номерів у діапазонах 1..12 і 13..23 не залишилось.
 
   карти з 128 індексів у дереві немає. Є static const ProgRow PROG[32]
-  (gst_rt.c:54–85), впорядкована за gm, і prog_by_gm (336–345) — лінійний
+  (orch_rt.c:54–85), впорядкована за gm, і prog_by_gm (336–345) — лінійний
   пошук по 32 рядках, який або повертає рядок, або 0. Рядок — це і є
   визначена програма; решта 96 номерів GM не визначені, і кожен з них
   збільшує refuse_program: у gst_resolve_track (352–363), де старі shim,
@@ -922,7 +922,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   poly в таблиці — стеля після завантаження програми, ще до зниження
   сімейством. tr — transpose програми в півтонах. Ключ — treble або bass,
   тобто поле clef з 0 і 1; єдиний читач — orchestra_score.c:745 і 836, звідти
-  draw_clef (328) бере басовий ключ, а латч копіює clef (gst_rt.c:394) лише
+  draw_clef (328) бере басовий ключ, а латч копіює clef (orch_rt.c:394) лише
   щоб не втрачати поле — синтез його не читає. Окремого альтового ключа
   немає. Колонка даних називає
   або число всередині шима, або частоту інсерта EQ; у масив p[] сесії
@@ -944,7 +944,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
       LP 180 Гц; виклик через shimWaddleD
   33  Bass       shimIndustrialBass    bs    1   0
       шим: LP 2600.0f, Q 4.5f, sweep до 420.0f
-      (lilcu64_score.c:347). Інсерт EQ ROCK,
+      (dsp_shims.c:347). Інсерт EQ ROCK,
       окремо: LP 800 Гц, Q 0.7
   38  Continuo   shimPedalBass         bs    1   0
       назва MMA Synth Bass 1 не заявляється
@@ -1012,10 +1012,10 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   Контрабас не займає shimPedalBass, бо той зайнятий continuo.
 
   Програма Bell викликає lilcu64_shim_pulse_bell(vol, f(n)/440) — рядок
-  lilcu64_synth.c:166–179, а не адитивний shimPulseBell. sound_on веде її
-  окремою гілкою (gst_rt.c:583–590) і ніколи не передає її номер у
+  dsp_synth.c:166–179, а не адитивний shimPulseBell. sound_on веде її
+  окремою гілкою (orch_rt.c:583–590) і ніколи не передає її номер у
   lc_shim_note. Відношення fm/fc = 2.76 і індекс I = 1.8 за рівнянням 9:
-  v->fm_ratio = 2.76f, v->fm_index = 1.8f (lilcu64_synth.c:172–173); 2.2f
+  v->fm_ratio = 2.76f, v->fm_index = 1.8f (dsp_synth.c:172–173); 2.2f
   у цій функції немає. Носій — поле VOICE_WAVE_FM_BELL уже відвантаженої
   SynthVoice, амплітуда 0.20 * vol. Параметр decay у функцію не додається:
   сигнатура лишається (vol_mul, pitch_mul), а догасання ставить
@@ -1028,11 +1028,11 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   чергою wa_release_bus_key.
 
   Rhodes, програма 4, у DAW-шляху shimFloat не викликає. Рядок PROG ставить
-  LC_SHIM_FLOAT = 5, а note_1_12 (lilcu64_score.c:2045–2046) для нього бере
+  LC_SHIM_FLOAT = 5, а note_1_12 (dsp_shims.c:2045–2046) для нього бере
   captured-варіанти: tone_dance при dur < 0.50 с інакше tone_glass. Обидва —
   один WA_SINE з lin-атакою і exp-згасанням; tone_glass ще робить pitch-dip
   на 0.985 від hz з поверненням за 0.04 с. Акордний shimFloat (static, рядок
-  255) лишається в тілах score, а lilcu64_shim_float (lilcu64_synth.c:200) —
+  255) лишається в тілах score, а lilcu64_shim_float (dsp_synth.c:200) —
   у demo-синтезі; медіа-шар не кличе ні того, ні другого.
 
   Голос, програма 52, є процедурним носієм на shimSaxFlute. filter_hz = 800
@@ -1065,7 +1065,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   дерев'яного пульта: окремий тіл сцени tutti у збірці немає. Медіа-шар має
   дві стелі замість неї: пул із 48 слотів, про які йшлося вище, і
   WA_MAX_NODES, 512 на емулюваних цілях і 4096 на залізі
-  (src/demo/lilcu64_wa.c:20 і 23). Фортепіано — не більше 6 слотів, бо poly
+  (src/media/dsp/dsp_wa.c:20 і 23). Фортепіано — не більше 6 слотів, бо poly
   рядка 0 дорівнює 6. Коли пул вичерпано, osc_take повертає NULL, шим це
   мовчки пропускає, wa_active_count не ріс — і shim_landed повертає слот у
   пул, а sound_on дає -1. wa_osc == NULL є порахованою відмовою, не
@@ -1073,7 +1073,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   лишається нечутним для chain_drop.
 
   Переповнення порту MIDI рахується в MidiPort.dropped_packets. У збірці є
-  рівно один порт: port0 (gst_rt.c:1337–1350) ставить "Stage MIDI In" як
+  рівно один порт: port0 (orch_rt.c:1337–1350) ставить "Stage MIDI In" як
   вхідний і активний, решта 31 лишається неактивною, і кожен пакет на них
   іде в dropped_packets, а не в message_count. Диспетчер
   orchestra_dispatch_midi_event виконується на площині INPUT і повертається в
@@ -1088,7 +1088,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
 ----------
 
   Інсерт є одним із алгоритмів розділу 4, не елементом пайплайна.
-  OrchInsertId (include/media/gst_rt.h:38–48) має рівно ці імена і рівно ці
+  OrchInsertId (include/media/orch_rt.h:38–48) має рівно ці імена і рівно ці
   значення: ORCH_INS_BYPASS = 0, EQ = 1, SAT = 2, DELAY = 3, REVERB = 4,
   CHORUS = 5, GATE = 6, TREMOLO = 7, LIMITER = 8. Дев'ятий алгоритм —
   обмежник; десятка немає. У таблиці нижче SATURATOR — це SAT: повне слово в
@@ -1097,10 +1097,10 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
 
   На доріжці два слоти, ins0 і ins1. На мастері один, OrchView.master_lim, і
   законні значення лише LIMITER і BYPASS: orch_master_cycle
-  (src/media/orchestra_session.c:1600–1618) на будь-чому іншому рахує
+  (src/media/orchestra/orchestra_session.c:1600–1618) на будь-чому іншому рахує
   refuse_insert, тримає статус рядком "insert" і повертає 0, а вміст лишає.
-  Типово master_lim = ORCH_INS_LIMITER (gst_rt.c:1379). REVERB на доріжці не
-  виділяє ревербератор: reverb_knobs (gst_rt.c:876–910) бере P1 як send
+  Типово master_lim = ORCH_INS_LIMITER (orch_rt.c:1379). REVERB на доріжці не
+  виділяє ревербератор: reverb_knobs (orch_rt.c:876–910) бере P1 як send
   доріжки і пише його в латч, а поза експортом — ще й у поле доріжки
   OrchView. P2, P3 і P4 пишуть room, damping і wet спільного залу, і переможцем
   у скані є останній знайдений REVERB; зал у OrchView оновлюється так само
@@ -1109,17 +1109,17 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   feedback не є P1..P4: його ставить лише g.feedback, яке пишуть шаблон і
   файл сесії.
 
-  Порядок на доріжці — sum_tracks (gst_rt.c:941–971): s_tmp бере площину
+  Порядок на доріжці — sum_tracks (orch_rt.c:941–971): s_tmp бере площину
   доріжки, apply_pair проганяє інсерт 0 і інсерт 1, далі G_trk за рівнянням 13
   через fader_of, далі панорама за рівнянням 11 через pan_of, далі
   s_send += (L + R) * send/127. Мут і сольний режим дають G_trk = 0. Зал
-  входить у мастер до обмежника: master_pcm (gst_rt.c:1017–1056)
+  входить у мастер до обмежника: master_pcm (orch_rt.c:1017–1056)
   додає (s_wl - s_send), масштабує мастер-томом і лише потім крутить
   master_soft_clamp, коли master_lim = LIMITER. Клік входить у ту саму суму, з
-  send 0 і pan 0 на окремій шині 65 (build_buses, gst_rt.c:829–832); його тембр
+  send 0 і pan 0 на окремій шині 65 (build_buses, orch_rt.c:829–832); його тембр
   задає виконання, не цей каталог.
 
-  Невідомий алгоритм слот лишає без дії: apply_pair (gst_rt.c:911–931)
+  Невідомий алгоритм слот лишає без дії: apply_pair (orch_rt.c:911–931)
   пропускає id = BYPASS і id > ORCH_INS_LIMITER, і лічильника тут немає.
   refuse_insert росте з трьох інших причин: дев'ятий інсерт одного типу
   (пул ліній, нижче), мастер-інсерт із незаконним значенням і затиснута
@@ -1165,21 +1165,21 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
              тіло — master_soft_clamp
 
   Чотири цілі параметри P1..P4 затискаються в межі таблиці вище до рендера:
-  clamp_row (src/media/orchestra_session.c:1464–1521) робить це на кожному
-  редагуванні, а apply_* у lilcu64_insert.c ще раз обмежує clamp_i на
+  clamp_row (src/media/orchestra/orchestra_session.c:1464–1521) робить це на кожному
+  редагуванні, а apply_* у dsp_insert.c ще раз обмежує clamp_i на
   кожному кадрі,
   тож рядок сесії поза межами не чути. Біквад при цьому перебирається не на
   кожному кадрі, а лише коли mode, hz, qcent або gain відрізняються від
-  збережених (apply_eq, lilcu64_insert.c:141–151), тобто стан фільтра переживає
+  збережених (apply_eq, dsp_insert.c:141–151), тобто стан фільтра переживає
   кадр.
   Стан алгоритмів — static LcIns s_ins[LC_INS_MAX] з LC_INS_MAX = 128
-  (lilcu64_insert.h:7), індекс track * 2 + slot (gst_rt.c:926); це стан, не
+  (dsp_insert.h:7), індекс track * 2 + slot (orch_rt.c:926); це стан, не
   черга подій.
 
-  Пули лежать у lilcu64_insert.c, статичний BSS, не в пульті. Вісім ліній
-  дилея і вісім ліній хорусу: LC_LINE_MAX = 8 (lilcu64_insert.h:8). На
+  Пули лежать у dsp_insert.c, статичний BSS, не в пульті. Вісім ліній
+  дилея і вісім ліній хорусу: LC_LINE_MAX = 8 (dsp_insert.h:8). На
   BTRON_PS2_TARGET стеля дилея — LC_DELAY_MAX = 2048 семплів на лінію
-  (lilcu64_insert.c:10–11), тобто 8*2048*4 = 65536 байт: образ PS2 уже рахує
+  (dsp_insert.c:10–11), тобто 8*2048*4 = 65536 байт: образ PS2 уже рахує
   таблицю вузлів у RDRAM. На решті цілей LC_DELAY_MAX = 48000 (рядок 13), і
   дійсна стеля у delay_len — min(f_s, 48000) (рядок 176), тобто 8*48000*4 =
   1536000 байт. Хорус: LC_CHORUS_MAX = 2400 (рядок 15), 8*2400*4 = 76800
@@ -1189,11 +1189,11 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   затискає L, ставить *clamped, apply_delay повертає 0, apply_pair позначає
   clamped — і sum_tracks збільшує refuse_insert лише тоді, коли хтось викликав
   gst_insert_touch (1456–1460) і прохід не експортний; зброя гасне після
-  першого ж кадру поза експортом (gst_rt.c:969–970), тож одна правка дає
+  першого ж кадру поза експортом (orch_rt.c:969–970), тож одна правка дає
   не більше однієї відмітки. Дев'ятим слотом того самого типу стає не відмова, а
-  ORCH_INS_BYPASS: orch_ins_cycle (src/media/orchestra_session.c:1544–1572)
+  ORCH_INS_BYPASS: orch_ins_cycle (src/media/orchestra/orchestra_session.c:1544–1572)
   бачить type_count >= 8, повертає слот у BYPASS, рахує refuse_insert і тримає
-  статус "insert". assign_lines (gst_rt.c:839–874) видає лінії за
+  статус "insert". assign_lines (orch_rt.c:839–874) видає лінії за
   owner-ключем і обнуляє лінію, коли власник змінився. Шаблони
   використовують щонайбільше дві лінії дилея і одну хорусу. WA_MAX_NODES не
   змінюється.
@@ -1202,11 +1202,11 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
     void lc_insert_state_restore(void);
 
   Знімок ліній один, статичний, як і знімок ревербератора:
-  lc_insert_state_save (lilcu64_insert.c:64–72) копіює s_ins, s_delay, s_dpos,
+  lc_insert_state_save (dsp_insert.c:64–72) копіює s_ins, s_delay, s_dpos,
   s_chorus і s_cpos у s_*_snap і ставить s_have_snap, а
   lc_insert_state_restore (74–83) повертає, якщо знімок є. Парний
-  wa_reverb_save/restore лежать у lilcu64_wa.c. Єдиний, хто їх кличе, —
-  експорт WAV: snap_save разом із memcpy(s_slot_snap, ...) (gst_rt.c:1749–1752)
+  wa_reverb_save/restore лежать у dsp_wa.c. Єдиний, хто їх кличе, —
+  експорт WAV: snap_save разом із memcpy(s_slot_snap, ...) (orch_rt.c:1749–1752)
   перед прогою й snap_restore (1673–1690) після, щоб офлайн-рендер не лишив
   хвостів дилея й хорусу в живому пульті. Знімок не вводить другого
   алгоритму.
@@ -1216,7 +1216,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
 --------
 
   Сесія є значенням полів, не малюнком. Три структури й один POD, усі в
-  include/media/gst_rt.h. OrchTrack (99–125): name[48], channel, in_port,
+  include/media/orch_rt.h. OrchTrack (99–125): name[48], channel, in_port,
   out_port, key_lo, key_hi, transpose int8_t, vel_curve, muted, solo,
   volume, pan, send, program, ins0, ins1, clef, poly_max, p0[4] і p1[4]
   int16_t, accent, shim, prog_tr int8_t, kind, oneshot. OrchScene
@@ -1249,8 +1249,8 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   ev_live[4096] — u8 під час роботи: 1 означає, що подія i тримає живу
   ноту; chase_on ставить, chase_off і slot_silence знімають. Слоти
   s_slot[48] тримають used, click, bus, key, track, oneshot, bell, stole,
-  gain, t0, dur і ev (src/media/gst_rt.c:31–37). Стан біквада, гейта,
-  тремоло, хорусу і дилея живе в статичних пулах lilcu64_insert.c.
+  gain, t0, dur і ev (src/media/orchestra/orch_rt.c:31–37). Стан біквада, гейта,
+  тремоло, хорусу і дилея живе в статичних пулах dsp_insert.c.
   Лічильники — це поля OrchView: midi_clock, drop_audio, steal_voice,
   refuse_smf, refuse_session, refuse_program, refuse_insert,
   refuse_note_cap, refuse_factory, refuse_tempo, qos_drops і чотири
@@ -1262,7 +1262,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   index як u16, n, mode, before[48]. Види: ORCH_UNDO_EVENT на 16 байт
   події, ORCH_UNDO_NAME на 48 байт імені, ORCH_UNDO_TRACK_U8 на один байт
   поля, ORCH_UNDO_INSERT на два id і вісім i16, разом 18 байт
-  (include/apps/orchestra.h:33–36). Mode описує виправну дію над подією:
+  (include/media/orchestra.h:33–36). Mode описує виправну дію над подією:
   UNDO_OVER перезаписує подію на місці, UNDO_DROP_EV знімає хвіст,
   UNDO_INSERT_EV вставляє подію назад і зсуває решту (1339–1368). Кільце
   замінює найстаріший запис, коли повне; orch_undo_apply (1370–1393)
@@ -1271,8 +1271,8 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   Транспорт і виклик сцени в кільце не пишуться; подію не можна скасувати,
   коли state є PLAYING.
 
-  Пульт — один POD OrchView (include/media/gst_rt.h:146–204), глобальний g
-  у gst_rt.c, доступний як gst_view(). Це знімок стану, не файл сесії.
+  Пульт — один POD OrchView (include/media/orch_rt.h:146–204), глобальний g
+  у orch_rt.c, доступний як gst_view(). Це знімок стану, не файл сесії.
   Seqlock: gst_seq_begin і gst_seq_end (168–177) лише збільшують g.seq,
   тому непарне значення означає, що пульт пише. Читач — latch_try (420–429):
   три спроби, пропускає непарне, копіює в LatTrk s_lat[64] і приймає
@@ -1287,7 +1287,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   змінює element_count.
 
   Шляхи версії 1 задані літералами, діалога вибору немає. Запис іде в один
-  ORCH_PATH_ORCH, тобто /SYS/orchestra.orch (include/apps/orchestra.h:28,
+  ORCH_PATH_ORCH, тобто /SYS/orchestra.orch (include/media/orchestra.h:28,
   orch_cmd_save 748–766). Відкриття має п'ять літералів в open_lit
   (682–694): orchestra, bells, caterpillar, rising і tron; у меню відкриття
   рядок вибирає індекс (orchestra.c:792), а команда без підрядка бере
@@ -1301,9 +1301,9 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   pack_view пише її з неї ж (618). Альбомні файли тому різняться вмістом,
   не полем шляху. MIDI — ORCH_PATH_MID, тобто
   /SYS/orchestra.mid, WAV — ORCH_PATH_WAV, тобто /SYS/orchestra.wav
-  (orchestra.h:29–30 і gst_rt.c:18). Порти: ORCH_MAX_PORTS 32. Після
+  (orchestra.h:29–30 і orch_rt.c:18). Порти: ORCH_MAX_PORTS 32. Після
   ініціалізації активний лише port 0, ім'я Stage MIDI In, is_input істинне
-  (port0, gst_rt.c:1337–1351). Порти 1..31 неактивні.
+  (port0, orch_rt.c:1337–1351). Порти 1..31 неактивні.
 
 
 7.1 Файл
@@ -1427,7 +1427,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   тривалість до gst_snap_q(snap, num, den), якщо вона менша. Розмір запису
   через це не виріс. Колишні чотири байти reserved на зсуві 28 — це room,
   damping, feedback і wet. Інсерт REVERB пише send доріжки з P0 і байти 28,
-  29 і 31 з P1, P2 і P3 (gst_rt.c:876–908); байт 30, тобто feedback,
+  29 і 31 з P1, P2 і P3 (orch_rt.c:876–908); байт 30, тобто feedback,
   пишуть лише шаблон сімейства (orchestra_session.c:895–919) і читання
   файлу. Перевірка довжини: 128 + 64*96 + 16*100 + 4096*16 = 128 + 6144 +
   1600 + 65536 = 73408.
@@ -1437,7 +1437,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   wa_set_reverb(1, ...) з байтів 28..31, lc_insert_reset(),
   gst_rt_return_zero() і gst_insert_touch(); інсерти доріжок лишаються ті,
   що у файлі, а похідні OrchTrack — shim, prog_tr, kind і oneshot —
-  добудовує gst_resolve_track (gst_rt.c:352–374) із program. Анотації в
+  добудовує gst_resolve_track (orch_rt.c:352–374) із program. Анотації в
   документній системі цією статтею не задаються; include/ts/bpk.h має
   TS_TAPPL 0xFFAF (171), контейнером сесії він не є.
 
@@ -1574,7 +1574,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
 
   128 BPM, розмір 4/4, вісім доріжок, канали 1..8. Клік не є дев'ятою
   доріжкою. poly_max усіх восьми — 1: сімейство ROCK зводить стелю голосів
-  до одного в gst_resolve_track (gst_rt.c:368–372), і навіть програма 0,
+  до одного в gst_resolve_track (orch_rt.c:368–372), і навіть програма 0,
   яка має шість, отримала б один. Зал: room, damping, feedback, wet = 40,
   40, 30, 25.
 
@@ -1738,7 +1738,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   identity, якщо вставлений; у концерті 0      4
 
   Сума семи рядків без identity — 632, і код публікує саме 632
-  (gst_rt.c:290). 636 стоїть у тій самій функції під умовою s_ident (292),
+  (orch_rt.c:290). 636 стоїть у тій самій функції під умовою s_ident (292),
   а s_ident ставить gst_factory_make (272–287) лише коли індекс 8 списку
   ORCH_FACTORY потрапляє у виклик. Концерт (1328–1336) робить дев'ять
   викликів, беручи на останньому кроці індекс 9 замість 8, тому identity не
@@ -1779,7 +1779,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   обмежень, і один-два періоди, коли він тримає темп. Гілки «долити до 4»
   немає. Запит LATENCY дає gst_rt_queued_ms (304–310): кадри черги,
   поділені на f_s, тобто глибина черги в квантах Q, помножена на T; пульт
-  публікує її в OrchView.queued_ms (gst_rt.h:176).
+  публікує її в OrchView.queued_ms (orch_rt.h:176).
 
 
 9.2 Актори
@@ -1788,11 +1788,11 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   Три входи і жодного спільного тіка.
 
     void orchestra_ui_tick(void);             /* orchestra.c:381–397 */
-    void orchestra_audio_tick(void);          /* gst_rt.c:1198–1240  */
-    void orchestra_audio_service(uint32_t);   /* gst_rt.c:1249–1277  */
+    void orchestra_audio_tick(void);          /* orch_rt.c:1198–1240  */
+    void orchestra_audio_service(uint32_t);   /* orch_rt.c:1249–1277  */
 
-  Два аудіо-входи оголошені в include/media/gst_rt.h:223–224, тік пульта —
-  в include/apps/orchestra.h:48.
+  Два аудіо-входи оголошені в include/media/orch_rt.h:223–224, тік пульта —
+  в include/media/orchestra.h:48.
 
   orchestra_ui_tick викликається один раз за прохід UI з §2.4 і chain не
   виконує. Його кличуть шість циклів: src/desktop/main.c:263,
@@ -1804,7 +1804,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   до публікації (387).
 
   orchestra_audio_service — єдиний, хто зовні крутить аудіо. Його кличе
-  cassette_service (src/apps/audio_player.c:1078, 1084–1086) з тих самих
+  cassette_service (src/media/player/audio_player.c:1078, 1084–1086) з тих самих
   шести циклів, відразу після тіка пульта, і лише коли стан уже PLAYING;
   сам сервіс ще раз перевіряє s_booted і стан (1255) інакше повертається.
   Аргумент — btron_render_perf_us(). orchestra_audio_tick викликається лише
@@ -1874,7 +1874,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
 
   Бюджет блока
       orchestra_audio_tick рендерить ORCH_Q = 32 кадри і мусить устигнути
-      за період. Період — gst_rt_period_us (gst_rt.c:296–303), 666 мкс при
+      за період. Період — gst_rt_period_us (orch_rt.c:296–303), 666 мкс при
       48000 і 725 мкс при 44100; опублікований WCET — 632 мкс (288–295 і
       §9.1). Це найжорсткіше число, яке код доводить арифметикою, але це
       бюджет, а не затримка звуку.
@@ -1885,12 +1885,12 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
       500 мкс — це 0.5 мс, а 632 мкс — це 0.632.
   Акустика
       queued_frames / f_s, тобто черга пристрою. queued_frames =
-      queued_bytes / (2*2) — два канали, семпл int16 (gst_rt.c:1241–1248),
+      queued_bytes / (2*2) — два канали, семпл int16 (orch_rt.c:1241–1248),
       те саме ділення в gst_rt_queued_ms (304–310).
   Період бекенда
       wanted.samples = 1024 у virtio_sound_open
       (src/drivers/virtio/virtio.c:166); рядок пульта «Q 32 | host 1024»
-      (src/media/orchestra.c:497) називає обидва, і це константи, а не
+      (src/media/orchestra/orchestra.c:497) називає обидва, і це константи, а не
       вимір.
 
   Показ дає виміряні мс, не ці константи. Вимірювання робить UI-прохід
@@ -1914,16 +1914,16 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
 
   Виконання є рухом N по сесії, яка вже зібрана; N тут є OrchView.npos. Стан
   PLAYING можливий лише після допуску §9.1. Кінець блока не прирівнює один
-  лічильник до другого: s_clock із §2.2 живе в lilcu64_wa.c (57) і рухається
+  лічильник до другого: s_clock із §2.2 живе в dsp_wa.c (57) і рухається
   лише рендером, а wa_set_clock_samples (513–517) кличуть на вході в PLAYING
-  (gst_rt.c:1439), при скиданні на нуль (1234, 1321) і навколо експорту
+  (orch_rt.c:1439), при скиданні на нуль (1234, 1321) і навколо експорту
   (1754, 1689).
 
   Play (orch_cmd_play, orchestra_session.c:1714–1720) є викликом
   gst_rt_set_state(PLAYING) від поточного N, і перший блок дограє ноти, що
   вже тривають, гілкою армування з §9.2. Stop має два кроки (orch_cmd_stop,
   1721–1730). Перший, із PLAYING, веде PAUSED і всередині переходу проганяє
-  stop_hold (gst_rt.c:1288–1300): ring_apply добиває чергу запису, кожна
+  stop_hold (orch_rt.c:1288–1300): ring_apply добиває чергу запису, кожна
   подія з ev_live = 1 закривається close_one (715–731) на snap(tick(N)) із
   dur_tick = max(q, snap(tick(N)) - start_tick), ev_live скидається, потім
   release_all_slots відпускає всі 48 OrchSlot і ring_clear очищує кільце
@@ -1944,7 +1944,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   тому в PLAYING воно відмова (§8). Перший запит шаблону, який лише ставить
   confirm_family, стану не потребує.
 
-  Panic (orch_cmd_panic, 1731–1738, далі gst_rt_panic, gst_rt.c:1301–1310)
+  Panic (orch_cmd_panic, 1731–1738, далі gst_rt_panic, orch_rt.c:1301–1310)
   перебирає 48 OrchSlot, пропускає порожні й ті, у яких click = 1, а решту
   глушить slot_silence з подальшим used = 0. Стан, сцена, клік і пул подій
   лишаються як є.
@@ -2002,7 +2002,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   рушій читає latch_try. Звучні ноти не гасяться і на новий шим не
   пересаджуються: слот тримає доріжку й клавіш, не програм. Інсерти, P1..P4
   і lighting не чіпаються; поза PLAYING ще й gst_insert_touch озброює
-  обмежник (gst_rt.c:1456–1460). Chase сцена не перезапускає.
+  обмежник (orch_rt.c:1456–1460). Chase сцена не перезапускає.
 
   Поки PLAYING, ноти з пулу грає лише chase, і цей chase є роботою
   orchestra_audio_tick із §9.2 — chase_on (664–694) і chase_off (695–714)
@@ -2249,7 +2249,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   drop_audio, steal_voice, refuse_smf, refuse_session, refuse_program,
   refuse_insert, refuse_note_cap, refuse_factory, refuse_tempo, midi_clock,
   qos_drops, chain_accept, chain_deliver, chain_drop, chain_refuse — як блок
-  із 15 підряд полів OrchView (gst_rt.h:180–194, CtrSnap 42–52), і ще
+  із 15 підряд полів OrchView (orch_rt.h:180–194, CtrSnap 42–52), і ще
   обидва метри, s_arm, s_minit, s_binit, s_mlast, s_blast, N = g.npos та
   wa_clock_samples(). Далі s_slot копіюється в s_slot_snap (1750), потім
   ідуть wa_reverb_save, lc_insert_state_save, s_export,
@@ -2263,7 +2263,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   переведена в тіки і секунди (chase_on, 680–687), і за рівнянням 1 вона
   росте від нуля разом із s_clock: wa_set_clock_samples(0) обнуляє годинник
   (1754), wa_render_buses зсуває його рівно на кадри блока
-  (lilcu64_wa.c:571), а export_loop на стільки ж зсуває pos (1714). wa_init
+  (dsp_wa.c:571), а export_loop на стільки ж зсуває pos (1714). wa_init
   не викликається: він обнулив би вузли, шум і s_clock (73–76).
 
   Після останнього блока snap_restore (1673–1691) вертає лічильники, метри,
@@ -2275,13 +2275,13 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   N у s_clock не копіює, годинник повертається із знімка. У допущеному
   PAUSED ці два лічильники вже збігаються: вхід у PLAYING ставить
   wa_set_clock_samples(N) (1439), під PLAYING обидва ростуть на кадри одного
-  блока (1223 і lilcu64_wa.c:571), зупинка з PLAYING годинника не чіпає
+  блока (1223 і dsp_wa.c:571), зупинка з PLAYING годинника не чіпає
   (1446–1450), а Stop із PAUSED і обертання петли обнуляють обидва разом
   (1320–1321 і 1230–1234). Тому після експорту s_clock знову дорівнює N.
 
   Довжина — кінець останньої ноти, але не менше одного такту, не більше 64
   тактів і не більше ORCH_WAV_MAX = 80 МіБ разом із заголовком (export_end,
-  1618–1647; gst_rt.h:19). Довжина рахується від затнутих темпу, num і den
+  1618–1647; orch_rt.h:19). Довжина рахується від затнутих темпу, num і den
   (latch_copy, 1741), тіків у такті — num * 3840 / den (1624), а межа в
   байтах — (ORCH_WAV_MAX − 44) / 4 кадрів (1626). Крізь циклу — 655360
   блоків по ORCH_Q = 32 кадри (1703), тобто 20971520 кадрів, на вісім більше
@@ -2387,7 +2387,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   штилі й точки (:392–396), додаткові лінії (:344–355), в'язки (:357–371),
   подвійні риси для тривалостей до вісімки (:508–537) та паузи (:583). Ключ
   рахується не в момент малювання: clef — байт доріжки, який заповнила
-  таблиця PROG за номером програми (gst_rt.c:365) і який сесія переносить у
+  таблиця PROG за номером програми (orch_rt.c:365) і який сесія переносить у
   слот p[63] (orchestra_session.c:412); paint лише читає v->trk[track].clef
   (:745, 836). Пункту, який міняв би ключ, на пульті немає. Середня лінія
   treble — MIDI 71, це B4; середня лінія bass — MIDI 62, це D4 (:54, 65).
@@ -2397,7 +2397,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   дуги, пауза — суцільний блок 7 x 6 px замість знака; лігатур, hairpin і
   лірики не передбачено, на системі не більше ND = 160 нот (:16).
 
-  Палітра — 21 ім'я ORCH_COL_* з include/apps/orchestra.h:6–26. У paint
+  Палітра — 21 ім'я ORCH_COL_* з include/media/orchestra.h:6–26. У paint
   пульта не залишилось літералів кольору; єдині шістнадцяткові числа в цих
   файлах — межі переповнення тіків (orchestra.c:375, orchestra_arrange.c:168,
   173, 330, orchestra_piano.c:574, orchestra_score.c:502, 555).
@@ -2581,7 +2581,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
     SMPTE крутить tc_format 24→25→29→30 і пише текст;
     MTC не шле нікуди (444–461).
     Clock пише «t <с>.<мс> s», рахуючи npos / f_s
-    (463–489 і gst_rt_running_ns, gst_rt.c:311–316) — це
+    (463–489 і gst_rt_running_ns, orch_rt.c:311–316) — це
     позиція транспорту, а не стіна.
     Port пише message_count знайденого входу (538–562).
     Latency пише виміряні queued ms у рядок стану і в
@@ -2610,13 +2610,13 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   поле сесії. Позначки C_* і R_* — читацькі імена цього розділу; таких
   ідентифікаторів у дереві немає. Екранними іменами контролів є індекси
   кнопок W_STAGE (B_PLAY..B_MR), написи на цих кнопках і поля OrchView, а
-  перелік значень стоїть у переліках enum (gst_rt.h:31–67).
+  перелік значень стоїть у переліках enum (orch_rt.h:31–67).
 
   Транспорт і розмір:
 
     C_PLAY    W_STAGE  play §10; пускають лише READY і PAUSED, і лише
                        коли WCET не більший за період
-                       (gst_rt.c:1421–1455)
+                       (orch_rt.c:1421–1455)
     C_STOP    W_STAGE  два кроки §10: перший веде в PAUSED, другий — N=0
     C_REC     W_STAGE  0 або 1, поле v->rec
     C_PANIC   W_STAGE  panic §10
@@ -2632,12 +2632,12 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   Редагування нот:
 
     C_TOOL_*  ARRANGE  ORCH_TOOL_SELECT, ORCH_TOOL_PENCIL і
-               PIANO   ORCH_TOOL_ERASE = 0, 1, 2 (gst_rt.h:63–67).
+               PIANO   ORCH_TOOL_ERASE = 0, 1, 2 (orch_rt.h:63–67).
                SCORE   Написи «S», «P», «E» у режимі MIN і «Sel», «Pen»,
                        «Era» в усіх інших (orchestra_arrange.c:391–403,
                        orchestra_piano.c:85–95)
     C_SNAP    ARRANGE  ORCH_SNAP_BAR, ORCH_SNAP_BEAT, ORCH_SNAP_8TH і
-               PIANO   ORCH_SNAP_16TH = 0..3 (gst_rt.h:56–61); напис
+               PIANO   ORCH_SNAP_16TH = 0..3 (orch_rt.h:56–61); напис
                SCORE   кнопки — «Bar», «Beat», «1/8», «1/16», а цикл іде
                        по колу (orchestra.c:255–267). Чотири написи
                        лежать у трьох копіях snap_name —
@@ -2658,7 +2658,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
     C_SOLO    W_MIX    0 або 1
     C_SEND    W_MIX    0..127
     C_INS1    W_MIX    ORCH_INS_BYPASS..ORCH_INS_LIMITER = 0..8
-    C_INS2    W_MIX    (gst_rt.h:38–48); значення бере цикл, не поле вводу
+    C_INS2    W_MIX    (orch_rt.h:38–48); значення бере цикл, не поле вводу
     C_M_VOL   W_MIX    0..127, мастер
     C_M_LIM   W_MIX    ORCH_INS_BYPASS або ORCH_INS_LIMITER; інше значення
                        прирощує refuse_insert і тримає «insert»
@@ -2693,7 +2693,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   за 70 символів, а ім'я активної сцени — коли коротший за 62 і сцена має
   ім'я (326–335). queued ms = 1000 * queued_frames / f_s, ціле
   (gst_rt_queued_ms, §9.4). Жодного константного 0.8. drops — поле
-  OrchView.drop_audio, steals — steal_voice, smf — refuse_smf (gst_rt.h:180,
+  OrchView.drop_audio, steals — steal_voice, smf — refuse_smf (orch_rt.h:180,
   181, 182). Решта лічильників доступна тим самим регіоном, коли остання
   операція була відмовою: текст відмови замінює рядок, бо orch_publish_idle
   виходить на перевірці status_hold (315), ще до збірки рядка, а наступна
@@ -2702,14 +2702,14 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   вимірює чергу наново — gst_rt_queued_ms під seqlock (390) — і кладе
   результат у правий кінець смуги меню (394, right_ms 339–354). Пункт 903
   меню Пристрій (§9.4) робить друге вимірювання й пише «q <ms> ms» у рядок
-  стану; orch_status_set знімає прапорець hold (gst_rt.c:151–156), тому
+  стану; orch_status_set знімає прапорець hold (orch_rt.c:151–156), тому
   найближчий тік перебудує idle-рядок назад.
 
   R_METER_L і R_METER_R дорівнюють clamp(round(peak*100), 0, 100) після
-  обмежника (master_pcm, gst_rt.c:1041–1055). Це показ, не керування:
+  обмежника (master_pcm, orch_rt.c:1041–1055). Це показ, не керування:
   смужки малює paint W_STAGE (orch_meter, orchestra_stage.c:229 і 233),
   під експортом WAV вони не оновлюються (§11.2), а окремого вікна Monitor
-  немає. Гарячий шлях не викликає printf: у gst_rt.c немає жодного виклику.
+  немає. Гарячий шлях не викликає printf: у orch_rt.c немає жодного виклику.
 
 
 13. Місце серед DAW
@@ -2934,7 +2934,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
 
   Три файли пульта — orchestra.c, orchestra_session.c і orchestra_smf.c —
   разом не довші за 5000 рядків; нині 4035, тобто 957 + 1761 + 1317.
-  lilcu64_insert.c і перенос шимів у цей лічильник не входять. Якщо оболонка
+  dsp_insert.c і перенос шимів у цей лічильник не входять. Якщо оболонка
   перевищить стелю, ріжуться paint і коментарі, не алгоритми, не таблиці і не
   інсерти. Вісім віконних і командних файлів рахуються окремо, за §3.1.
 
@@ -2954,14 +2954,14 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
   Кожне джерело вже було назване там, де на нього спирається правило. Тут
   вони зібрані, без нових тверджень.
 
-  * src/media/orchestra.c — оболонка, 957 рядків.
+  * src/media/orchestra/orchestra.c — оболонка, 957 рядків.
   * include/device/virtio.h і src/drivers/virtio/virtio.c — єдиний звуковий
     драйвер, wanted.samples = 1024, AUDIO_S16LSB.
-  * src/demo/lilcu64_synth.c і lilcu64_synth.h — 48 голосів,
+  * src/media/dsp/dsp_synth.c і dsp_synth.h — 48 голосів,
     master_soft_clamp, lilcu64_shim_pulse_bell.
-  * src/demo/lilcu64_wa.c і lilcu64_wa.h — вузли, wa_init, wa_set_reverb,
+  * src/media/dsp/dsp_wa.c і dsp_wa.h — вузли, wa_init, wa_set_reverb,
     reverb_process, biquad_coeffs.
-  * src/demo/lilcu64_score.c і lilcu64_score.h — шими і s_T. Тіла 21–23
+  * src/media/dsp/dsp_shims.c і dsp_shims.h — шими і s_T. Тіла 21–23
     (shimViolin, shimCello, shimTimpani) уже в файлі.
   * doc/media/index.html — 25 функцій shim* і площини.
   * doc/pdf/btron-sound.tex — формули сигналу і нумерація 1A–1C, 2–23.
@@ -2994,7 +2994,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
 
   Перше читання цієї статті описувало пульт, якого вже немає. Файл
   src/apps/orchestra.c, 950 рядків, жив у дереві до коміту e9f7237 («menus»),
-  де його витіснив src/media/orchestra.c. З ним зникли імена, яких у
+  де його витіснив src/media/orchestra/orchestra.c. З ним зникли імена, яких у
   теперішній збірці немає ніде, крім рядків, де правило їх відхиляє:
 
   * Рядок фабрики fluidsynth. Оболонка кликала gst_element_factory_make з
@@ -3037,23 +3037,23 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
     Master, «64 smp», DSP reset і Help. APP_MENU_MAX_ITEMS лишається 20.
     Правий текст — виміряні queued ms. About лишається 520 на 270,
     без FluidSynth. Приймання: літерала 0.8 у paint немає.
-  * PR 1b, шар медіа. Залежить від PR 1. Файли: src/media/gst_rt.c,
-    include/media/gst_rt.h, orchestra.c, Makefile. gst_rt.c не включає
+  * PR 1b, шар медіа. Залежить від PR 1. Файли: src/media/orchestra/orch_rt.c,
+    include/media/orch_rt.h, orchestra.c, Makefile. orch_rt.c не включає
     wnd.h, app_menu.h, dp.h. orchestra.c не викликає virtio_sound_*. Білий
     список — десять імен §3.4. Концертний граф — дев'ять слотів. fluidsynth
-    дає NULL. wc -l медіа не більше 2000. gst_rtc.c не лінкується.
+    дає NULL. wc -l медіа не більше 2000. dsp_graph.c не лінкується.
   * PR 2, сесія і шаблони. Залежить від PR 1. Файли: orchestra.c, новий
-    orchestra_session.c у трьох списках, lilcu64_score.c і його заголовок
+    orchestra_session.c у трьох списках, dsp_shims.c і його заголовок
     лише для lc_shim_note і lc_set_score_base, Makefile для
     LILCU64_ENGINE_SRCS на чотирьох цілях без DEMO_SRCS. 32 рядки, три
     шаблони, family, switch_scene, файл 73408 байт. Номери 21..23 — відмова.
     Хвилю цей крок не відкриває.
-  * PR 3, шими 21–23. Залежить від PR 2. Лише lilcu64_score.c, поза бюджетом
+  * PR 3, шими 21–23. Залежить від PR 2. Лише dsp_shims.c, поза бюджетом
     5000. Чело і литаври на наявних wa_*. Скрипка — скорочена секція §5, без
     LFO і без peaking. Q lowpass через 20*log10 від лінійного Q.
   * PR 4, годинник і chase. Залежить від PR 3. orchestra.c,
-    orchestra_session.c, власник у lilcu64_synth.c, wa_clock_samples у
-    lilcu64_wa.c, один orchestra_ui_tick у main.c і в проходах core_arm64,
+    orchestra_session.c, власник у dsp_synth.c, wa_clock_samples у
+    dsp_wa.c, один orchestra_ui_tick у main.c і в проходах core_arm64,
     core_yoko, core_ps2, core_m68k, core_boot. main_mobile.c не чіпається.
     N, chase, клік, orch_midi_clock без порту, пейсер із низькою водою двох
     періодів. Перший Stop не чіпає s_clock. Другий присвоює нуль обом.
@@ -3064,7 +3064,7 @@ Related: SOUND.txt, ASYNC.txt, IO.txt,
     wa_set_node_bus, wa_release_bus_key, wa_render_buses,
     lilcu64_voice_mix_float, lilcu64_voice_release. RENDER_BLOCK, MAX_VOICES
     і WA_MAX_NODES не змінюються.
-  * PR 6, вісім інсертів. Залежить від PR 5. Новий lilcu64_insert.c,
+  * PR 6, вісім інсертів. Залежить від PR 5. Новий dsp_insert.c,
     wa_reverb_process без зміни тіла, Makefile за §3.1. REVERB пише send і
     байти room, damping, wet. Байт feedback пише шаблон і файл. Мастер
     відхиляє все, крім LIMITER і BYPASS. Крива сатуратора будується на

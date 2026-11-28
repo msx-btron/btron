@@ -2,10 +2,10 @@
 #include <media/orch_rt.h>
 #include <media/orch_chk.h>
 #include <drivers/virtio/virtio.h>
-#include "bsound_wa.h"
-#include "bsound_score.h"
-#include "bsound_synth.h"
-#include "bsound_insert.h"
+#include "../dsp/dsp_wa.h"
+#include "../dsp/dsp_shims.h"
+#include "../dsp/dsp_synth.h"
+#include "../dsp/dsp_insert.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>

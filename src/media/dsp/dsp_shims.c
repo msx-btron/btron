@@ -11,8 +11,8 @@
  * Copyright 2026 Synrc Research Center. MIT License.
  */
 
-#include "bsound_score.h"
-#include "bsound_wa.h"
+#include "dsp_shims.h"
+#include "dsp_wa.h"
 #include <media/orch_chk.h>
 #include <stddef.h>
 #include <math.h>

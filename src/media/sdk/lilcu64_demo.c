@@ -13,7 +13,7 @@
  */
 
 #include "lilcu64_demo.h"
-#include "bsound_synth.h"
+#include "../dsp/dsp_synth.h"
 #include "../../desktop/graphics/gles/gl_dispatch.h"
 #include "../../desktop/graphics/gles/egl_surface.h"
 #include "../../drivers/playstation2/ps2_vu0_kernel.h"

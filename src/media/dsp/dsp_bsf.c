@@ -1,5 +1,5 @@
 /*
- * B-System (BTRON 3.20) — src/media/synth/bsf_dsp.c
+ * B-System (BTRON 3.20) — src/media/dsp/dsp_bsf.c
  * B-Sound Forth (BSF) 16-Voice Real-Time DSP Engine, Schroeder Reverb,
  * 4-Folder Catalogue Scanner, & InterCore Nexus Audio Engine
  * Pure C99, zero heap allocation on audio plane, NASA/JPL Power of Ten.
@@ -7,12 +7,13 @@
 
 #include <btron/bsf.h>
 #include <btron/libc_shim.h>
-#include "bsound_synth.h"
+#include "dsp_synth.h"
 #include <math.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 
-#if BTRON_HOSTED || defined(__STDC_HOSTED__)
+#if BTRON_HOSTED
 #include <time.h>
 #endif
 
@@ -951,7 +952,7 @@ static inline float synth_voice_sample(BsfVoice *v, float inv_sr) {
 }
 
 static uint64_t bsf_now_us(void) {
-#if BTRON_HOSTED || defined(__STDC_HOSTED__)
+#if BTRON_HOSTED
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000ull + (uint64_t)(ts.tv_nsec / 1000L);

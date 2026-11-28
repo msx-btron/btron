@@ -1,5 +1,5 @@
 /*
- * B-System (BTRON 3.20) — src/media/synth/synth_app.c
+ * B-System (BTRON 3.20) — src/media/dsp/dsp_window.c
  * Native B-System Synth Visualizer Window (HAL-9000 / Music.html Conformance)
  * Pure C99, NASA/JPL Power of Ten, zero heap allocation.
  */
@@ -17,8 +17,8 @@
 #include <btron/troncode.h>
 #include <btron/event.h>
 #include <btron/libc_shim.h>
-#include "bsound_synth.h"
-#include "bsound_score.h"
+#include "dsp_synth.h"
+#include "dsp_shims.h"
 #include <math.h>
 #include <string.h>
 #include <stdio.h>

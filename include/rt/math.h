@@ -483,12 +483,21 @@ static inline double exp(double x) { return pow(M_E, x); }
 static inline float expf(float x) { return (float)exp((double)x); }
 static inline double log(double x) { return btron_log(x); }
 static inline float logf(float x) { return (float)btron_log((double)x); }
+static inline double log2(double x) { return btron_log(x) / 0.69314718055994530942; }
+static inline float log2f(float x) { return (float)log2((double)x); }
 static inline float log10f(float x) { return (float)log10((double)x); }
 static inline double tan(double x) {
     double c = cos(x);
     return (c != 0.0) ? (sin(x) / c) : 0.0;
 }
 static inline float tanf(float x) { return (float)tan((double)x); }
+static inline double tanh(double x) {
+    if (x > 20.0) return 1.0;
+    if (x < -20.0) return -1.0;
+    double e2x = exp(2.0 * x);
+    return (e2x - 1.0) / (e2x + 1.0);
+}
+static inline float tanhf(float x) { return (float)tanh((double)x); }
 static inline double ceil(double x) { return -floor(-x); }
 static inline float ceilf(float x) { return (float)ceil((double)x); }
 static inline double asin(double x) {
@@ -509,4 +518,74 @@ static inline float fmodf(float x, float y) { return (float)fmod((double)x, (dou
 
 #endif /* _GL_MATH_H_ */
 #endif /* HOSTED */
+
+#ifndef RT_SCALAR_MATH_DECLS_H
+#define RT_SCALAR_MATH_DECLS_H
+
+#include <stdint.h>
+
+/* B-RT portable scalar floating-point math (src/rt/common/scalar/math.c) */
+int       rt_dexp(double x);
+double    rt_ldexp(double x, int e);
+double    rt_fabs(double x);
+float     rt_fabsf(float x);
+double    rt_floor(double x);
+float     rt_floorf(float x);
+double    rt_ceil(double x);
+float     rt_ceilf(float x);
+double    rt_fmod(double x, double y);
+float     rt_fmodf(float x, float y);
+long long rt_llround(double x);
+double    rt_sqrt(double x);
+float     rt_sqrtf(float x);
+void      rt_sincos(double x, double *s, double *c);
+double    rt_sin(double x);
+float     rt_sinf(float x);
+double    rt_cos(double x);
+float     rt_cosf(float x);
+double    rt_tan(double x);
+float     rt_tanf(float x);
+double    rt_atan(double x);
+float     rt_atanf(float x);
+double    rt_atan2(double y, double x);
+float     rt_atan2f(float y, float x);
+double    rt_asin(double x);
+float     rt_asinf(float x);
+double    rt_acos(double x);
+float     rt_acosf(float x);
+double    rt_log(double x);
+float     rt_logf(float x);
+double    rt_log2(double x);
+float     rt_log2f(float x);
+double    rt_log10(double x);
+float     rt_log10f(float x);
+double    rt_exp(double x);
+float     rt_expf(float x);
+double    rt_pow(double x, double y);
+float     rt_powf(float x, float y);
+double    rt_tanh(double x);
+float     rt_tanhf(float x);
+
+/* B-RT portable scalar integer / non-FPU math (src/rt/common/scalar/math_int.c) */
+int32_t   rt_abs_i32(int32_t x);
+int64_t   rt_abs_i64(int64_t x);
+int32_t   rt_clamp_i32(int32_t x, int32_t lo, int32_t hi);
+int64_t   rt_clamp_i64(int64_t x, int64_t lo, int64_t hi);
+int       rt_clz32(uint32_t x);
+int       rt_clz64(uint64_t x);
+int       rt_ctz32(uint32_t x);
+int       rt_ctz64(uint64_t x);
+int       rt_popcount32(uint32_t x);
+int       rt_popcount64(uint64_t x);
+int       rt_ilog2_u32(uint32_t x);
+int       rt_ilog2_u64(uint64_t x);
+uint32_t  rt_isqrt32(uint32_t n);
+uint64_t  rt_isqrt64(uint64_t n);
+uint32_t  rt_gcd32(uint32_t a, uint32_t b);
+uint64_t  rt_gcd64(uint64_t a, uint64_t b);
+uint32_t  rt_lcm32(uint32_t a, uint32_t b);
+int64_t   rt_ipow64(int64_t base, uint32_t exp);
+uint64_t  rt_muldiv64(uint64_t a, uint64_t b, uint64_t d);
+
+#endif /* RT_SCALAR_MATH_DECLS_H */
 
