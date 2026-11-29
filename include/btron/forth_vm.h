@@ -175,11 +175,46 @@ struct ForthVM {
 
 /* ── Engine API ─────────────────────────────────────────────────── */
 void        forth_vm_init_with_config(ForthVM *vm, const ForthVMConfig *cfg);
+
+static inline void forth_vm_init(ForthVM *vm) {
+    static ForthVMDefaultBuffers buf;
+    ForthVMConfig cfg = forth_vm_default_config(&buf);
+    forth_vm_init_with_config(vm, &cfg);
+}
 void        forth_vm_reset_stacks(ForthVM *vm);
 void        forth_vm_mark(const ForthVM *vm, ForthVMMark *out);
 void        forth_vm_rewind(ForthVM *vm, const ForthVMMark *mark);
 int         forth_eval(ForthVM *vm, const char *line);
 int         forth_eval_fcode(ForthVM *vm, const uint8_t *stream, size_t len);
+
+/* Dictionary emission used by the source front end. The VM does not parse text. */
+forth_cell_t align_cell(forth_cell_t offset);
+bool         emit_u8(ForthVM *vm, uint8_t b);
+bool         emit_i16(ForthVM *vm, int16_t v);
+bool         emit_literal(ForthVM *vm, forth_cell_t val);
+void         dict_create_user(ForthVM *vm, const char *name, uint8_t flags);
+forth_cell_t dict_find(ForthVM *vm, const char *name, uint8_t len,
+                       uint8_t *out_flags, uint8_t *out_b0, uint8_t *out_b1);
+bool         parse_number(const ForthVM *vm, const char *str, forth_cell_t *out_val);
+int          forth_strncasecmp(const char *s1, const char *s2, size_t n);
+void         forth_fcode_write_i16(uint8_t *p, int16_t v);
+void         forth_fcode_write_i32(uint8_t *p, int32_t v);
+#if FORTH_ENABLE_WINDOW
+forth_cell_t default_file_read(ForthVM *vm, forth_cell_t dst_addr, forth_cell_t max_bytes, const char *path);
+#endif
+
+/* One FCode instruction. Returns the index of the next opcode, or 0 on a truncated stream.
+ * *is_exit is set when the opcode is EXIT (end of a colon body). */
+size_t       forth_fcode_step(const uint8_t *code, size_t len, size_t i, int *is_exit);
+int          forth_disassemble(const uint8_t *code, size_t len, char *out, size_t cap);
+/* One-pass colon-body check. Not called by forth_eval or the BSF sample loop. */
+int          forth_verify_body(const uint8_t *code, size_t len, char *err, size_t err_len);
+
+/* FBC1 image of user words defined after `since`. */
+int          forth_fbc_save(const ForthVM *vm, const ForthVMMark *since,
+                            uint8_t *dst, size_t cap, size_t *out_len);
+int          forth_fbc_load(ForthVM *vm, const uint8_t *src, size_t len,
+                            char *entry, size_t entry_cap);
 forth_cell_t forth_find_xt(ForthVM *vm, const char *name);
 int         forth_exec_xt(ForthVM *vm, forth_cell_t xt);
 void        forth_abort(ForthVM *vm, const char *msg);

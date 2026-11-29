@@ -1,6 +1,6 @@
 /*
- * B-System BTRON3 / T-FW — forth16.c
- * Native 16-Bit ANS Forth-2012 Engine & Verification Runner
+ * B-System BTRON3 / T-FW — forth_vm16.c
+ * 16-bit FBC interpreter runner. Links forth_vm32.c built with FORTH_16BIT.
  * Forces FORTH_16BIT=1 for bit-exact parity with 16-bit cell hardware (MSX Z80 / PC-98 IA-16).
  * Pure C99, adheres to NASA/JPL Power of Ten rules.
  */

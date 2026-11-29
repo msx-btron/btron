@@ -205,9 +205,13 @@ CLU_APPS_SRCS = src/apps/clu/fs.c \
                 src/apps/clu/tp.c \
                 src/apps/clu/ps_vm.c \
                 src/apps/clu/sps.c \
-                src/languages/forth/forth_core.c \
+                src/languages/forth/forth_vm32.c \
                 src/languages/forth/forth_devtree.c \
-                src/languages/forth/forth.c
+                src/languages/forth/forth_compiler.c \
+                src/languages/forth/forth_disassembler.c \
+                src/rt/common/scalar/mem.c \
+                src/rt/common/scalar/string.c \
+                src/rt/common/scalar/stdio.c
 
 CLU_APPS_HOST_OBJS = $(CLU_APPS_SRCS:.c=.host.o)
 CLU_APPS_POSIX_OBJS = $(CLU_APPS_SRCS:.c=.posix.o)
@@ -883,22 +887,31 @@ test-sps: $(TEST_SPS_BIN)
 	./$(TEST_SPS_BIN)
 
 # ── ANS Forth-2012 Core Subset, FCode & 16-Bit Profile Targets ────────
+# Front end, VM, disassembler, and the scalar src/rt used by FBC.
+FORTH_FBC_SRCS = src/languages/forth/forth_compiler.c \
+                 src/languages/forth/forth_vm32.c \
+                 src/languages/forth/forth_devtree.c \
+                 src/languages/forth/forth_disassembler.c \
+                 src/rt/common/scalar/mem.c \
+                 src/rt/common/scalar/string.c \
+                 src/rt/common/scalar/stdio.c
+
 FORTH_BIN = ./.build/forth
-$(FORTH_BIN): src/languages/forth/forth.c src/languages/forth/forth_core.c src/languages/forth/forth_devtree.c
+$(FORTH_BIN): $(FORTH_FBC_SRCS)
 	@mkdir -p ./.build
 	$(CC) $(CFLAGS) -DFORTH_STANDALONE=1 $^ -o $@
 
 forth: $(FORTH_BIN)
 
 FORTH16_BIN = ./.build/btron-forth16
-$(FORTH16_BIN): src/languages/forth/forth16.c src/languages/forth/forth_core.c src/languages/forth/forth_devtree.c
+$(FORTH16_BIN): src/languages/forth/forth_vm16.c $(FORTH_FBC_SRCS)
 	@mkdir -p ./.build
 	$(CC) $(CFLAGS) -DFORTH_16BIT=1 $^ -o $@
 
 forth-16: $(FORTH16_BIN)
 
 TEST_CLU_FORTH_BIN = ./.build/test_clu_forth
-$(TEST_CLU_FORTH_BIN): verify/tests/test_clu_forth.c src/languages/forth/forth_core.c src/languages/forth/forth_devtree.c
+$(TEST_CLU_FORTH_BIN): verify/tests/test_clu_forth.c $(FORTH_FBC_SRCS)
 	@mkdir -p ./.build
 	$(CC) $(CFLAGS) $^ -o $@
 
@@ -906,7 +919,7 @@ test-clu-forth: $(TEST_CLU_FORTH_BIN)
 	./$(TEST_CLU_FORTH_BIN)
 
 TEST_FORTH16_BIN = ./.build/test_forth16
-$(TEST_FORTH16_BIN): verify/tests/test_forth16.c src/languages/forth/forth_core.c src/languages/forth/forth_devtree.c
+$(TEST_FORTH16_BIN): verify/tests/test_forth16.c $(FORTH_FBC_SRCS)
 	@mkdir -p ./.build
 	$(CC) $(CFLAGS) -DFORTH_16BIT=1 $^ -o $@
 
@@ -914,7 +927,7 @@ test-forth16: $(TEST_FORTH16_BIN)
 	./$(TEST_FORTH16_BIN)
 
 TEST_FORTH_PERF_BIN = ./.build/test_forth_perf
-$(TEST_FORTH_PERF_BIN): verify/tests/test_forth_perf.c src/languages/forth/forth_core.c src/languages/forth/forth_devtree.c
+$(TEST_FORTH_PERF_BIN): verify/tests/test_forth_perf.c $(FORTH_FBC_SRCS)
 	@mkdir -p ./.build
 	$(CC) $(CFLAGS) $^ -o $@
 
@@ -933,14 +946,22 @@ test-tfw-forth: $(TEST_TFW_FORTH_BIN)
 	./$(TEST_TFW_FORTH_BIN)
 
 TEST_MARS_CAPTURE_BIN = ./.build/test_mars_capture
-$(TEST_MARS_CAPTURE_BIN): verify/tests/test_mars_capture.c src/languages/forth/forth_core.c src/languages/forth/forth_devtree.c
+$(TEST_MARS_CAPTURE_BIN): verify/tests/test_mars_capture.c $(FORTH_FBC_SRCS)
 	@mkdir -p ./.build
 	$(CC) $(CFLAGS) $^ -o $@ -lz
 
 test-mars-capture: $(TEST_MARS_CAPTURE_BIN)
 	./$(TEST_MARS_CAPTURE_BIN)
 
-test-forth: test-clu-forth test-forth16 test-forth-perf test-tfw-forth test-mars-capture
+TEST_FBC_BIN = ./.build/test_fbc
+$(TEST_FBC_BIN): verify/tests/test_fbc.c $(FORTH_FBC_SRCS) src/languages/forth/forth_verifier.c
+	@mkdir -p ./.build
+	$(CC) $(CFLAGS) $^ -o $@
+
+test-fbc: $(TEST_FBC_BIN)
+	./$(TEST_FBC_BIN)
+
+test-forth: test-clu-forth test-forth16 test-forth-perf test-tfw-forth test-mars-capture test-fbc
 
 CHOKANJI_GOLDEN   ?= $(if $(wildcard hda.golden),hda.golden,hda.qcow2)
 CHOKANJI_RW_IMAGE  = ./.build/hda.rw.qcow2

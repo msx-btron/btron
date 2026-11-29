@@ -1,6 +1,6 @@
 /*
- * B-System BTRON3 / T-FW — forth_core.c
- * Modular ANS Forth-2012 Core & IEEE 1275-1994 Standard FCode Engine
+ * B-System BTRON3 / T-FW — forth_vm32.c
+ * 32-bit FBC interpreter. IEEE 1275 FCode only; source is compiled elsewhere.
  * Pure C99, adheres to NASA/JPL Power of Ten rules.
  */
 
@@ -66,7 +66,7 @@ static bool default_key_q(void) {
 }
 
 #if FORTH_ENABLE_WINDOW
-static forth_cell_t default_file_read(ForthVM *vm, forth_cell_t dst_addr, forth_cell_t max_bytes, const char *path) {
+forth_cell_t default_file_read(ForthVM *vm, forth_cell_t dst_addr, forth_cell_t max_bytes, const char *path) {
     if (!vm || !vm->ram || dst_addr < 0 || dst_addr + max_bytes > (forth_cell_t)vm->ram_cap || !path || !*path) return 0;
 #if BTRON_HOSTED || defined(FORTH_STANDALONE) || __STDC_HOSTED__
     FILE *f = fopen(path, "rb");
@@ -91,7 +91,7 @@ static forth_cell_t default_file_read(ForthVM *vm, forth_cell_t dst_addr, forth_
 }
 #endif
 
-static int forth_strncasecmp(const char *s1, const char *s2, size_t n) {
+int forth_strncasecmp(const char *s1, const char *s2, size_t n) {
     for (size_t i = 0; i < n; i++) {
         char c1 = s1[i];
         char c2 = s2[i];
@@ -235,13 +235,17 @@ void forth_help(ForthVM *vm) {
 }
 #endif
 
+
+void forth_fcode_write_i16(uint8_t *p, int16_t v) { fcode_write_i16(p, v); }
+void forth_fcode_write_i32(uint8_t *p, int32_t v) { fcode_write_i32(p, v); }
+
 /* ── Dictionary Header & Compact Code Emission ──────────────────── */
-static forth_cell_t align_cell(forth_cell_t offset) {
+forth_cell_t align_cell(forth_cell_t offset) {
     forth_cell_t mask = (forth_cell_t)(FORTH_CELL_SIZE - 1);
     return (offset + mask) & ~mask;
 }
 
-static bool emit_u8(ForthVM *vm, uint8_t b) {
+bool emit_u8(ForthVM *vm, uint8_t b) {
     if (vm->here >= (forth_cell_t)vm->arena_cap) {
         forth_abort(vm, "Arena overflow");
         return false;
@@ -250,7 +254,7 @@ static bool emit_u8(ForthVM *vm, uint8_t b) {
     return true;
 }
 
-static bool emit_i16(ForthVM *vm, int16_t v) {
+bool emit_i16(ForthVM *vm, int16_t v) {
     if (vm->here + 2 > (forth_cell_t)vm->arena_cap) {
         forth_abort(vm, "Arena overflow");
         return false;
@@ -260,7 +264,7 @@ static bool emit_i16(ForthVM *vm, int16_t v) {
     return true;
 }
 
-static bool emit_literal(ForthVM *vm, forth_cell_t val) {
+bool emit_literal(ForthVM *vm, forth_cell_t val) {
     if (val == -1) return emit_u8(vm, FORTH_TOK_CONST_M1);
     if (val == 0)  return emit_u8(vm, FORTH_TOK_CONST_0);
     if (val == 1)  return emit_u8(vm, FORTH_TOK_CONST_1);
@@ -342,7 +346,7 @@ static void dict_create_prim2(ForthVM *vm, const char *name, uint8_t prefix, uin
 }
 
 /* Create a user word header; assigns an IEEE 1275 local FCode token (0x800..0xFFF) if space permits */
-static void dict_create_user(ForthVM *vm, const char *name, uint8_t flags) {
+void dict_create_user(ForthVM *vm, const char *name, uint8_t flags) {
     uint8_t len = (uint8_t)strlen(name);
     if (len > 31) len = 31;
 
@@ -375,7 +379,7 @@ static void dict_create_user(ForthVM *vm, const char *name, uint8_t flags) {
     vm->here = here;
 }
 
-static forth_cell_t dict_find(ForthVM *vm, const char *name, uint8_t len, uint8_t *out_flags, uint8_t *out_b0, uint8_t *out_b1) {
+forth_cell_t dict_find(ForthVM *vm, const char *name, uint8_t len, uint8_t *out_flags, uint8_t *out_b0, uint8_t *out_b1) {
     forth_cell_t cur = vm->latest;
     while (cur != 0 && cur + (forth_cell_t)sizeof(forth_cell_t) < (forth_cell_t)vm->arena_cap) {
         forth_cell_t link = *(forth_cell_t *)&vm->arena[cur];
@@ -431,7 +435,7 @@ int forth_exec_xt(ForthVM *vm, forth_cell_t xt) {
 }
 
 /* ── Number Parser ──────────────────────────────────────────────── */
-static bool parse_number(const ForthVM *vm, const char *str, forth_cell_t *out_val) {
+bool parse_number(const ForthVM *vm, const char *str, forth_cell_t *out_val) {
     if (!str || !*str) return false;
     const char *p = str;
     int sign = 1;
@@ -1552,427 +1556,6 @@ lbl_done:
 }
 
 /* ── Outer Interpreter & Compiler ───────────────────────────────── */
-static int forth_eval_internal(ForthVM *vm, const char *line) {
-    if (!vm || !line) return 0;
-    vm->halted = false;
-    const char *p = line;
-
-    while (*p && !vm->halted) {
-        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
-        if (!*p) break;
-
-        const char *start = p;
-        while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') p++;
-        size_t tok_len = (size_t)(p - start);
-        if (tok_len == 0) break;
-
-        char tok[32];
-        if (tok_len >= sizeof(tok)) tok_len = sizeof(tok) - 1;
-        memcpy(tok, start, tok_len);
-        tok[tok_len] = '\0';
-
-        /* Comments: \ (line) and ( ... ) */
-        if (tok_len == 1 && tok[0] == '\\') {
-            while (*p && *p != '\n') p++;
-            continue;
-        }
-        if (tok_len == 1 && tok[0] == '(') {
-            while (*p && *p != ')') p++;
-            if (*p == ')') p++;
-            continue;
-        }
-
-        /* Colon definition */
-        if (strcmp(tok, ":") == 0) {
-            while (*p == ' ' || *p == '\t') p++;
-            const char *wstart = p;
-            while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') p++;
-            size_t wlen = (size_t)(p - wstart);
-            if (wlen > 0) {
-                char wname[32];
-                if (wlen >= sizeof(wname)) wlen = sizeof(wname) - 1;
-                memcpy(wname, wstart, wlen);
-                wname[wlen] = '\0';
-                dict_create_user(vm, wname, FORTH_FLAG_SMUDGE);
-                vm->state = true;
-                vm->csp = -1;
-            }
-            continue;
-        }
-
-        if (strcmp(tok, ";") == 0) {
-            emit_u8(vm, FORTH_TOK_EXIT);
-            if (vm->latest > 0) {
-                vm->arena[vm->latest + sizeof(forth_cell_t)] &= (uint8_t)~FORTH_FLAG_SMUDGE;
-            }
-            vm->state = false;
-            continue;
-        }
-
-        /* VARIABLE <name> */
-        if (!vm->state && tok_len == 8 && forth_strncasecmp(tok, "variable", 8) == 0) {
-            while (*p == ' ' || *p == '\t') p++;
-            const char *wstart = p;
-            while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') p++;
-            size_t wlen = (size_t)(p - wstart);
-            if (wlen > 0) {
-                char vname[32];
-                if (wlen >= sizeof(vname)) wlen = sizeof(vname) - 1;
-                memcpy(vname, wstart, wlen);
-                vname[wlen] = '\0';
-                vm->here = align_cell(vm->here);
-                forth_cell_t var_addr = vm->here;
-                vm->here += (forth_cell_t)sizeof(forth_cell_t);
-                if (vm->here < (forth_cell_t)vm->arena_cap) {
-                    memset(&vm->arena[var_addr], 0, sizeof(forth_cell_t));
-                    if (vm->ram && var_addr + (forth_cell_t)sizeof(forth_cell_t) <= (forth_cell_t)vm->ram_cap) {
-                        memset(&vm->ram[var_addr], 0, sizeof(forth_cell_t));
-                    }
-                    dict_create_user(vm, vname, 0);
-                    emit_literal(vm, var_addr);
-                    emit_u8(vm, FORTH_TOK_EXIT);
-                } else {
-                    forth_abort(vm, "Arena overflow defining variable");
-                }
-            }
-            continue;
-        }
-
-        /* <val> CONSTANT <name> */
-        if (!vm->state && tok_len == 8 && forth_strncasecmp(tok, "constant", 8) == 0) {
-            forth_cell_t cval = forth_pop(vm);
-            while (*p == ' ' || *p == '\t') p++;
-            const char *wstart = p;
-            while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') p++;
-            size_t wlen = (size_t)(p - wstart);
-            if (wlen > 0) {
-                char cname[32];
-                if (wlen >= sizeof(cname)) wlen = sizeof(cname) - 1;
-                memcpy(cname, wstart, wlen);
-                cname[wlen] = '\0';
-                dict_create_user(vm, cname, 0);
-                emit_literal(vm, cval);
-                emit_u8(vm, FORTH_TOK_EXIT);
-            }
-            continue;
-        }
-
-        /* CREATE <name> */
-        if (!vm->state && tok_len == 6 && forth_strncasecmp(tok, "create", 6) == 0) {
-            while (*p == ' ' || *p == '\t') p++;
-            const char *wstart = p;
-            while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') p++;
-            size_t wlen = (size_t)(p - wstart);
-            if (wlen > 0) {
-                char cname[32];
-                if (wlen >= sizeof(cname)) wlen = sizeof(cname) - 1;
-                memcpy(cname, wstart, wlen);
-                cname[wlen] = '\0';
-                dict_create_user(vm, cname, 0);
-                if (vm->here + 10 < (forth_cell_t)vm->arena_cap) {
-                    emit_u8(vm, FORTH_TOK_BLIT);
-                    forth_cell_t patch_addr = vm->here;
-                    vm->here += 4;
-                    emit_u8(vm, FORTH_TOK_EXIT);
-                    vm->here = align_cell(vm->here);
-                    fcode_write_i32(&vm->arena[patch_addr], (int32_t)vm->here);
-                } else {
-                    forth_abort(vm, "Arena overflow defining create");
-                }
-            }
-            continue;
-        }
-
-        /* include <path> (core, works in headless/BSF builds too) */
-        if (!vm->state && tok_len == 7 && forth_strncasecmp(tok, "include", 7) == 0) {
-            while (*p == ' ' || *p == '\t') p++;
-            const char *pstart = p;
-            while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') p++;
-            size_t plen = (size_t)(p - pstart);
-            if (plen > 0) {
-                char path[128];
-                if (plen >= sizeof(path)) plen = sizeof(path) - 1;
-                memcpy(path, pstart, plen);
-                path[plen] = '\0';
-                if (vm->include_fn) {
-                    if (vm->include_fn(vm, path) != 0) return -1;
-                }
-            }
-            continue;
-        }
-
-#if FORTH_ENABLE_WINDOW
-        /* <addr> <max_bytes> LOAD-FILE <path> */
-        if (!vm->state && tok_len == 9 && forth_strncasecmp(tok, "load-file", 9) == 0) {
-            forth_cell_t max_bytes = forth_pop(vm);
-            forth_cell_t dst_addr  = forth_pop(vm);
-            while (*p == ' ' || *p == '\t') p++;
-            const char *pstart = p;
-            while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') p++;
-            size_t plen = (size_t)(p - pstart);
-            forth_cell_t n = 0;
-            if (plen > 0) {
-                char path[128];
-                if (plen >= sizeof(path)) plen = sizeof(path) - 1;
-                memcpy(path, pstart, plen);
-                path[plen] = '\0';
-                n = vm->file_read_fn ? vm->file_read_fn(vm, dst_addr, max_bytes, path)
-                                     : default_file_read(vm, dst_addr, max_bytes, path);
-            }
-            forth_push(vm, n);
-            continue;
-        }
-#endif
-
-        /* Compiler Control Flow Structures */
-        if (vm->state) {
-            if (tok_len == 7 && forth_strncasecmp(tok, "RECURSE", 7) == 0) {
-                if (vm->latest > 0) {
-                    forth_cell_t p = vm->latest + (forth_cell_t)sizeof(forth_cell_t);
-                    uint8_t flen = vm->arena[p++];
-                    p = align_cell(p + (flen & FORTH_LEN_MASK));
-                    if (flen & FORTH_FLAG_TWO_BYTE) {
-                        emit_u8(vm, vm->arena[p]);
-                        emit_u8(vm, vm->arena[p + 1]);
-                    } else {
-                        emit_literal(vm, p + 1);
-                        emit_u8(vm, FORTH_TOK_EXECUTE);
-                    }
-                }
-                continue;
-            }
-            if (tok_len == 2 && forth_strncasecmp(tok, "IF", 2) == 0) {
-                if (vm->csp + 1 < (int16_t)vm->cstack_cap && emit_u8(vm, FORTH_TOK_BQBRANCH)) {
-                    vm->cstack[++vm->csp] = vm->here;
-                    emit_i16(vm, 0);
-                }
-                continue;
-            }
-            if (tok_len == 4 && forth_strncasecmp(tok, "ELSE", 4) == 0) {
-                if (vm->csp >= 0 && emit_u8(vm, FORTH_TOK_BBRANCH)) {
-                    forth_cell_t if_addr = vm->cstack[vm->csp];
-                    vm->cstack[vm->csp] = vm->here;
-                    emit_i16(vm, 0);
-                    fcode_write_i16(&vm->arena[if_addr], (int16_t)(vm->here - (if_addr + 2)));
-                }
-                continue;
-            }
-            if (tok_len == 4 && forth_strncasecmp(tok, "THEN", 4) == 0) {
-                if (vm->csp >= 0) {
-                    forth_cell_t orig_addr = vm->cstack[vm->csp--];
-                    fcode_write_i16(&vm->arena[orig_addr], (int16_t)(vm->here - (orig_addr + 2)));
-                }
-                continue;
-            }
-            if (tok_len == 4 && forth_strncasecmp(tok, "CASE", 4) == 0) {
-                if (vm->csp + 1 < (int16_t)vm->cstack_cap) {
-                    vm->cstack[++vm->csp] = -1; /* CASE sentinel */
-                }
-                continue;
-            }
-            if (tok_len == 2 && forth_strncasecmp(tok, "OF", 2) == 0) {
-                if (vm->csp + 1 < (int16_t)vm->cstack_cap && emit_u8(vm, FORTH_TOK_BOF)) {
-                    vm->cstack[++vm->csp] = vm->here;
-                    emit_i16(vm, 0);
-                }
-                continue;
-            }
-            if (tok_len == 5 && forth_strncasecmp(tok, "ENDOF", 5) == 0) {
-                if (vm->csp >= 0 && emit_u8(vm, FORTH_TOK_BENDOF)) {
-                    forth_cell_t of_addr = vm->cstack[vm->csp];
-                    vm->cstack[vm->csp] = vm->here;
-                    emit_i16(vm, 0);
-                    fcode_write_i16(&vm->arena[of_addr], (int16_t)(vm->here - (of_addr + 2)));
-                }
-                continue;
-            }
-            if (tok_len == 7 && forth_strncasecmp(tok, "ENDCASE", 7) == 0) {
-                emit_u8(vm, FORTH_TOK_BENDCASE);
-                while (vm->csp >= 0) {
-                    forth_cell_t addr = vm->cstack[vm->csp--];
-                    if (addr < 0) break; /* CASE sentinel */
-                    fcode_write_i16(&vm->arena[addr], (int16_t)(vm->here - (addr + 2)));
-                }
-                continue;
-            }
-            if (tok_len == 5 && forth_strncasecmp(tok, "BEGIN", 5) == 0) {
-                if (vm->csp + 1 < (int16_t)vm->cstack_cap) vm->cstack[++vm->csp] = vm->here;
-                continue;
-            }
-            if (tok_len == 5 && forth_strncasecmp(tok, "WHILE", 5) == 0) {
-                if (vm->csp + 1 < (int16_t)vm->cstack_cap && emit_u8(vm, FORTH_TOK_BQBRANCH)) {
-                    vm->cstack[++vm->csp] = vm->here;
-                    emit_i16(vm, 0);
-                }
-                continue;
-            }
-            if (tok_len == 6 && forth_strncasecmp(tok, "REPEAT", 6) == 0) {
-                if (vm->csp >= 1 && emit_u8(vm, FORTH_TOK_BBRANCH)) {
-                    forth_cell_t while_addr = vm->cstack[vm->csp--];
-                    forth_cell_t begin_addr = vm->cstack[vm->csp--];
-                    emit_i16(vm, (int16_t)(begin_addr - (vm->here + 2)));
-                    fcode_write_i16(&vm->arena[while_addr], (int16_t)(vm->here - (while_addr + 2)));
-                }
-                continue;
-            }
-            if (tok_len == 5 && forth_strncasecmp(tok, "UNTIL", 5) == 0) {
-                if (vm->csp >= 0 && emit_u8(vm, FORTH_TOK_BQBRANCH)) {
-                    forth_cell_t begin_addr = vm->cstack[vm->csp--];
-                    emit_i16(vm, (int16_t)(begin_addr - (vm->here + 2)));
-                }
-                continue;
-            }
-            if (tok_len == 5 && forth_strncasecmp(tok, "AGAIN", 5) == 0) {
-                if (vm->csp >= 0 && emit_u8(vm, FORTH_TOK_BBRANCH)) {
-                    forth_cell_t begin_addr = vm->cstack[vm->csp--];
-                    emit_i16(vm, (int16_t)(begin_addr - (vm->here + 2)));
-                }
-                continue;
-            }
-            if (tok_len == 2 && forth_strncasecmp(tok, "DO", 2) == 0) {
-                if (vm->csp + 1 < (int16_t)vm->cstack_cap && emit_u8(vm, FORTH_TOK_BDO)) {
-                    forth_cell_t do_off_pos = vm->here;
-                    emit_i16(vm, 0);
-                    vm->cstack[++vm->csp] = do_off_pos;
-                }
-                continue;
-            }
-            if ((tok_len == 4 && forth_strncasecmp(tok, "LOOP", 4) == 0) ||
-                (tok_len == 5 && forth_strncasecmp(tok, "+LOOP", 5) == 0)) {
-                uint8_t op = (tok_len == 5) ? FORTH_TOK_BPLOOP : FORTH_TOK_BLOOP;
-                if (vm->csp >= 0 && emit_u8(vm, op)) {
-                    forth_cell_t do_off_pos = vm->cstack[vm->csp--];
-                    forth_cell_t loop_body = do_off_pos + 2;
-                    emit_i16(vm, (int16_t)(loop_body - (vm->here + 2)));
-                    fcode_write_i16(&vm->arena[do_off_pos], (int16_t)(vm->here - loop_body));
-                }
-                continue;
-            }
-        }
-
-#if FORTH_ENABLE_DEVTREE
-        /* OpenFirmware device-tree navigation: 'dev <path>' or 'cd <path>' */
-        if (!vm->state && ((tok_len == 3 && forth_strncasecmp(tok, "dev", 3) == 0) ||
-                           (tok_len == 2 && forth_strncasecmp(tok, "cd", 2) == 0))) {
-            while (*p == ' ' || *p == '\t') p++;
-            const char *pstart = p;
-            while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') p++;
-            size_t plen = (size_t)(p - pstart);
-            if (plen > 0) {
-                char path[64];
-                if (plen >= sizeof(path)) plen = sizeof(path) - 1;
-                memcpy(path, pstart, plen);
-                path[plen] = '\0';
-                if (strcmp(path, "..") == 0) {
-                    if (vm->active_node && vm->active_node->parent) {
-                        vm->active_node = vm->active_node->parent;
-                    }
-                } else {
-                    FCodeNode *node = forth_dev_find(vm, path);
-                    if (node) {
-                        vm->active_node = node;
-                    } else {
-                        char errmsg[96];
-                        snprintf(errmsg, sizeof(errmsg), "? device '%s' not found", path);
-                        forth_abort(vm, errmsg);
-                        return -1;
-                    }
-                }
-            }
-            continue;
-        }
-#endif
-
-        /* Tick operator: ' <name> pushes execution token (xt) */
-        if (tok_len == 1 && tok[0] == '\'') {
-            while (*p == ' ' || *p == '\t') p++;
-            const char *wstart = p;
-            while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') p++;
-            size_t wlen = (size_t)(p - wstart);
-            if (wlen > 0) {
-                uint8_t tflags = 0, b0 = 0, b1 = 0;
-                forth_cell_t tcfa = dict_find(vm, wstart, (uint8_t)wlen, &tflags, &b0, &b1);
-                if (tcfa != 0) {
-                    forth_cell_t xt = tcfa;
-                    if ((tflags & FORTH_FLAG_TWO_BYTE) && b0 >= FORTH_TOK_PFX_USER0 && b0 <= FORTH_TOK_PFX_USER7) {
-                        xt = tcfa + 2;
-                    } else if (!(tflags & FORTH_FLAG_TWO_BYTE) && b0 == FORTH_TOK_END) {
-                        xt = tcfa + 1;
-                    }
-                    if (vm->state) emit_literal(vm, xt);
-                    else forth_push(vm, xt);
-                } else {
-                    forth_abort(vm, "? word not found for tick");
-                    return -1;
-                }
-            }
-            continue;
-        }
-
-        /* Dictionary lookup */
-        uint8_t flags = 0, b0 = 0, b1 = 0;
-        forth_cell_t cfa = dict_find(vm, tok, (uint8_t)tok_len, &flags, &b0, &b1);
-
-        if (cfa != 0) {
-            bool is_imm  = (flags & FORTH_FLAG_IMMEDIATE) != 0;
-            bool is_two  = (flags & FORTH_FLAG_TWO_BYTE) != 0;
-            bool is_user_tok = is_two && (b0 >= FORTH_TOK_PFX_USER0 && b0 <= FORTH_TOK_PFX_USER7);
-            bool is_user_fb  = !is_two && (b0 == FORTH_TOK_END);
-
-            if (vm->state && !is_imm) {
-                if (is_user_fb) {
-                    emit_literal(vm, cfa + 1);
-                    emit_u8(vm, FORTH_TOK_EXECUTE);
-                } else if (is_two) {
-                    emit_u8(vm, b0);
-                    emit_u8(vm, b1);
-                } else {
-                    emit_u8(vm, b0);
-                }
-            } else {
-                if (is_user_tok) {
-                    forth_cell_t pfa = cfa + 2;
-                    forth_eval_fcode(vm, &vm->arena[pfa], (size_t)(vm->here - pfa));
-                } else if (is_user_fb) {
-                    forth_cell_t pfa = cfa + 1;
-                    forth_eval_fcode(vm, &vm->arena[pfa], (size_t)(vm->here - pfa));
-                } else if (is_two) {
-                    uint8_t pair[2] = { b0, b1 };
-                    forth_eval_fcode(vm, pair, 2);
-                } else {
-                    forth_eval_fcode(vm, &b0, 1);
-                }
-            }
-            continue;
-        }
-
-        /* Literal number */
-        forth_cell_t num = 0;
-        if (parse_number(vm, tok, &num)) {
-            if (vm->state) emit_literal(vm, num);
-            else forth_push(vm, num);
-            continue;
-        }
-
-        /* Unknown word */
-        char errmsg[64];
-        snprintf(errmsg, sizeof(errmsg), "? %s", tok);
-        forth_abort(vm, errmsg);
-        return -1;
-    }
-
-    return vm->last_error;
-}
-
-int forth_eval(ForthVM *vm, const char *line) {
-    if (!vm || !line) return 0;
-    if (vm->eval_depth >= 8) return -1;
-    vm->eval_depth++;
-    int res = forth_eval_internal(vm, line);
-    vm->eval_depth--;
-    return res;
-}
-
 /* ── VM Initialization ──────────────────────────────────────────── */
 void forth_vm_init_with_config(ForthVM *vm, const ForthVMConfig *cfg) {
     if (!vm || !cfg || !cfg->arena || cfg->arena_cap < 64 || !cfg->dstack || !cfg->rstack || !cfg->cstack) {

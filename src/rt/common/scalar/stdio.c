@@ -1,6 +1,7 @@
 #include "rt/stdio.h"
 #include "rt/string.h"
 
+#include <stdarg.h>
 #include <stdint.h>
 
 /* Reverse-digit emitter (sn_put_rev on the site). */
