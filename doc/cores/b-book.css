@@ -547,13 +547,17 @@ pre code {
   color: #713f12;
 }
 
+.callout-success {
+  background-color: #ecfdf5;
+  border-left-color: var(--accent-green);
+  color: #065f46;
+}
+
 .callout-title {
   font-weight: 700;
-  margin-bottom: 4px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 6px;
+  margin-bottom: 6px;
+  display: block;
+  line-height: 1.55;
 }
 
 /* ── Footer ─────────────────────────────────────────────────────────────── */
