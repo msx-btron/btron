@@ -405,7 +405,7 @@
     <!-- Section 6: Raspberry Pi 400 -->
     <h2 id="pi400">6. Target 1: Raspberry Pi 400 (BCM2711 · VideoCore VI V3D 4.2)</h2>
     <div class="callout callout-success">
-      <div class="callout-title">Native Backend: <code>src/desktop/graphics/v3d/backend_v3d.c</code> + <code>src/drivers/broadcom/v3d_{init,cl,qpu}.c</code></div>
+      <div class="callout-title">Native Backend: <code>src/desktop/graphics/v3d/</code> + <code>src/drivers/broadcom/</code></div>
       Silicon: Broadcom BCM2711 VideoCore VI (V3D 4.2) &nbsp;·&nbsp; MMIO: <code>0xFEC00000</code> (VC Bus <code>0x7EC00000</code>) &nbsp;·&nbsp; Clock: 800 MHz via Property Mailbox Ch 8
     </div>
 
@@ -425,7 +425,7 @@
     <!-- Section 7: PlayStation 2 -->
     <h2 id="ps2">7. Target 2: Sony PlayStation 2 (EE R5900 · VU0/VU1 · DMAC GIF · GS)</h2>
     <div class="callout callout-success">
-      <div class="callout-title">Native Backend: <code>src/desktop/graphics/eegs/</code> + <code>src/drivers/playstation2/ps2_{vu0_kernel,vu1_geom,gif_ring,gs_*}.c</code></div>
+      <div class="callout-title">Native Backend: <code>src/desktop/graphics/eegs/</code> + <code>src/drivers/playstation2/</code></div>
       Silicon: Emotion Engine (294 MHz MIPS R5900 + VU0 + VU1) &rarr; DMAC Ch2 GIF &rarr; Graphics Synthesizer (4 MiB eDRAM @ 48 GB/s)
     </div>
 
@@ -444,7 +444,7 @@
     <!-- Section 8: PicoCalc -->
     <h2 id="picocalc">8. Target 3: PicoCalc (RP2040 / RP2350 Dual-Core + DMA + ST7365P)</h2>
     <div class="callout callout-success">
-      <div class="callout-title">Native Backend: <code>src/desktop/graphics/picogl/</code> + <code>src/drivers/pico/{pico_core1,st7365p_spi}.c</code></div>
+      <div class="callout-title">Native Backend: <code>src/desktop/graphics/picogl/</code> + <code>src/drivers/pico/</code></div>
       Silicon: Dual Cortex-M0+ (RP2040, 264 KiB SRAM) / Cortex-M33 (RP2350, 520 KiB SRAM) &rarr; DMA Ch0 &rarr; SPI1 @ 25 MHz &rarr; ST7365P 320&times;320 IPS
     </div>
 
