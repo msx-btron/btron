@@ -221,6 +221,17 @@ int          forth_disassemble(const uint8_t *code, size_t len, char *out, size_
 int          forth_disassemble_atoms(const uint8_t *code, size_t len,
                                      const ForthAtom *atoms, uint16_t natoms,
                                      char *out, size_t cap);
+/* One instruction at code[i]. No address and no newline.
+ * *out_len is the byte length. atoms may be NULL. 0 on success. */
+int          forth_disassemble_one(const uint8_t *code, size_t len, size_t i,
+                                   const ForthAtom *atoms, uint16_t natoms,
+                                   char *out, size_t cap, size_t *out_len);
+/* One editor row at file offset `at`. A version-4 FBC1 image yields a header
+ * field, one atom, one import, one word header, one FCode instruction, the
+ * tail word, or one prelude line. Any other buffer is one FCode instruction.
+ * *out_len is at least 1 on success. */
+int          forth_disassemble_at(const uint8_t *image, size_t len, size_t at,
+                                  char *out, size_t cap, size_t *out_len);
 
 /* Known exit depth of one user token whose body lives in another image. */
 typedef struct {

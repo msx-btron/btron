@@ -308,7 +308,7 @@ void editor_render_header(struct editor* e, struct charbuf* b) {
                          " M68000\0",
                          " MIPS64\0",
                          " PDP-11\0",
-                         " nVidia\0", };
+                         "B-Forth", };
 
     if (e->seg_size > 32) strcpy(arch[2], "AArch64\0");
 

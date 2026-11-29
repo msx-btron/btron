@@ -11,6 +11,8 @@
 #define BE_NATIVE_MAX_BYTES 65536u
 #endif
 #define BE_NATIVE_PATH_MAX  256u
+/* Slot 9 is the B-Forth FCode disassembler. It replaced the nVidia placeholder. */
+#define BE_ARCH_BFORTH      9
 
 typedef struct {
     uint8_t *bytes;
@@ -42,7 +44,8 @@ typedef struct {
     int rows;
     int cols;
     size_t asm_offsets[TERM_MAXR];
-    uint8_t asm_lengths[TERM_MAXR];
+    /* An FCode b(") or an atom record can be 257 bytes. */
+    uint16_t asm_lengths[TERM_MAXR];
     int asm_line_count;
     int asm_cursor_row;
 } BeNativeContext;

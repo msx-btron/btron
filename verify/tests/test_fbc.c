@@ -493,6 +493,62 @@ int main(void) {
         remove(app_path);
     }
 
+    {
+        uint8_t raw[2] = { FORTH_TOK_DUP, FORTH_TOK_EXIT };
+        uint8_t bad[6] = { 'F', 'B', 'C', '1', 3, 0x00 };
+        char line[128];
+        size_t step = 0;
+        size_t at;
+        expect(forth_disassemble_one(raw, 2, 0, NULL, 0, line, sizeof line, &step) == 0 &&
+               step == 1 && strcmp(line, "dup") == 0, "one instruction is dup");
+        expect(forth_disassemble_at(raw, 2, 1, line, sizeof line, &step) == 0 &&
+               step == 1 && strcmp(line, "exit") == 0, "raw stream steps to exit");
+        expect(forth_disassemble_at(bad, sizeof bad, 0, line, sizeof line, &step) == 0 &&
+               step == 4 && strcmp(line, "FBC1") == 0, "old FBC1 still names the magic");
+        expect(forth_disassemble_at(bad, sizeof bad, 4, line, sizeof line, &step) == 0 &&
+               step == 1 && strcmp(line, "version 3") == 0, "old FBC1 shows its version");
+        at = 0;
+        expect(forth_disassemble_at(image, image_len, 0, line, sizeof line, &step) == 0 &&
+               step == 4 && strcmp(line, "FBC1") == 0, "saved image starts at FBC1");
+        while (at < image_len) {
+            if (forth_disassemble_at(image, image_len, at, line, sizeof line, &step) != 0 ||
+                step == 0 || at + step > image_len) {
+                expect(0, "saved image rows cover the file");
+                break;
+            }
+            at += step;
+        }
+        expect(at == image_len, "saved image rows cover the file");
+    }
+    {
+        FILE *fp = fopen("assets/forth/ackermann.fbc", "rb");
+        uint8_t img[512];
+        size_t n = 0;
+        size_t at = 0;
+        int saw_word = 0;
+        int saw_dup = 0;
+        expect(fp != NULL, "open ackermann.fbc");
+        if (fp) {
+            n = fread(img, 1, sizeof img, fp);
+            fclose(fp);
+        }
+        expect(n >= 22 && img[0] == 'F' && img[4] == 4, "ackermann.fbc is FBC1 v4");
+        while (at < n) {
+            char line[128];
+            size_t step = 0;
+            if (forth_disassemble_at(img, n, at, line, sizeof line, &step) != 0 ||
+                step == 0 || at + step > n) {
+                expect(0, "ackermann rows cover the file");
+                break;
+            }
+            if (strstr(line, "word ACKERMANN") != NULL) saw_word = 1;
+            if (strcmp(line, "dup") == 0) saw_dup = 1;
+            at += step;
+        }
+        expect(at == n, "ackermann rows cover the file");
+        expect(saw_word && saw_dup, "ackermann listing names the word and dup");
+    }
+
     if (g_fail) {
         fprintf(stderr, "%d FBC checks failed\n", g_fail);
         return 1;

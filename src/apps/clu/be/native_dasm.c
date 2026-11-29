@@ -1,6 +1,7 @@
 /* Bounded adapter from the legacy BE decoders to the native CLU editor. */
 #include "native.h"
 #include "editor.h"
+#include <btron/forth_vm.h>
 #include "arch/x86/disasm.h"
 #include "arch/x86/nctype.h"
 #include "arch/x86/sync.h"
@@ -86,8 +87,17 @@ static int be_dasm_decode_arch(BeNativeContext *ctx, const uint8_t *input,
     case 6: decodeM68K(address, out, (int)out_size, &used, (unsigned long)offset); break;
     case 7: decodeMIPS(address, out, (int)out_size, &used, (unsigned long)offset); break;
     case 8: decodePDP11(address, out, (int)out_size, &used, (unsigned long)offset); break;
-    /* Release One has no NVIDIA decoder. The editor steps one byte. */
-    case 9: return -1;
+    case BE_ARCH_BFORTH: {
+        /* The 32-byte copy is for the CPU decoders. FBC1 needs the whole image
+         * so a LATOM row can name the atom and a word body stays in step. */
+        size_t n = 0;
+        (void)input;
+        if (forth_disassemble_at(ctx->bytes, ctx->length, offset, out, out_size, &n) != 0)
+            return -1;
+        if (n == 0 || n > available) return -1;
+        *length = n;
+        return 0;
+    }
     default: return -1;
     }
     if (used <= 0 || (size_t)used > available) return -1;

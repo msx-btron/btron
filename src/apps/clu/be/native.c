@@ -24,7 +24,7 @@ static uint8_t g_be_read_probe[BE_NATIVE_MAX_BYTES + 1u];
 static uint8_t g_be_context_used[BE_NATIVE_CONTEXTS];
 static const char *g_be_arch_names[10] = {
     "Unknown", "EM64T", "AArch32/64", "RISC-V", "PowerPC",
-    "SuperH-4", "M68000", "MIPS", "PDP-11", "nVidia"
+    "SuperH-4", "M68000", "MIPS", "PDP-11", "B-Forth"
 };
 static const int g_be_bitness_values[5] = { 8, 16, 32, 64, 128 };
 
@@ -86,6 +86,7 @@ typedef struct {
     int view_asm;
     int help;
     int version;
+    int arch_set;
 } BeOptions;
 
 static int be_parse_int(const char *s, int min, int max, int *value)
@@ -169,6 +170,7 @@ static int be_parse_options(const char *args, BeOptions *o)
             } else if (opt == 'a') {
                 if (be_parse_int(number, 1, 9, &n) != 0) return -1;
                 o->arch = n;
+                o->arch_set = 1;
             } else {
                 if (be_parse_int(number, 16, 64, &n) != 0) return -1;
                 o->octets = n;
@@ -237,12 +239,19 @@ static int be_bitness_index(int bitness)
     return 3;
 }
 
+static int be_bytes_are_fbc(const uint8_t *bytes, size_t len)
+{
+    return bytes != NULL && len >= 4u &&
+           bytes[0] == 'F' && bytes[1] == 'B' && bytes[2] == 'C' && bytes[3] == '1';
+}
+
 static void be_set_decoder_status(BeNativeContext *ctx)
 {
     if (!ctx->view_asm) {
         ctx->status[0] = '\0';
-    } else if (ctx->arch == 9) {
-        (void)snprintf(ctx->status, sizeof(ctx->status), "nVidia uses bounded byte fallback");
+    } else if (ctx->arch == BE_ARCH_BFORTH) {
+        (void)snprintf(ctx->status, sizeof(ctx->status),
+                       be_bytes_are_fbc(ctx->bytes, ctx->length) ? "B-Forth FBC1" : "B-Forth");
     } else if (ctx->arch == 2 && ctx->bitness != 32) {
         (void)snprintf(ctx->status, sizeof(ctx->status), "ARM64 requires non-bounded decoder");
     } else {
@@ -309,9 +318,9 @@ static void be_draw_asm(BeNativeContext *ctx)
         int row_style = BE_STYLE_TEXT;
         instruction[0] = '\0';
         if (be_native_disasm_decode(ctx, offset, instruction, sizeof(instruction), &length) != 0 ||
-            length == 0u || length > ctx->length - offset) length = 1u;
+            length == 0u || length > ctx->length - offset || length > 65535u) length = 1u;
         ctx->asm_offsets[row] = offset;
-        ctx->asm_lengths[row] = (uint8_t)length;
+        ctx->asm_lengths[row] = (uint16_t)length;
         ctx->asm_line_count++;
         if (ctx->cursor >= offset && ctx->cursor < offset + length) {
             row_style = BE_STYLE_SELECT;
@@ -637,6 +646,12 @@ int be_native_session_init(BeNativeContext *ctx, const char *args, int rows, int
     }
     if (size > 0u) memcpy(ctx->bytes, g_be_read_probe, size);
     ctx->length = size;
+    /* F4 in the commander and `be <file>` share this init. An FBC1 header
+     * selects the B-Forth disassembler unless the user passed -a. */
+    if (!options.arch_set && be_bytes_are_fbc(ctx->bytes, ctx->length)) {
+        ctx->arch = BE_ARCH_BFORTH;
+        ctx->view_asm = 1;
+    }
     be_setup_styles();
     be_set_decoder_status(ctx);
     be_draw(ctx);
@@ -661,7 +676,8 @@ static size_t be_asm_previous(BeNativeContext *ctx, size_t target, size_t *lengt
     while (at < target) {
         previous = at;
         (void)be_native_disasm_decode(ctx, at, out, sizeof(out), &previous_length);
-        if (previous_length == 0u || previous_length > ctx->length - at) previous_length = 1u;
+        if (previous_length == 0u || previous_length > ctx->length - at ||
+            previous_length > 65535u) previous_length = 1u;
         if (at + previous_length >= target) break;
         at += previous_length;
     }
@@ -675,7 +691,8 @@ static size_t be_asm_next(BeNativeContext *ctx, size_t at, size_t *length)
     *length = 1u;
     if (at < ctx->length)
         (void)be_native_disasm_decode(ctx, at, out, sizeof(out), length);
-    if (*length == 0u || at >= ctx->length || *length > ctx->length - at) *length = 1u;
+    if (*length == 0u || at >= ctx->length || *length > ctx->length - at ||
+        *length > 65535u) *length = 1u;
     return at + *length;
 }
 

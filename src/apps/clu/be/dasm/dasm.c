@@ -14,6 +14,7 @@
 #include "../hex/hex.h"
 #include "../dasm/dasm.h"
 #include "../editor.h"
+#include <btron/forth_vm.h>
 
 #include "../arch/x86/disasm.h"
 #include "../arch/arm64/armadillo.h"
@@ -131,11 +132,21 @@ char *decode(unsigned long int start, char *outbuf, int outbufsize, int *lendis,
          case ARCH_M68K:  decodeM68K  (start, outbuf, outbufsize, lendis, offset); break;
          case ARCH_MIPS:  decodeMIPS  (start, outbuf, outbufsize, lendis, offset); break;
          case ARCH_PDP11: decodePDP11 (start, outbuf, outbufsize, lendis, offset); break;
-         case ARCH_NVIDIA:
-             /* Release One has no NVIDIA decoder. Advance one byte. */
-             if (outbuf && outbufsize > 0) outbuf[0] = '\0';
-             if (lendis) *lendis = 1;
+         case ARCH_BFORTH: {
+             size_t n = 0;
+             const uint8_t *image = (const uint8_t *)e->contents;
+             size_t flen = e->content_length;
+             if (!image || offset >= flen || !outbuf || outbufsize < 2 ||
+                 forth_disassemble_at(image, flen, (size_t)offset, outbuf,
+                                      (size_t)outbufsize, &n) != 0 ||
+                 n == 0 || n > flen - (size_t)offset) {
+                 if (outbuf && outbufsize > 0) outbuf[0] = '\0';
+                 if (lendis) *lendis = 1;
+                 break;
+             }
+             if (lendis) *lendis = (int)n;
              break;
+         }
          default: break;
      }
      return outbuf;
