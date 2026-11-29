@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>B-GL – 3D Graphics Subsystem &amp; Native Hardware Offload Reference | B-Media</title>
+  <title>B-GL – OpenGL ES Graphics | B-Media</title>
   <meta name="description" content="Systems programming and hardware offload reference for B-System 3D graphics (src/desktop/graphics/): subfolder export map (gles, tinygl, eegs, picogl, v3d, virgl) and native video processor offload pipelines for Raspberry Pi 400 (V3D 4.2), Sony PlayStation 2 (EE/VU/GS), and PicoCalc (RP2040/RP2350 dual-core + DMA).">
   <link rel="stylesheet" href="../cores/b-book.css">
 </head>
@@ -29,7 +29,7 @@
   <nav class="book-sidebar">
     <div class="sidebar-brand">
       <div class="brand-title">B-GL <span class="badge">Rev 3.20</span></div>
-      <div class="brand-sub">3D Graphics &amp; Offload Reference</div>
+      <div class="brand-sub">OpenGL ES Graphics</div>
     </div>
     <div class="sidebar-nav">
       <div class="nav-heading">Overview</div>
@@ -74,39 +74,43 @@
   <main class="book-content">
     <header class="book-header">
       <div class="breadcrumb">
-        <a href="index.html">B-Media</a> / <span>B-GL · 3D Graphics</span>
+        <a href="index.html">B-Media</a> / <span>B-GL</span>
       </div>
-      <h1 class="page-title">B-GL: 3D Graphics Subsystem &amp; Hardware Offload Reference</h1>
+      <h1 class="page-title">B-GL: OpenGL ES Graphics</h1>
       <p class="page-lead">
-        1:1 code-to-hardware architectural reference for <code>src/desktop/graphics/</code>. Maps every graphics subfolder and its exported C symbols to the exact pipeline stage it owns, and documents how the three native hardware targets—<strong>Raspberry Pi 400</strong>, <strong>Sony PlayStation 2</strong>, and <strong>PicoCalc</strong>—partition geometry, rasterization, and scanout across their video processors.
+        Here is presented architectural reference for the B-GL OpenGL ES subsystem of B-System,
+        which is implemented in <code>src/desktop/graphics/</code>.
+        Maps every <code>graphics</code> subfolder and its exported C symbols to the exact pipeline stage it owns,
+        and documents how the three native hardware targets — <strong>Raspberry Pi 400</strong>,
+        <strong>Sony PlayStation 2</strong>, and <strong>PicoCalc</strong> — partition geometry,
+        rasterization, and scanout across their video processors.
       </p>
     </header>
 
     <div class="callout callout-info">
-      <div class="callout-title">Design Contract (NASA JPL Rule 3 · Zero Per-Frame Heap)</div>
+      <div class="callout-title">Design Contract (NASA JPL Rule 3 · Zero Per-Frame Heap · MISRA C)</div>
       Every backend under <code>src/desktop/graphics/</code> binds to a fixed static memory budget (<code>.btron.nocache</code> pools on BCM2711, 4 MiB eDRAM + 512-entry GIF ring on PS2, 7.5 KiB band bins + 3 KiB SPSC span ring on RP2040/RP2350). Applications talk either through the 33-method <code>gl_ops_t</code> vector table (<code>gles/gl_dispatch.h</code>) or directly to a target's retained geometry fast-path (<code>eegs_geom.h</code>, <code>picogl.h</code>).
     </div>
 
     <!-- Section 1: Academic Introduction -->
     <h2 id="foundations">1. Theoretical Foundations: From Projective Geometry to Silicon</h2>
     <p>
-      Real-time 3D rasterization solves a single mathematical problem under a hard frame deadline: given a set of triangles defined in 3D object space <b>R</b><sup>3</sup>, determine which surface is visible at every discrete pixel center (<i>x</i> + 0.5, <i>y</i> + 0.5) on a 2D display and evaluate its shaded color. Classical graphics architecture decomposes this problem into a seven-stage dataflow pipeline—five mathematical stages followed by two systems-engineering layers that govern how work crosses hardware boundaries:
-    </p>
+      Real-time 3D rasterization solves a single mathematical problem under a hard frame deadline:
+      given a set of triangles defined in 3D object space <b>R</b><sup>3</sup>, determine which
+      surface is visible at every discrete pixel center (<i>x</i> + 0.5, <i>y</i> + 0.5) on a 2D
+      display and evaluate its shaded color. Classical graphics architecture decomposes this
+      problem into a seven-stage dataflow pipeline—five mathematical stages followed by two
+      systems-engineering layers that govern how work crosses hardware boundaries in object Space (x,y,z,1):</p>
 
-    <pre><code>Object Space (x,y,z,1)
-   │  [1] MVP Transform &amp; Lighting   ──► Clip Space (xc, yc, zc, wc) + Vertex Color
-   ▼
-   │  [2] Clipping &amp; Assembly        ──► Frustum-clipped triangles, NDC (-1..+1), Device (x,y)
-   ▼
-   │  [3] Rasterization &amp; Span Fill  ──► Discrete pixel fragments / horizontal spans
-   ▼
-   │  [4] Shading &amp; Texture          ──► Interpolated RGB / texel sample + alpha blend
-   ▼
-   │  [5] Depth Test                 ──► Visibility resolution (Z-buffer / 1/w / coverage mask)
-   ▼
-═══════════════════════════════════════════════════════════════════════════════
-   │  [6] Offload Interface          ──► MMIO CLE / DMAC GIF ring / Dual-Core SPSC + DMA
-   │  [7] Static Memory Capacity     ──► Bounded tile, vertex, texture &amp; ring pools (JPL Rule 3)</code></pre>
+    <ul>
+      <li><strong>MVP Transform &amp; Lighting:</strong> Clip Space (xc, yc, zc, wc) + Vertex Color.</li>
+      <li><strong>Clipping &amp; Assembly:</strong> Frustum-clipped triangles, NDC (-1..+1), Device (x,y).</li>
+      <li><strong>Rasterization &amp; Span Fill:</strong> Discrete pixel fragments / horizontal spans.</li>
+      <li><strong>Shading &amp; Texture:</strong> Interpolated RGB / texel sample + alpha blend.</li>
+      <li><strong>Depth Test:</strong> Visibility resolution (Z-buffer / 1/w / coverage mask).</li>
+      <li><strong>Offload Interface:</strong> MMIO CLE / DMAC GIF ring / Dual-Core SPSC + DMA.</li>
+      <li><strong>Static Memory Capacity:</strong> Bounded tile, vertex, texture &amp; ring pools (JPL Rule 3).</li>
+    </ul>
 
     <h3>1.1 MVP Transform &amp; Lighting</h3>
     <p>
@@ -157,7 +161,7 @@
       <li><strong>Band-Local <code>1/w</code> &amp; Coverage Bitmask (PicoCalc):</strong> Either a single-band 320&times;16 <code>int32_t</code> Q10 <code>iz</code> buffer (20 KiB) or front-to-back triangle sorting paired with a 320&times;16 1-bit coverage mask (<code>s_cov</code>, 640 bytes) that skips already-covered pixels with zero Z-buffer reads or writes.</li>
     </ul>
 
-    <h3>1.6 Offload Interface (CPU &harr; Coprocessor Coupling)</h3>
+    <h3>1.6 Offload Interface (CPU and Coprocessor Coupling)</h3>
     <p>
       Offloading rasterization fails if the CPU stalls waiting for the video processor to finish every draw call. Every native B-System backend decouples producer and consumer through an explicit asynchronous transport:
     </p>
@@ -472,22 +476,44 @@
       </ul>
     </div>
 
-  </main>
+      <aside class="book-notices" aria-label="Trademark notices">
+        <span class="notices-title">Notices &amp; Trademark Attribution</span>
+        <p>
+          <b>&copy; 2026 Cryptographic Telesystems, LLC. Ukraine.</b> All rights reserved.
+          TRON, BTRON, and T-Kernel are trademarks of TRON Forum and Professor Ken Sakamura.
+          SONY&reg;, PlayStation&reg;, PlayStation 2&reg; (PS2), Emotion Engine&reg; (EE), Graphics Synthesizer&reg; (GS), GScube&trade;, and XrossMediaBar&reg; (XMB) are registered trademarks or trademarks of Sony Group Corporation / Sony Interactive Entertainment Inc.
+          Raspberry Pi&reg;, Raspberry Pi 400, Pico, RP2040, and RP2350 are trademarks of Raspberry Pi Ltd.
+          Broadcom&reg; and VideoCore&reg; are trademarks of Broadcom Inc.
+          ARM&reg; and Cortex&reg; are registered trademarks of Arm Limited.
+          PicoCalc is a product of ClockworkPi; ST7365P is a part designation of Sitronix Technology Corp.
+          OpenGL&reg; is a registered trademark of Silicon Graphics, Inc., used under license by Khronos Group Inc.; OpenGL ES&trade; and EGL&trade; are trademarks of Khronos Group Inc.
+          Quake&reg; is a registered trademark of id Software LLC / ZeniMax Media Inc. / Microsoft Corporation.
+          Mesa 3D is a project of its respective contributors; TinyGL is the work of Fabrice Bellard and contributors; QEMU is a trademark of Fabrice Bellard; VirtIO is a specification of OASIS Open.
+        </p>
+        <p class="notices-rights">
+          All other designations, silicon architectures, and software titles cited on this page are the property of their respective holders and are referenced under fair use solely for non-commercial historical preservation, register-level hardware documentation, and cleanroom interoperability engineering. B-System contains no proprietary vendor microcode, firmware ROMs, or copyrighted assets.
+        </p>
+      </aside>
 
   <footer class="book-footer">
+
     <div class="footer-container">
+
       <div class="footer-links">
-        <a href="index.html">B-Media Home</a>
-        <a href="../cores/graphics.html">2D Graphics</a>
-        <a href="../cores/window.html">Window System</a>
-        <a href="../cores/drivers.html">Drivers HAL</a>
+        <a href="index.html">B-Media</a> |
+        <a href="../cores/graphics.html">2D Graphics</a> |
+        <a href="../cores/window.html">Window System</a> |
+        <a href="../cores/drivers.html">Drivers HAL</a> |
         <a href="../history/index.html">Release Log</a>
       </div>
       <div class="footer-copy">
-        B-Media · 3D Graphics Subsystem &nbsp;·&nbsp; B-System 3.20 &nbsp;·&nbsp; Synrc Research Center
+        B-Media · OpenGL ES Graphics &nbsp;·&nbsp; B-System 3.20 &nbsp;·&nbsp; Synrc Research Center
       </div>
     </div>
   </footer>
+
+  </main>
+
 
 </body>
 </html>

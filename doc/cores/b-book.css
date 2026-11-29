@@ -565,6 +565,44 @@ pre code {
   text-decoration: none;
 }
 
+/* ── Legal Footnotes (compact, left-aligned, academic) ──────────────────── */
+.book-notices {
+  margin: 48px 0 0;
+  padding: 14px 0 0;
+  border-top: 1px solid var(--border-light);
+  max-width: 920px;
+  text-align: left;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-muted);
+  font-family: Georgia, "Times New Roman", serif;
+  hyphens: auto;
+}
+
+.book-notices .notices-title {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-family: inherit;
+}
+
+.book-notices p {
+  margin: 0 0 4px;
+  text-align: left;
+}
+
+.book-notices b {
+  font-weight: 700;
+}
+
+.book-notices .notices-rights {
+  margin-top: 6px;
+  font-style: italic;
+}
+
 /* ── Responsive Mobile Rules ────────────────────────────────────────────── */
 @media (max-width: 860px) {
   body {
