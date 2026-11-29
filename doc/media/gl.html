@@ -58,7 +58,8 @@
 
       <div class="nav-heading">Part 4: Reference</div>
       <div class="nav-sublinks">
-        <a href="#credits" class="nav-sublink">9. Credits</a>
+        <a href="#state-boundary" class="nav-sublink">9. State &amp; ES/SC Boundary</a>
+        <a href="#credits" class="nav-sublink">10. Credits</a>
       </div>
 
       <div class="nav-heading">B-Media Pages</div>
@@ -253,15 +254,89 @@
       affine translations, rotations, scales, and perspective projection all compose into a single 4 &times; 4 matrix product:
     </p>
     <p>
-      <code><b>v</b><sub>clip</sub> = <b>P</b> · <b>V</b> · <b>M</b> · <b>v</b><sub>obj</sub></code>
+      <code><b>v</b><sub>eye</sub> = <b>MV</b> · <b>v</b><sub>obj</sub></code>, &nbsp;&nbsp;
+      <code><b>v</b><sub>clip</sub> = <b>P</b> · <b>v</b><sub>eye</sub> = (<b>P</b> · <b>V</b> · <b>M</b>) · <b>v</b><sub>obj</sub></code>
     </p>
     <p>
-      where <b>M</b> maps object to world space, <b>V</b> maps world to eye (camera) space, and <b>P</b> encodes
-      the perspective frustum (<code>glFrustum</code>) or orthographic box (<code>glOrtho</code>).
-      Surface normals transform by the inverse-transpose upper 3&times;3 of the modelview matrix,
-      <code><b>n</b><sub>eye</sub> = normalize((<b>MV</b>⁻¹)ᵀ · <b>n</b><sub>obj</sub>)</code>,
-      preserving perpendicularity under non-uniform scale. Fixed-function illumination evaluates Lambertian
-      diffuse response <code>max(0, <b>n</b> · <b>l</b>)</code> plus ambient/material terms per vertex.
+      Two independent 16-level column-major matrix stacks — <code>GL_MODELVIEW</code> (<b>MV</b>) and
+      <code>GL_PROJECTION</code> (<b>P</b>) — are selected via <code>glMatrixMode(mode)</code> and manipulated
+      with <code>glLoadIdentity()</code>, <code>glPushMatrix()</code>, and <code>glPopMatrix()</code>.
+      Each transform command post-multiplies the active top-of-stack matrix (<code><b>M</b> ← <b>M</b> · <b>T</b></code>):
+    </p>
+
+    <div class="math-row">
+      <div class="math-eq">
+        <span class="math-lhs"><code>glTranslatef</code>(<i>t<sub>x</sub></i>, <i>t<sub>y</sub></i>, <i>t<sub>z</sub></i>) =</span>
+        <table class="math-mat">
+          <tr><td>1</td><td>0</td><td>0</td><td><i>t<sub>x</sub></i></td></tr>
+          <tr><td>0</td><td>1</td><td>0</td><td><i>t<sub>y</sub></i></td></tr>
+          <tr><td>0</td><td>0</td><td>1</td><td><i>t<sub>z</sub></i></td></tr>
+          <tr><td>0</td><td>0</td><td>0</td><td>1</td></tr>
+        </table>
+      </div>
+      <div class="math-eq">
+        <span class="math-lhs"><code>glScalef</code>(<i>s<sub>x</sub></i>, <i>s<sub>y</sub></i>, <i>s<sub>z</sub></i>) =</span>
+        <table class="math-mat">
+          <tr><td><i>s<sub>x</sub></i></td><td>0</td><td>0</td><td>0</td></tr>
+          <tr><td>0</td><td><i>s<sub>y</sub></i></td><td>0</td><td>0</td></tr>
+          <tr><td>0</td><td>0</td><td><i>s<sub>z</sub></i></td><td>0</td></tr>
+          <tr><td>0</td><td>0</td><td>0</td><td>1</td></tr>
+        </table>
+      </div>
+    </div>
+
+    <div class="math-row">
+      <div class="math-eq">
+        <span class="math-lhs"><code>glRotatef</code>(<i>&theta;</i>, <b>u</b>) =</span>
+        <table class="math-mat">
+          <tr><td><i>u<sub>x</sub></i>²(1&minus;<i>c</i>)+<i>c</i></td><td><i>u<sub>x</sub>u<sub>y</sub></i>(1&minus;<i>c</i>)&minus;<i>u<sub>z</sub>s</i></td><td><i>u<sub>x</sub>u<sub>z</sub></i>(1&minus;<i>c</i>)+<i>u<sub>y</sub>s</i></td><td>0</td></tr>
+          <tr><td><i>u<sub>y</sub>u<sub>x</sub></i>(1&minus;<i>c</i>)+<i>u<sub>z</sub>s</i></td><td><i>u<sub>y</sub></i>²(1&minus;<i>c</i>)+<i>c</i></td><td><i>u<sub>y</sub>u<sub>z</sub></i>(1&minus;<i>c</i>)&minus;<i>u<sub>x</sub>s</i></td><td>0</td></tr>
+          <tr><td><i>u<sub>z</sub>u<sub>x</sub></i>(1&minus;<i>c</i>)&minus;<i>u<sub>y</sub>s</i></td><td><i>u<sub>z</sub>u<sub>y</sub></i>(1&minus;<i>c</i>)+<i>u<sub>x</sub>s</i></td><td><i>u<sub>z</sub></i>²(1&minus;<i>c</i>)+<i>c</i></td><td>0</td></tr>
+          <tr><td>0</td><td>0</td><td>0</td><td>1</td></tr>
+        </table>
+        <span class="math-lhs">&nbsp;(‖<b>u</b>‖ = 1, <i>c</i> = cos <i>&theta;</i>, <i>s</i> = sin <i>&theta;</i>)</span>
+      </div>
+    </div>
+
+    <div class="math-row">
+      <div class="math-eq">
+        <span class="math-lhs"><code>glFrustum</code> =</span>
+        <table class="math-mat">
+          <tr><td><span class="math-frac"><span>2<i>n</i></span><span><i>r</i>&minus;<i>l</i></span></span></td><td>0</td><td><span class="math-frac"><span><i>r</i>+<i>l</i></span><span><i>r</i>&minus;<i>l</i></span></span></td><td>0</td></tr>
+          <tr><td>0</td><td><span class="math-frac"><span>2<i>n</i></span><span><i>t</i>&minus;<i>b</i></span></span></td><td><span class="math-frac"><span><i>t</i>+<i>b</i></span><span><i>t</i>&minus;<i>b</i></span></span></td><td>0</td></tr>
+          <tr><td>0</td><td>0</td><td>&minus;<span class="math-frac"><span><i>f</i>+<i>n</i></span><span><i>f</i>&minus;<i>n</i></span></span></td><td>&minus;<span class="math-frac"><span>2<i>fn</i></span><span><i>f</i>&minus;<i>n</i></span></span></td></tr>
+          <tr><td>0</td><td>0</td><td>&minus;1</td><td>0</td></tr>
+        </table>
+      </div>
+      <div class="math-eq">
+        <span class="math-lhs"><code>glOrtho</code> =</span>
+        <table class="math-mat">
+          <tr><td><span class="math-frac"><span>2</span><span><i>r</i>&minus;<i>l</i></span></span></td><td>0</td><td>0</td><td>&minus;<span class="math-frac"><span><i>r</i>+<i>l</i></span><span><i>r</i>&minus;<i>l</i></span></span></td></tr>
+          <tr><td>0</td><td><span class="math-frac"><span>2</span><span><i>t</i>&minus;<i>b</i></span></span></td><td>0</td><td>&minus;<span class="math-frac"><span><i>t</i>+<i>b</i></span><span><i>t</i>&minus;<i>b</i></span></span></td></tr>
+          <tr><td>0</td><td>0</td><td>&minus;<span class="math-frac"><span>2</span><span><i>f</i>&minus;<i>n</i></span></span></td><td>&minus;<span class="math-frac"><span><i>f</i>+<i>n</i></span><span><i>f</i>&minus;<i>n</i></span></span></td></tr>
+          <tr><td>0</td><td>0</td><td>0</td><td>1</td></tr>
+        </table>
+      </div>
+    </div>
+
+    <p>
+      After clipping and perspective divide <code>{x<sub>d</sub>,y<sub>d</sub>,z<sub>d</sub>} = {x<sub>c</sub>/w<sub>c</sub>, y<sub>c</sub>/w<sub>c</sub>, z<sub>c</sub>/w<sub>c</sub>} ∈ [−1,+1]³</code>,
+      <code>glViewport(x, y, w, h)</code> maps NDC into BTRON top-left window coordinates (<i>y</i> growing downward):
+      <code>x<sub>w</sub> = (w/2)·x<sub>d</sub> + (x + w/2)</code>, &nbsp;
+      <code>y<sub>w</sub> = (−h/2)·y<sub>d</sub> + (y + h/2)</code>.
+    </p>
+    <p>
+      <strong>Normals &amp; Lighting:</strong> When <code>glEnable(GL_LIGHTING)</code> is active, object-space normals
+      transform by the inverse-transpose upper 3 &times; 3 of <b>MV</b>,
+      <code><b>n</b><sub>eye</sub> = (<b>MV</b><sub>3×3</sub>⁻¹)ᵀ · <b>n</b><sub>obj</sub></code>
+      (re-normalized when <code>GL_NORMALIZE</code> is enabled), preserving perpendicularity under non-uniform scale.
+      Light parameters are bound via <code>glLightfv</code> (<code>GL_POSITION</code>, <code>GL_AMBIENT</code>, <code>GL_DIFFUSE</code>)
+      and surface reflectance via <code>glMaterialfv</code> (<code>GL_AMBIENT_AND_DIFFUSE</code>, <code>GL_AMBIENT</code>, <code>GL_DIFFUSE</code>).
+      For directional (<code>w = 0</code>) or positional (<code><b>l</b> = normalize(<b>p</b><sub>l</sub> − <b>v</b><sub>eye</sub>)</code>) lights,
+      B-GL evaluates per-vertex Lambertian shading with <code>glShadeModel</code> (<code>GL_FLAT</code> or <code>GL_SMOOTH</code>):
+    </p>
+    <p>
+      <code><b>C</b> = clamp<sub>[0,1]</sub>(<b>a</b><sub>m</sub> · <b>a</b><sub>l</sub> + <b>d</b><sub>m</sub> · <b>d</b><sub>l</sub> · max(0, <b>n</b><sub>eye</sub> · <b>l</b>))</code>
     </p>
 
     <div class="callout callout-info">
@@ -274,7 +349,7 @@
     <h3>1.2 Clipping &amp; Primitive Assembly</h3>
     <p>
       Before dividing by <i>w<sub>c</sub></i> to obtain Normalized Device Coordinates (NDC), primitives must
-      be clipped against the six homogeneous frustum planes:
+      be clipped against the six homogeneous frustum half-spaces <code>d<sub>k</sub>(<b>v</b>) = w<sub>c</sub> &plusmn; {x<sub>c</sub>, y<sub>c</sub>, z<sub>c</sub>} &ge; 0</code>:
     </p>
     <p>
       <code>&minus;<i>w<sub>c</sub></i> &le; <i>x<sub>c</sub></i> &le; +<i>w<sub>c</sub></i>, &nbsp; &minus;
@@ -283,54 +358,122 @@
     </p>
     <p>
       Clipping in homogeneous space prior to division prevents division-by-zero and sign-inversion artifacts
-      when a polygon straddles the eye plane (<i>w<sub>c</sub></i> &le; 0). Sutherland–Hodgman clipping against
-      a plane produces at most one additional vertex per plane, hence the bounded scratch arrays
-      (<code>EEGS_GEOM_CLIP_MAX = 40</code>, <code>PICOGL_VERTS = 40</code>). After perspective
-      divide (<code>1/w<sub>c</sub></code>) and viewport scaling, signed screen-space triangle
-      area determines winding for backface culling. Where hardware enforces a finite fixed-point
-      guard-band (e.g., PS2 GS 12.4 coordinates in [-2048, +2047]), out-of-range vertices
-      must still be clipped geometrically even when a hardware <code>SCISSOR</code> rectangle handles screen edges.
+      when a polygon straddles the eye plane (<code>w<sub>c</sub> &le; 0</code>). For any edge from inside vertex
+      <code><b>v</b>₀</code> (<code>d₀ &ge; 0</code>) to outside vertex <code><b>v</b>₁</code> (<code>d₁ &lt; 0</code>),
+      Sutherland–Hodgman clipping computes the exact intersection parameter <i>t</i> and interpolates every
+      clip-space coordinate and vertex attribute <code>{x, y, z, w, r, g, b, a, s, t}</code> linearly:
+    </p>
+    <div class="math-row">
+      <div class="math-eq">
+        <span class="math-lhs"><i>t</i> =</span>
+        <span class="math-frac"><span><i>d</i>(<b>v</b>₀)</span><span><i>d</i>(<b>v</b>₀) &minus; <i>d</i>(<b>v</b>₁)</span></span>
+        <span class="math-lhs">&nbsp;∈ [0, 1], &nbsp;&nbsp; <b>v</b>(<i>t</i>) = <b>v</b>₀ + <i>t</i> · (<b>v</b>₁ &minus; <b>v</b>₀)</span>
+      </div>
+    </div>
+    <p>
+      Each plane adds at most one vertex to a convex polygon, guaranteeing bounded static scratch arrays
+      (<code>EEGS_GEOM_CLIP_MAX = 40</code> in <code>eegs_clip_poly()</code>, <code>PICOGL_VERTS = 40</code> in <code>picogl_span.c</code>).
+      After perspective divide (<code>1/w<sub>c</sub></code>) and viewport mapping, <code>glEnable(GL_CULL_FACE)</code>
+      tests triangle winding via signed twice-area in screen coordinates:
+    </p>
+    <div class="math-row">
+      <div class="math-eq">
+        <span class="math-lhs">2<i>A</i> = (<i>x</i>₁ &minus; <i>x</i>₀)(<i>y</i>₂ &minus; <i>y</i>₀) &minus; (<i>x</i>₂ &minus; <i>x</i>₀)(<i>y</i>₁ &minus; <i>y</i>₀)</span>
+      </div>
+    </div>
+    <p>
+      Because BTRON display pixmaps place the origin at the top-left (<i>y</i> growing downward), counter-clockwise (CCW)
+      front-facing triangles satisfy <code>A &lt; 0</code>; back-facing triangles (<code>A &ge; 0</code>) are discarded before rasterization.
+      Where hardware enforces a finite fixed-point guard-band (e.g., PS2 GS 12.4 coordinates in <code>[&minus;2048, +2047]</code>,
+      signaled by <code>TGL_GRID_REFUSE_RANGE</code>), out-of-range vertices must still be clipped geometrically even when a
+      hardware <code>SCISSOR</code> rectangle handles screen edges.
     </p>
 
     <h3>1.3 Rasterization &amp; Span Fill</h3>
     <p>
-      Rasterization converts continuous 2D triangle vertices into discrete pixel coverage.
-      Two classical families are used in B-System:
+      Rasterization converts continuous 2D triangle vertices into discrete pixel coverage at pixel centers
+      <code>{x+½, y+½}</code> using the oriented half-space edge function for each directed edge
+      <code>(<b>v</b><sub>i</sub> &rarr; <b>v</b><sub>j</sub>)</code>:
+    </p>
+    <div class="math-row">
+      <div class="math-eq">
+        <span class="math-lhs"><i>E<sub>ij</sub></i>(<i>x</i>, <i>y</i>) = (<i>x</i> &minus; <i>x<sub>i</sub></i>)(<i>y<sub>j</sub></i> &minus; <i>y<sub>i</sub></i>) &minus; (<i>y</i> &minus; <i>y<sub>i</sub></i>)(<i>x<sub>j</sub></i> &minus; <i>x<sub>i</sub></i>)</span>
+      </div>
+    </div>
+    <p>
+      A pixel center lies inside the triangle when all three edge functions share the triangle's winding sign;
+      edges with <code>E<sub>ij</sub> = 0</code> follow the top-left fill convention so adjacent faces never crack
+      or double-blend. Two classical rasterization families are used in B-System:
     </p>
     <ul>
       <li><strong>Immediate-Mode Scanline / Edge-Function Fill:</strong> Walks each scanline intersecting a triangle,
-      stepping left/right edge <i>x</i>-intercepts incrementally and filling horizontal spans. A strict top-left fill
-      convention ensures shared edges between adjacent triangles are rasterized once without cracks or double-blending;
+      stepping left/right edge <i>x</i>-intercepts incrementally and filling horizontal spans;
       on low-precision integer projections, <code>PICOGL_SEAL</code> widens world spans by one pixel to close rounding cracks.</li>
       <li><strong>Tile-Based / Band-Binned Deferred Rendering (TBDR):</strong> Instead of streaming random pixel writes
-      to slow main DRAM, the viewport is partitioned into fixed tiles (64×64 on V3D 4.2) or horizontal
-      bands (320×16 on PicoCalc). Geometry is first <em>binned</em> into per-tile lists; each tile is
+      to slow main DRAM, the viewport is partitioned into fixed tiles (64&times;64 on V3D 4.2) or horizontal
+      bands (320&times;16 on PicoCalc). Geometry is first <em>binned</em> into per-tile lists; each tile is
       then rasterized entirely inside fast on-chip SRAM/cache and written out once linearly.</li>
     </ul>
 
-    <h3>1.4 Shading &amp; Texture Mapping</h3>
+    <h3>1.4 Shading, Texture Mapping &amp; Alpha Blending</h3>
     <p>
       Linearly interpolating attributes across screen space is exact only for orthographic projection or
-      quantities divided by <i>w<sub>c</sub></i>. Under perspective projection, <code>1/w<sub>c</sub></code>,
-      <code>s/w<sub>c</sub></code>, and <code>t/w<sub>c</sub></code> are affine in screen coordinates, whereas
-      raw <code>{s,t}</code> warps along deep polygons.
-    </p><p>
-      Gouraud shading interpolates vertex RGB
-      linearly (PS2 GS <code>IIP</code>); fragment shaders (V3D 4.2 QPUs) evaluate lighting and
-      texture modulation per pixel. For power-of-two (POT) padded hardware texture atlases,
-      UV coordinates must map to texel centers of the <em>uploaded</em> extent — <code>uv &middot; (px &minus; 1) + 0.5</code>
+      quantities divided by <i>w<sub>c</sub></i>. Under perspective projection, any vertex attribute <i>f</i>
+      (such as texture coordinates <code>{s,t}</code>) is recovered from screen-space barycentric weights
+      <code>{&lambda;₀, &lambda;₁, &lambda;₂}</code> via hyperbolic interpolation:
+    </p>
+    <div class="math-row">
+      <div class="math-eq">
+        <span class="math-lhs"><i>f</i> =</span>
+        <span class="math-frac">
+          <span>&lambda;₀(<i>f</i>₀/<i>w</i>₀) + &lambda;₁(<i>f</i>₁/<i>w</i>₁) + &lambda;₂(<i>f</i>₂/<i>w</i>₂)</span>
+          <span>&lambda;₀/<i>w</i>₀ + &lambda;₁/<i>w</i>₁ + &lambda;₂/<i>w</i>₂</span>
+        </span>
+      </div>
+    </div>
+    <p>
+      <strong>Texturing &amp; Shading:</strong> 2D texture objects are managed via <code>glGenTextures</code>,
+      <code>glBindTexture</code>, <code>glTexImage2D</code>, and <code>glTexParameteri</code> with <code>glEnable(GL_TEXTURE_2D)</code>.
+      Gouraud shading interpolates vertex RGB linearly (PS2 GS <code>IIP</code>); fragment shaders (V3D 4.2 QPUs)
+      evaluate lighting and texture modulation per pixel. For power-of-two (POT) padded hardware texture atlases,
+      UV coordinates map to texel centers of the <em>uploaded</em> extent — <code>uv · (px &minus; 1) + 0.5</code>
       (<code>eegs_geom_uv_to_st</code>) — so bilinear filtering never bleeds into uninitialized padding texels.
     </p>
-
-    <h3>1.5 Depth Test (Visibility Determination)</h3>
     <p>
-      Because perspective projection maps eye-space depth <i>z<sub>e</sub></i> nonlinearly into NDC <i>z<sub>ndc</sub></i> &prop; <code>1/z<sub>e</sub></code>, depth precision concentrates near the near plane <i>z<sub>near</sub></i> (choosing <i>z<sub>near</sub></i> too small starves far-plane precision and causes Z-fighting). Hardware targets resolve visibility via three distinct mechanisms:
+      <strong>Alpha Compositing:</strong> When <code>glEnable(GL_BLEND)</code> is active, <code>glBlendFunc(src, dst)</code>
+      blends incoming fragment color <b>C</b><sub><i>s</i></sub> with destination buffer color <b>C</b><sub><i>d</i></sub>:
+    </p>
+    <div class="math-row">
+      <div class="math-eq">
+        <span class="math-lhs"><b>C</b><sub>out</sub> = <b>F</b><sub><i>s</i></sub> · <b>C</b><sub><i>s</i></sub> + <b>F</b><sub><i>d</i></sub> · <b>C</b><sub><i>d</i></sub></span>
+      </div>
+    </div>
+    <p>
+      Standard transparency uses <code>(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)</code>; additive/brightening ribbons
+      (XMB) map to PS2 GS dual-context <code>CTXT = 1</code> or PicoGL's <code>picogl_screen_lift()</code>
+      (<code>dst · (1 + src)</code>).
+    </p>
+
+    <h3>1.5 Depth Test, Clears &amp; Display Lists</h3>
+    <p>
+      <code>glClearColor(r, g, b, a)</code> sets the background color and <code>glClear(mask)</code> clears
+      <code>GL_COLOR_BUFFER_BIT</code> and/or <code>GL_DEPTH_BUFFER_BIT</code>. With <code>glEnable(GL_DEPTH_TEST)</code>,
+      an incoming fragment passes iff it is closer than the stored depth (<code>z<sub>frag</sub> &lt; z<sub>buf</sub></code>
+      for Z-buffers, or <code>iz<sub>frag</sub> &gt; iz<sub>buf</sub></code> for PicoGL's Q10 <code>1/w</code> buffer).
+      Because perspective projection maps eye-space depth <i>z<sub>e</sub></i> nonlinearly into NDC <i>z<sub>ndc</sub></i> &prop; <code>1/z<sub>e</sub></code>,
+      precision concentrates near <i>z<sub>near</sub></i> (keep <code>z<sub>far</sub>/z<sub>near</sub></code> tight, especially on TinyGL's 16-bit ZBuffer <code>ZB_Z_BITS = 16</code>).
+      Hardware targets resolve visibility via three distinct mechanisms:
     </p>
     <ul>
       <li><strong>On-Chip Tile Z-Buffer (Pi 400 V3D 4.2):</strong> Resolved per 64&times;64 tile inside tile memory with zero DRAM depth traffic when discarded at tile end.</li>
       <li><strong>High-Bandwidth eDRAM Z-Buffer (PS2 GS):</strong> Dedicated 8 KiB-aligned Z-pages inside 4 MiB eDRAM, dynamically enabled per frame only when geometry requests it (<code>eegs_depth_test_active()</code>).</li>
       <li><strong>Band-Local <code>1/w</code> &amp; Coverage Bitmask (PicoCalc):</strong> Either a single-band 320&times;16 <code>int32_t</code> Q10 <code>iz</code> buffer (20 KiB) or front-to-back triangle sorting paired with a 320&times;16 1-bit coverage mask (<code>s_cov</code>, 640 bytes) that skips already-covered pixels with zero Z-buffer reads or writes.</li>
     </ul>
+    <p>
+      <strong>Display Lists:</strong> <code>glGenLists(range)</code>, <code>glNewList(list, mode)</code>,
+      <code>glEndList()</code>, and <code>glCallList(list)</code> record static geometry and material commands
+      once at startup (e.g., <code>glgears</code> meshes) and replay them on every animation frame with zero heap allocation.
+    </p>
 
     <h3>1.6 Offload Interface (CPU and Coprocessor Coupling)</h3>
     <p>
@@ -635,8 +778,54 @@
       <li><strong>DMA Channel 0 &rarr; SPI1 &rarr; ST7365P (<code>st7365p_spi.c</code>):</strong> Streams each completed 320&times;16 big-endian RGB565 band (10 KiB) over SPI1 at 25 MHz (<code>COLMOD=0x55</code>, <code>MADCTL=0x48</code>) while Core 0 and Core 1 rasterize the next ping-pong band. While <code>DMA_CH0_CTRL_TRIG</code> busy bit is set (bit 24 on RP2040, bit 26 on RP2350), <code>st7365p_dma_wait()</code> yields CPU cycles to a registered work slice (<code>st7365p_set_wait_slice</code>) instead of spinning idle.</li>
     </ul>
 
-    <!-- Section 9: Credits -->
-    <h2 id="credits">9. Credits &amp; Acknowledgements</h2>
+    <!-- Section 9: Initial State & ES/SC Profile Boundary -->
+    <h2 id="state-boundary">9. Initial Context State &amp; ES 1.1 / SC 1.0 Profile Boundary</h2>
+    <p>
+      Upon <code>gl_init()</code> / <code>egl_create_window_surface()</code>, every B-GL context starts in a deterministic initial state aligned with OpenGL 1.1 Chapter 6 and the embedded RTOS safety-critical profile:
+    </p>
+    <table class="api-table">
+      <thead>
+        <tr>
+          <th>State Group</th>
+          <th>Initial Value</th>
+          <th>Control Command</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Matrix Stacks</strong></td>
+          <td><code>GL_MODELVIEW</code> &amp; <code>GL_PROJECTION</code> = Identity (<b>I</b><sub>4</sub>), depth 16; active mode <code>GL_MODELVIEW</code></td>
+          <td><code>glMatrixMode</code>, <code>glLoadIdentity</code>, <code>glPushMatrix</code>, <code>glPopMatrix</code></td>
+        </tr>
+        <tr>
+          <td><strong>Current Vertex Attrs</strong></td>
+          <td>Color <code>{1, 1, 1, 1}</code>, normal <code>{0, 0, 1}</code>, texcoord <code>{0, 0}</code></td>
+          <td><code>glColor*</code>, <code>glNormal3f</code>, <code>glTexCoord2*</code></td>
+        </tr>
+        <tr>
+          <td><strong>Pipeline Modes</strong></td>
+          <td><code>GL_LIGHTING</code>, <code>GL_NORMALIZE</code>, <code>GL_TEXTURE_2D</code>, <code>GL_BLEND</code>, <code>GL_CULL_FACE</code>, <code>GL_DEPTH_TEST</code> = disabled</td>
+          <td><code>glEnable</code>, <code>glDisable</code></td>
+        </tr>
+        <tr>
+          <td><strong>Shading &amp; Clears</strong></td>
+          <td><code>GL_SMOOTH</code> (Gouraud); clear color <code>{0, 0, 0, 1}</code>; clear depth = far plane</td>
+          <td><code>glShadeModel</code>, <code>glClearColor</code>, <code>glClear</code></td>
+        </tr>
+        <tr>
+          <td><strong>Viewport</strong></td>
+          <td><code>{0, 0, width, height}</code> bound to <code>WND</code> client area or target strip</td>
+          <td><code>glViewport</code>, <code>egl_surface_resize</code></td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      <strong>Omitted Desktop-GL 1.1 Features (By Design for ES 1.1 / SC 1.0 Determinism):</strong>
+      Evaluators &amp; NURBS, selection and feedback buffers, stencil buffer, accumulation buffer, 1D/3D textures, automatic texture-coordinate generation, fog, line/polygon stippling, polygon offset, pixel transfer maps/bitmaps, hardware-plane <code>glReadPixels</code> readback, and <code>glGetError</code> polling (all resource limits and drops are exposed directly via lock-free telemetry counters: <code>gl_fill_stats</code>, <code>eegs_present_get_stats</code>, <code>ps2_gif_stats</code>, <code>picogl_drop</code>).
+    </p>
+
+    <!-- Section 10: Credits -->
+    <h2 id="credits">10. Credits &amp; Acknowledgements</h2>
     <div class="feature-box" style="border-left-color: #008080;">
       <ul>
         <li><strong>Mark Segal &amp; Kurt Akeley (Silicon Graphics, Inc., 1997):</strong> <em>The OpenGL Graphics System: A Specification (Version 1.1)</em>, published via the Khronos Registry (<code>glspec11.pdf</code>) — formal mathematical and state-machine basis for B-GL.</li>

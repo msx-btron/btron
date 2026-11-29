@@ -603,6 +603,73 @@ pre code {
   font-style: italic;
 }
 
+/* ── Academic HTML Matrix & Equation Typesetting ────────────────────────── */
+.math-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px 32px;
+  align-items: center;
+  margin: 14px 0 18px;
+}
+
+.math-eq {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 14px;
+  color: var(--text-primary, #1f2328);
+}
+
+.math-eq .math-lhs {
+  font-style: italic;
+  white-space: nowrap;
+}
+
+.math-eq .math-lhs code {
+  font-style: normal;
+  font-size: 12.5px;
+}
+
+.math-mat {
+  border-collapse: collapse;
+  border-left: 1.5px solid currentColor;
+  border-right: 1.5px solid currentColor;
+  border-radius: 4px;
+  margin: 0;
+  width: auto;
+}
+
+.math-mat td {
+  border: none;
+  padding: 2px 7px;
+  text-align: center;
+  white-space: nowrap;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 13px;
+  line-height: 1.35;
+  background: transparent;
+}
+
+.math-frac {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  vertical-align: middle;
+  font-size: 11.5px;
+  line-height: 1.15;
+}
+
+.math-frac > span:first-child {
+  border-bottom: 1px solid currentColor;
+  padding: 0 3px 1px;
+}
+
+.math-frac > span:last-child {
+  padding: 1px 3px 0;
+}
+
+
 /* ── Responsive Mobile Rules ────────────────────────────────────────────── */
 @media (max-width: 860px) {
   body {
