@@ -37,6 +37,7 @@
 
       <div class="nav-heading">Part 1: Foundations</div>
       <div class="nav-sublinks">
+        <a href="#intro" class="nav-sublink">0. Programmer's View &amp; Syntax</a>
         <a href="#foundations" class="nav-sublink">1. Pipeline Theory (Stages 1–7)</a>
         <a href="#practices" class="nav-sublink">2. Best Practices &amp; Limits</a>
       </div>
@@ -95,6 +96,136 @@
       the 33-method <code>gl_ops_t</code> vector table (<code>gles/gl_dispatch.h</code>) or directly
       to a target's retained geometry fast-path (<code>eegs_geom.h</code>, <code>picogl.h</code>).
     </div>
+
+    <!-- Section 0: Programming Manual Intro -->
+    <h2 id="intro">0. Programming Manual: A Programmer's View of B-GL</h2>
+    <p>
+      B-GL draws <em>primitives</em> subject to a set of independently selectable modes. Each primitive is a point, line segment, triangle, or quadrilateral strip. Each mode may be changed independently — setting one mode does not alter others, though enabled modes interact across the pipeline to determine what is ultimately written to the render target. Modes are configured and primitives specified by issuing <em>commands</em> through the 33-method <code>gl_ops_t</code> dispatch table (<code>g_gl</code>) or a target's retained geometry interface (<code>eegs_geom.h</code>, <code>picogl.h</code>).
+    </p>
+    <p>
+      Primitives are defined by groups of one or more <em>vertices</em>. A vertex defines a point, a line endpoint, or a polygon corner, carrying positional coordinates, color, normal, and texture coordinates. Each vertex is processed independently, in order, and by the same path — the sole exception being <em>clipping</em> against the viewing frustum, where vertex attributes are interpolated and new vertices are synthesized along the clip boundary.
+    </p>
+    <p>
+      Commands are always processed in the order received, although an asynchronous hardware transport (V3D Control Lists, PlayStation 2 DMAC Ch2 GIF ring, or PicoCalc Core-1 SPSC span ring) may delay realization until the frame barrier. Every command's effect on B-GL state or the render target completes before any subsequent command observes it. <strong>Data binding occurs on call:</strong> pointer arguments (<code>glLightfv</code>, <code>glMaterialfv</code>, <code>glColor3fv</code>, <code>glTexCoord2fv</code>, <code>glTexImage2D</code>) are interpreted immediately when the command is invoked; subsequent mutation of caller memory has no effect on B-GL state.
+    </p>
+    <p>
+      B-GL gives direct control over transformation matrices, lighting coefficients, texturing, depth testing, and alpha compositing — it specifies <em>how</em> geometry is rendered rather than modeling complex scene graphs. Execution follows a <strong>client–server context model</strong>: a task issues commands to a bound B-GL context (and on GScube L6, broadcasts uniforms across up to 16 paired EE+GS nodes); issuing GL commands with no active context (<code>g_gl == NULL</code>) is undefined. Framebuffer allocation, window clipping, and physical scanout belong to the BTRON Window System (<code>WND</code> + <strong>EGL-lite</strong> in <code>gles/egl_surface.c</code>); B-GL itself has no commands to configure CRT/HDMI/SPI scanout or hardware gamma.
+    </p>
+
+    <h3>0.1 Numerical Precision &amp; Non-Termination</h3>
+    <p>
+      In accordance with the formal OpenGL 1.1 arithmetic contract, floating-point operations in B-GL maintain relative accuracy of at least 1 part in 10<sup>5</sup>, with representable magnitude &ge; 2<sup>32</sup> for positional and normal coordinates and &ge; 2<sup>10</sup> for colors and texture coordinates, satisfying <code>x · 0 = 0</code>, <code>1 · x = x</code>, <code>x + 0 = x</code>, and <code>0<sup>0</sup> = 1</code>. Any representable IEEE-754 binary32 value (including &minus;0 and subnormals) is legal input; <strong>division by zero (including degenerate normalization or <i>w<sub>c</sub></i> = 0) and non-finite inputs yield unspecified results but must never trap, hang, or terminate the RTOS task.</strong> Where bare-metal silicon uses deterministic fixed-point stages, B-GL defines their exact domains:
+    </p>
+    <table class="api-table">
+      <thead>
+        <tr>
+          <th>Domain</th>
+          <th>Format</th>
+          <th>Range / Resolution</th>
+          <th>Where Used</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Standard GL / Host / Pi 400</strong></td>
+          <td>IEEE-754 binary32 (<code>GLfloat</code>)</td>
+          <td>24-bit significand (~7 digits); portable RNE soft-FP via <code>softfp.c</code></td>
+          <td><code>gles/</code>, <code>tinygl/</code>, <code>v3d/</code>, <code>virgl/</code>, PS2 VU0/VU1</td>
+        </tr>
+        <tr>
+          <td><strong>PS2 GS Vertex Coordinates</strong></td>
+          <td>Signed 12.4 fixed-point (<code>XYZ2</code>)</td>
+          <td><code>[&minus;2048, +2047]</code> px in <code>1/16</code> px steps</td>
+          <td><code>eegs/backend_eegs.c</code>, <code>eegs_geom_map()</code></td>
+        </tr>
+        <tr>
+          <td><strong>PicoCalc Camera &amp; Depth</strong></td>
+          <td>Q12 matrix / Q10 inverse depth (<code>iz</code>)</td>
+          <td><code>1/4096</code> matrix step; <code>iz = 1024 / w</code> (<code>PICOGL_Q10</code>)</td>
+          <td><code>picogl/picogl_span.c</code> (RP2040 / RP2350)</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>0.2 Command Syntax &amp; B-GL Type Correspondence</h3>
+    <p>
+      B-GL commands follow the ANSI C suffix grammar <code>rtype glName{&epsilon;234}{&epsilon;ifd}{&epsilon;v}([args,] T arg1, &hellip;, T argN [, args]);</code> where the optional digit gives arity (2, 3, or 4), the type letter selects argument width, and a trailing <code>v</code> denotes a pointer to an array of <i>N</i> values consumed on call:
+    </p>
+    <table class="api-table">
+      <thead>
+        <tr>
+          <th>Suffix / C Type</th>
+          <th>B-GL Type (<code>include/graphics/gl.h</code>)</th>
+          <th>Width &amp; Role</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>i</code> / <code>int</code></td>
+          <td><code>GLint</code>, <code>GLsizei</code>, <code>GLenum</code>, <code>GLbitfield</code></td>
+          <td>32-bit signed/unsigned integer (enums, bitmasks, viewport dimensions, list/texture IDs)</td>
+        </tr>
+        <tr>
+          <td><code>f</code> / <code>float</code></td>
+          <td><code>GLfloat</code></td>
+          <td>32-bit IEEE-754 single-precision (vertices, normals, colors, matrices, light/material params)</td>
+        </tr>
+        <tr>
+          <td><code>d</code> / <code>double</code></td>
+          <td><code>GLdouble</code></td>
+          <td>64-bit IEEE-754 double-precision (<code>glFrustum</code>, <code>glOrtho</code> clip bounds)</td>
+        </tr>
+        <tr>
+          <td><code>v</code> / <code>const T *</code></td>
+          <td>Pointer to <i>N</i> elements</td>
+          <td>Vector form bound on call (<code>glColor3fv</code>, <code>glTexCoord2fv</code>, <code>glLightfv</code>, <code>glMaterialfv</code>)</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>0.3 Begin/End Objects &amp; Vertex Specification</h3>
+    <p>
+      <code>glBegin(GLenum mode)</code> and <code>glEnd()</code> bracket immediate-mode primitive streams via a single mode state variable (either <em>inactive</em> or the active primitive type). Only vertex-attribute commands (<code>glVertex3f</code>, <code>glVertex2f</code>, <code>glNormal3f</code>, <code>glColor3f</code>/<code>3fv</code>/<code>4f</code>, <code>glTexCoord2f</code>/<code>2fv</code>) are valid inside a <code>glBegin</code>/<code>glEnd</code> pair; mode-changing calls inside a pair are undefined. Every vertex carries four homogeneous coordinates <code>{x, y, z, w}</code>: <code>glVertex2f(x, y)</code> implicitly sets <code>z = 0, w = 1</code>; <code>glVertex3f(x, y, z)</code> implicitly sets <code>w = 1</code>; <code>glColor3f</code>/<code>3fv</code> implicitly sets <code>a = 1.0</code>.
+    </p>
+    <table class="api-table">
+      <thead>
+        <tr>
+          <th>Primitive Mode</th>
+          <th>Vertices (<i>n</i>) &rarr; Output</th>
+          <th>Connectivity &amp; Hardware Note</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>GL_POINTS</code></td>
+          <td><i>n</i> independent points</td>
+          <td>Each vertex <i>v<sub>i</sub></i> emits one point; no inter-vertex state required.</td>
+        </tr>
+        <tr>
+          <td><code>GL_LINES</code></td>
+          <td>&lfloor;<i>n</i>/2&rfloor; segments</td>
+          <td>Pairs <code>(v<sub>2i</sub>, v<sub>2i+1</sub>)</code>; trailing odd vertex ignored.</td>
+        </tr>
+        <tr>
+          <td><code>GL_TRIANGLES</code></td>
+          <td>&lfloor;<i>n</i>/3&rfloor; triangles</td>
+          <td>Triples <code>(v<sub>3i</sub>, v<sub>3i+1</sub>, v<sub>3i+2</sub>)</code>; native fast path on V3D, GS, and PicoGL.</td>
+        </tr>
+        <tr>
+          <td><code>GL_QUADS</code></td>
+          <td>&lfloor;<i>n</i>/4&rfloor; quads (2 tris each)</td>
+          <td>Groups of 4 <code>(v<sub>0</sub>, v<sub>1</sub>, v<sub>2</sub>, v<sub>3</sub>)</code> split into <code>(v<sub>0</sub>,v<sub>1</sub>,v<sub>2</sub>)</code> and <code>(v<sub>0</sub>,v<sub>2</sub>,v<sub>3</sub>)</code>.</td>
+        </tr>
+        <tr>
+          <td><code>GL_QUAD_STRIP</code></td>
+          <td>(<i>n</i> &minus; 2)/2 linked quads</td>
+          <td>Quad <i>i</i> uses <code>(v<sub>2i</sub>, v<sub>2i+1</sub>, v<sub>2i+3</sub>, v<sub>2i+2</sub>)</code>, sharing edges (used by <code>glgears</code> teeth).</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      <strong>Retained Fast Paths:</strong> Beyond immediate mode, bare-metal apps (Quake, XMB, Lil Cu 64) submit arrays directly via <code>eegs_geom_world_tris()</code> / <code>eegs_geom_grid_px()</code> on PlayStation 2 and <code>picogl_tris()</code> / <code>picogl_world_tri()</code> on PicoCalc, bypassing per-vertex dispatch while preserving the same mathematical pipeline.
+    </p>
 
     <!-- Section 1: Academic Introduction -->
     <h2 id="foundations">1. Theoretical Foundations: From Projective Geometry to Silicon</h2>
@@ -508,6 +639,7 @@
     <h2 id="credits">9. Credits &amp; Acknowledgements</h2>
     <div class="feature-box" style="border-left-color: #008080;">
       <ul>
+        <li><strong>Mark Segal &amp; Kurt Akeley (Silicon Graphics, Inc., 1997):</strong> <em>The OpenGL Graphics System: A Specification (Version 1.1)</em>, published via the Khronos Registry (<code>glspec11.pdf</code>) — formal mathematical and state-machine basis for B-GL.</li>
         <li><strong>Fabrice Bellard &amp; C-Chads Community:</strong> Creators and modernizers of TinyGL, providing the freestanding C99 fixed-function GL pipeline and ZBuffer rasterizer.</li>
         <li><strong>Brian Paul:</strong> Author of <code>glgears</code> and founder of Mesa 3D.</li>
         <li><strong>Gerd Hoffmann:</strong> Architect of the VirtIO-GPU and <code>virgl</code> 3D specification.</li>
