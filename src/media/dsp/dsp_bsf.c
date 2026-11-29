@@ -682,6 +682,7 @@ static void reg_bsf(const char *name, uint8_t sub) {
 
 static void bsf_vm_reset_all(void) {
     ForthVMConfig cfg;
+    forth_fbc_reset_modules();
     memset(&cfg, 0, sizeof(cfg));
     cfg.dstack      = s_bsf_dstack;
     cfg.dstack_cap  = BSF_DSTACK_MAX;
@@ -1007,6 +1008,15 @@ static void parse_track_metadata(const char *src, const char *path, BsfTrackInfo
     }
 }
 
+/* Tokens added by one library stay in the VM. Record that span so a later
+ * track image can name the module. The file being saved is not noted yet. */
+static void bsf_note_span(const char *path, uint16_t before) {
+    uint16_t after = s_bsf_vm.user_xt_count;
+    if (path && after > before) {
+        forth_fbc_note_module(before, (uint16_t)(after - before), path);
+    }
+}
+
 /* ── Base Library Loading & Catalogue Scanning ───────────────────── */
 int bsf_load_base_libraries(void) {
     bsf_vm_reset_all();
@@ -1015,7 +1025,11 @@ int bsf_load_base_libraries(void) {
     /* 1. Primitives. A sibling .fbc is loaded as bytecode; source is compiled only when it is absent. */
     for (int i = 0; i < BSF_MAX_PRIMS; i++) {
         size_t len = 0;
-        if (bsf_try_load_fbc(k_prims[i].filepath) == 0) continue;
+        uint16_t before = s_bsf_vm.user_xt_count;
+        if (bsf_try_load_fbc(k_prims[i].filepath) == 0) {
+            bsf_note_span(k_prims[i].filepath, before);
+            continue;
+        }
         if (bsf_read_text_file(k_prims[i].filepath, s_file_buf, sizeof(s_file_buf), &len) != 0) {
             char err[128];
             snprintf(err, sizeof(err), "Missing primitive: %s", k_prims[i].filepath);
@@ -1025,12 +1039,17 @@ int bsf_load_base_libraries(void) {
         if (bsf_compile_source(s_file_buf, k_prims[i].filepath) != 0) {
             return -1;
         }
+        bsf_note_span(k_prims[i].filepath, before);
     }
 
     /* 2. Shims, same order as the catalogue so user tokens match the cached images. */
     for (int i = 0; i < BSF_MAX_SHIMS; i++) {
         size_t len = 0;
-        if (bsf_try_load_fbc(k_shims[i].filepath) == 0) continue;
+        uint16_t before = s_bsf_vm.user_xt_count;
+        if (bsf_try_load_fbc(k_shims[i].filepath) == 0) {
+            bsf_note_span(k_shims[i].filepath, before);
+            continue;
+        }
         if (bsf_read_text_file(k_shims[i].filepath, s_file_buf, sizeof(s_file_buf), &len) != 0) {
             char err[128];
             snprintf(err, sizeof(err), "Missing shim: %s", k_shims[i].filepath);
@@ -1040,6 +1059,7 @@ int bsf_load_base_libraries(void) {
         if (bsf_compile_source(s_file_buf, k_shims[i].filepath) != 0) {
             return -1;
         }
+        bsf_note_span(k_shims[i].filepath, before);
     }
 
     bsf_vm_save_watermark();

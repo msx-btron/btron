@@ -971,14 +971,44 @@ static void test_clu_full_interactive_session(void)
     TEST_PASS();
 }
 
+/* Copy the shipped image.  Mounting downloads/btron_sys.vol itself rewrites
+ * it: vol_mount flushes the superblock, and a later insert promotes the root. */
+static int copy_vol_file(const char *src, const char *dst)
+{
+    FILE *in = fopen(src, "rb");
+    FILE *out;
+    unsigned char buf[8192];
+    size_t n;
+    if (!in) return -1;
+    out = fopen(dst, "wb");
+    if (!out) { fclose(in); return -1; }
+    while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
+        if (fwrite(buf, 1, n, out) != n) {
+            fclose(in);
+            fclose(out);
+            return -1;
+        }
+    }
+    fclose(in);
+    if (fclose(out) != 0) return -1;
+    return 0;
+}
+
+static int copy_sys_vol(const char *dst)
+{
+    if (copy_vol_file("downloads/btron_sys.vol", dst) == 0) return 0;
+    return copy_vol_file("btron_sys.vol", dst);
+}
+
 /* ─────────────────────────────────────────────────────────────────── */
 /* TEST 17: Real btron_sys.vol image inspection (fs, fs -l, tp)       */
 /* ─────────────────────────────────────────────────────────────────── */
 static void test_real_image_clu(void)
 {
-    BlkDev *dev = blk_file_create("downloads/btron_sys.vol", 0 /* read/write existing */, 1024);
-    if (!dev) dev = blk_file_create("btron_sys.vol", 0 /* read/write existing */, 1024);
-    CHECK(dev != NULL, "open btron_sys.vol");
+    const char *copy = "/tmp/btron-sys-clu.vol";
+    BlkDev *dev;
+    CHECK(copy_sys_vol(copy) == 0, "copy btron_sys.vol");
+    dev = blk_file_create(copy, 0, 0);
     Volume *v = vol_mount(dev);
     CHECK(v != NULL, "mount btron_sys.vol");
     g_sys_vol = v;
@@ -1017,7 +1047,8 @@ static void test_real_image_clu(void)
 
     vol_umount(v);
     g_sys_vol = NULL;
-    blk_destroy(dev);
+    blk_file_close(dev);
+    remove(copy);
     TEST_PASS();
 }
 
@@ -1026,9 +1057,10 @@ static void test_real_image_clu(void)
 /* ─────────────────────────────────────────────────────────────────── */
 static void test_packed_markdown_files(void)
 {
-    BlkDev *dev = blk_file_create("downloads/btron_sys.vol", 0 /* read/write existing */, 1024);
-    if (!dev) dev = blk_file_create("btron_sys.vol", 0 /* read/write existing */, 1024);
-    CHECK(dev != NULL, "open btron_sys.vol for md test");
+    const char *copy = "/tmp/btron-sys-md.vol";
+    BlkDev *dev;
+    CHECK(copy_sys_vol(copy) == 0, "copy btron_sys.vol for md test");
+    dev = blk_file_create(copy, 0, 0);
     Volume *v = vol_mount(dev);
     CHECK(v != NULL, "mount btron_sys.vol for md test");
     g_sys_vol = v;
@@ -1072,7 +1104,8 @@ static void test_packed_markdown_files(void)
 
     vol_umount(v);
     g_sys_vol = NULL;
-    blk_destroy(dev);
+    blk_file_close(dev);
+    remove(copy);
     TEST_PASS();
 }
 
@@ -1081,9 +1114,10 @@ static void test_packed_markdown_files(void)
 /* ─────────────────────────────────────────────────────────────────── */
 static void test_df_all_volumes(void)
 {
-    BlkDev *sys_dev = blk_file_create("downloads/btron_sys.vol", 0, 1024);
-    if (!sys_dev) sys_dev = blk_file_create("btron_sys.vol", 0, 1024);
-    CHECK(sys_dev != NULL, "must open btron_sys.vol");
+    const char *copy = "/tmp/btron-sys-df.vol";
+    BlkDev *sys_dev;
+    CHECK(copy_sys_vol(copy) == 0, "copy btron_sys.vol");
+    sys_dev = blk_file_create(copy, 0, 0);
     g_sys_vol = vol_mount(sys_dev);
     CHECK(g_sys_vol != NULL, "must mount btron_sys.vol");
 
@@ -1113,7 +1147,8 @@ static void test_df_all_volumes(void)
 
     vol_umount(g_sys_vol);
     g_sys_vol = NULL;
-    blk_destroy(sys_dev);
+    blk_file_close(sys_dev);
+    remove(copy);
 
     TEST_PASS();
 }
@@ -1356,12 +1391,256 @@ static void test_fbc_cache_is_listed(void)
     TEST_PASS();
 }
 
+/* B-FS V1 keeps directory rows past the 52 that fit in a 1 KiB header. */
+static void test_v1_index_past_header(void)
+{
+    enum { N = 60, NF = 128, NB = 256 };
+    unsigned char *img = (unsigned char *)calloc((size_t)NB, 1024);
+    BlkDev *dev;
+    Volume *v;
+    ID root;
+    FID fids[N];
+    int i;
+    int saw_last = 0;
+    unsigned char hbuf[1024];
+    BLK root_blk;
+    unsigned short idxlv;
+    unsigned int nrec;
+
+    CHECK(img != NULL, "image buffer");
+    dev = blk_mem_create(img, (UW)NB * 1024, 0);
+    CHECK(dev != NULL, "blk_mem_create");
+    CHECK(vol_format(dev, NF, NB, "SYS") == 0, "vol_format");
+    v = vol_mount(dev);
+    CHECK(v != NULL, "vol_mount");
+    g_sys_vol = v;
+
+    for (i = 0; i < N; i++) {
+        char name[8];
+        ID fd;
+        snprintf(name, sizeof(name), "n%02d", i);
+        fd = cre_fil(name, F_WRITE);
+        CHECK(fd >= 0, "cre_fil member");
+        fids[i] = g_open_files[(int)fd].fid;
+        cls_fil(fd);
+    }
+    root = opn_fil("/SYS", F_WRITE);
+    if (root < 0) root = opn_fil("SYS", F_WRITE);
+    CHECK(root >= 0, "open root");
+    for (i = 0; i < N; i++) {
+        char name[8];
+        snprintf(name, sizeof(name), "n%02d", i);
+        CHECK(test_link_name(root, fids[i], name) == 0, "link member");
+    }
+    cls_fil(root);
+
+    vol_umount(v);
+    v = vol_mount(dev);
+    CHECK(v != NULL, "remount");
+    g_sys_vol = v;
+    root = opn_fil("/SYS", F_READ);
+    if (root < 0) root = opn_fil("SYS", F_READ);
+    CHECK(root >= 0, "reopen root");
+    CHECK(g_open_files[(int)root].nrec == (UW)N, "root keeps 60 links");
+    CHECK(g_open_files[(int)root].hdr.idxlv == 1, "root index level is 1");
+    for (i = 0; i < (int)g_open_files[(int)root].nrec; i++) {
+        FID cf = FID_INVALID;
+        char name[64];
+        if (!fil_rec_is_link(root, (W)i)) continue;
+        if (fil_get_rec_link_info(root, (W)i, &cf, name, sizeof(name), NULL) != 0) continue;
+        if (strcmp(name, "n59") == 0) saw_last = 1;
+    }
+    cls_fil(root);
+    CHECK(saw_last, "n59 is listed");
+
+    root_blk = vol_fid_get_blk(v, FID_ROOT);
+    CHECK(vol_read_blk(v, root_blk, hbuf) == 0, "read root header");
+    idxlv = (unsigned short)(((unsigned short)hbuf[22] << 8) | hbuf[23]);
+    nrec = ((unsigned int)hbuf[24] << 24) | ((unsigned int)hbuf[25] << 16) |
+           ((unsigned int)hbuf[26] << 8) | hbuf[27];
+    CHECK(idxlv == 1, "on-disk idxlv is 1");
+    CHECK(nrec == (unsigned int)N, "on-disk nrec is 60");
+
+    vol_umount(v);
+    g_sys_vol = NULL;
+    blk_destroy(dev);
+    free(img);
+    TEST_PASS();
+}
+
+/* Rewriting a V1 file replaces its bytes.  ls reads total_size. */
+static void test_v1_rewrite_size(void)
+{
+    unsigned char *img = (unsigned char *)calloc(128, 1024);
+    unsigned char first[100];
+    unsigned char second[40];
+    unsigned char got[128];
+    BlkDev *dev;
+    Volume *v;
+    ID fd;
+    size_t n = 0;
+    UW free_after;
+    int i;
+
+    CHECK(img != NULL, "image buffer");
+    for (i = 0; i < 100; i++) first[i] = (unsigned char)(i + 1);
+    for (i = 0; i < 40; i++) second[i] = (unsigned char)(0xA0 + i);
+    dev = blk_mem_create(img, 128 * 1024, 0);
+    CHECK(dev != NULL, "blk_mem_create");
+    CHECK(vol_format(dev, 64, 128, "SYS") == 0, "vol_format");
+    v = vol_mount(dev);
+    CHECK(v != NULL, "vol_mount");
+    g_sys_vol = v;
+
+    CHECK(vfs_store_file("/SYS/sized.bin", (const char *)first, sizeof(first)) == 0,
+          "store 100");
+    fd = opn_fil("/SYS/sized.bin", F_READ);
+    CHECK(fd >= 0, "open sized.bin");
+    CHECK(g_open_files[(int)fd].hdr.total_size == sizeof(first), "size is 100");
+    CHECK(g_open_files[(int)fd].nrec == 1, "one record");
+    cls_fil(fd);
+
+    CHECK(vfs_store_file("/SYS/sized.bin", (const char *)second, sizeof(second)) == 0,
+          "rewrite 40");
+    fd = opn_fil("/SYS/sized.bin", F_READ);
+    CHECK(fd >= 0, "reopen sized.bin");
+    CHECK(g_open_files[(int)fd].nrec == 1, "still one record");
+    CHECK(g_open_files[(int)fd].hdr.total_size == sizeof(second), "size is 40");
+    CHECK(g_open_files[(int)fd].ridx[0].size == sizeof(second), "record is 40");
+    cls_fil(fd);
+    free_after = vol_free_blocks(v);
+    n = 0;
+    CHECK(vfs_read_blob("/SYS/sized.bin", got, sizeof(got), &n) == 0, "read back");
+    CHECK(n == sizeof(second) && memcmp(got, second, sizeof(second)) == 0,
+          "bytes are the rewrite");
+    /* A second rewrite of the same length must not consume another extent. */
+    CHECK(vfs_store_file("/SYS/sized.bin", (const char *)second, sizeof(second)) == 0,
+          "rewrite same length");
+    CHECK(vol_free_blocks(v) == free_after, "rewrite does not leak blocks");
+
+    vol_umount(v);
+    g_sys_vol = NULL;
+    blk_destroy(dev);
+    free(img);
+    TEST_PASS();
+}
+
+/* A zero image is corrupt.  A freshly formatted V1 image is not.  Poking the
+ * root index level out of range makes the formatted image corrupt. */
+static void test_v1_corrupt_image_detected(void)
+{
+    const char *bad = "/tmp/btron-bad-magic.vol";
+    const char *okp = "/tmp/btron-fresh-v1.vol";
+    FILE *f;
+    BlkDev *dev;
+    unsigned char z[1024];
+    unsigned char fidb[4];
+    UW root_blk;
+    int i;
+
+    CHECK(vol_v1_image_corrupt("/tmp/btron-no-such-vol.vol") < 0, "missing is not corrupt");
+    CHECK(btron_sys_vol_recreate(NULL) != 0, "recreate rejects an empty path");
+    CHECK(btron_sys_vol_recreate("bad name.vol") != 0, "recreate rejects a space");
+
+    f = fopen(bad, "wb");
+    CHECK(f != NULL, "create bad image");
+    memset(z, 0, sizeof(z));
+    for (i = 0; i < 8; i++)
+        CHECK(fwrite(z, 1, sizeof(z), f) == sizeof(z), "write bad image");
+    fclose(f);
+    CHECK(vol_v1_image_corrupt(bad) == 1, "zero image is corrupt");
+    remove(bad);
+
+    dev = blk_file_create(okp, 1, 64);
+    CHECK(dev != NULL, "create fresh image");
+    CHECK(vol_format(dev, 32, 64, "SYS") == 0, "format fresh image");
+    blk_file_close(dev);
+    CHECK(vol_v1_image_corrupt(okp) == 0, "fresh V1 image is consistent");
+
+    f = fopen(okp, "r+b");
+    CHECK(f != NULL, "reopen fresh image");
+    CHECK(fseek(f, 1024, SEEK_SET) == 0, "seek fid 0");
+    CHECK(fread(fidb, 1, 4, f) == 4, "read fid 0");
+    root_blk = ((UW)fidb[0] << 24) | ((UW)fidb[1] << 16) | ((UW)fidb[2] << 8) | (UW)fidb[3];
+    root_blk >>= 8;
+    CHECK(fseek(f, (long)root_blk * 1024 + 22, SEEK_SET) == 0, "seek idxlv");
+    CHECK(fputc(0, f) != EOF && fputc(7, f) != EOF, "poke idxlv 7");
+    fclose(f);
+    CHECK(vol_v1_image_corrupt(okp) == 1, "idxlv 7 is corrupt");
+    remove(okp);
+    TEST_PASS();
+}
+
+/* The packed /SYS image is B-FS V1 and its root lists drawers past row 52.
+ * Opening it must not rewrite the root header. */
+static void test_packed_sys_lists_synth(void)
+{
+    const char *tmp = "/tmp/btron-v1-root-test.vol";
+    BlkDev *dev;
+    Volume *v;
+    ID root;
+    BLK hb;
+    int saw_synth = 0;
+    int saw_msx = 0;
+    unsigned char before[1024];
+    unsigned char after[1024];
+    FILE *f;
+
+    if (copy_sys_vol(tmp) != 0) {
+        printf("SKIP: %s (downloads/btron_sys.vol absent)\n", __func__);
+        TEST_PASS();
+        return;
+    }
+    dev = blk_file_create(tmp, 0, 0);
+    CHECK(dev != NULL, "blk_file_create");
+    v = vol_mount(dev);
+    CHECK(v != NULL, "mount packed /SYS");
+    CHECK(vol_fs_type(v) == FS_TYPE_STD, "packed /SYS is B-FS V1");
+    g_sys_vol = v;
+    hb = vol_fid_get_blk(v, FID_ROOT);
+    CHECK(vol_read_blk(v, hb, before) == 0, "read root header");
+    root = opn_fil("/SYS", F_READ);
+    CHECK(root >= 0, "open packed root");
+    CHECK(g_open_files[(int)root].nrec > 52, "rows past the header");
+    {
+        unsigned int i;
+        for (i = 0; i < g_open_files[(int)root].nrec; i++) {
+            FID cf = FID_INVALID;
+            char name[64];
+            if (!fil_rec_is_link(root, (W)i)) continue;
+            if (fil_get_rec_link_info(root, (W)i, &cf, name, sizeof(name), NULL) != 0)
+                continue;
+            if (strcmp(name, "synth") == 0) saw_synth = 1;
+            if (strcmp(name, "msx") == 0) saw_msx = 1;
+        }
+    }
+    cls_fil(root);
+    vol_umount(v);
+    g_sys_vol = NULL;
+    blk_file_close(dev);
+    f = fopen(tmp, "rb");
+    CHECK(f != NULL, "reopen copy");
+    CHECK(fseek(f, (long)hb * 1024, SEEK_SET) == 0, "seek root");
+    CHECK(fread(after, 1, sizeof(after), f) == sizeof(after), "reread root");
+    fclose(f);
+    remove(tmp);
+    CHECK(memcmp(before, after, sizeof(before)) == 0, "reading the root does not rewrite it");
+    CHECK(saw_synth, "synth is a root link");
+    CHECK(saw_msx, "msx is a root link");
+    TEST_PASS();
+}
+
 /* ─────────────────────────────────────────────────────────────────── */
 /* Main                                                                */
 /* ─────────────────────────────────────────────────────────────────── */
 int main(void)
 {
     printf("=== B-System BTRON3 FS Unit Tests ===\n\n");
+    if (vol_v1_image_corrupt("downloads/btron_sys.vol") > 0) {
+        printf("[FS] downloads/btron_sys.vol is corrupt; recreating\n");
+        if (btron_sys_vol_recreate("downloads/btron_sys.vol") != 0)
+            printf("[FS] recreate of downloads/btron_sys.vol failed\n");
+    }
 
     test_vol_format();
     test_vol_mount_umount();
@@ -1385,6 +1664,10 @@ int main(void)
     test_clu_tree_cleanroom();
     test_v1_fast_file_copy_and_contig();
     test_fbc_cache_is_listed();
+    test_v1_index_past_header();
+    test_v1_rewrite_size();
+    test_v1_corrupt_image_detected();
+    test_packed_sys_lists_synth();
 
     printf("\n=== Results: %d PASS  %d FAIL ===\n", g_pass, g_fail);
     return (g_fail > 0) ? 1 : 0;

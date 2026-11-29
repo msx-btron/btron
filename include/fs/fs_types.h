@@ -26,13 +26,11 @@ extern "C" {
 #define BTRON_NAME_HASH_SIZE       4   /* short-name hash entry (bytes)     */
 #define BTRON_MAX_NAME_BYTES      40   /* max UTF-8 file name length        */
 #define BTRON_FRAG_TABLE_MAX      32   /* max fragment entries per file     */
-#define REC_IDX_LEVEL0_MAX       512  /* in-core level-0 index capacity. Sized
-                                       * from the measured B-right/V header
-                                       * block: 16-byte rows packed into the
-                                       * tail of an 8 KiB block hold up to 511
-                                       * (FS.md 7.4).  A cleanroom 1 KiB header
-                                       * only ever fits (1024-192)/16 rows --
-                                       * read/write paths clamp per volume. */
+#define REC_IDX_LEVEL0_MAX       512  /* in-core index capacity. A B-right/V
+                                       * 8 KiB row area holds 496 (FS.md 7.4).
+                                       * A B-FS V1 1 KiB header holds
+                                       * (1024-192)/16 rows; further rows live
+                                       * in idxlv 1 index blocks. */
 
 /* ── Volume magic / format IDs ─────────────────────────────────── */
 #define VOL_MAGIC_BE            0x42FE  /* classic big-endian (standard)    */

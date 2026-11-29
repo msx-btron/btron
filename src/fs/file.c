@@ -89,6 +89,190 @@ static inline void wr_u32_le(unsigned char *p, UW val) {
     p[3] = (unsigned char)((val >> 24) & 0xFF);
 }
 
+static int fid_exists(Volume *v, FID fid);
+
+static void ridx_load_be(RecordIndex *ri, const unsigned char *rp)
+{
+    ri->kind   = rd_u16_be(rp +  0);
+    ri->type   = rd_u16_be(rp +  2);
+    ri->size   = rd_u32_be(rp +  4);
+    ri->offset = rd_u32_be(rp +  8);
+    ri->flags  = rd_u32_be(rp + 12);
+}
+
+static void ridx_store_be(unsigned char *rp, const RecordIndex *ri)
+{
+    wr_u16_be(rp +  0, ri->kind);
+    wr_u16_be(rp +  2, ri->type);
+    wr_u32_be(rp +  4, ri->size);
+    wr_u32_be(rp +  8, ri->offset);
+    wr_u32_be(rp + 12, ri->flags);
+}
+
+/* Drop idxlv-1 blocks this open file owns.  vol_free_block is a no-op when
+ * the bit is already clear, so a block shared with the data extent is safe. */
+static void v1_release_index(Volume *v, OpenFile *of)
+{
+    UW i;
+    if (!v || !of) return;
+    for (i = 0; i < of->nidx && i < V1_IDX_BLKS; i++) {
+        if (of->idx_blk[i] != 0 && of->idx_blk[i] != FID_INVALID)
+            vol_free_block(v, of->idx_blk[i]);
+        of->idx_blk[i] = 0;
+    }
+    of->nidx = 0;
+}
+
+static int v1_read_span(Volume *v, UW data_blk, UW offset, unsigned char *dst, UW len)
+{
+    UW bsize = vol_block_size(v);
+    unsigned char *blk;
+    UW done = 0;
+    if (bsize == 0 || data_blk == 0) return -1;
+    blk = (unsigned char *)malloc(bsize);
+    if (!blk) return -1;
+    while (done < len) {
+        UW pos = offset + done;
+        UW off = pos % bsize;
+        UW n = bsize - off;
+        if (vol_read_blk(v, data_blk + pos / bsize, blk) != 0) {
+            free(blk);
+            return -1;
+        }
+        if (n > len - done) n = len - done;
+        memcpy(dst + done, blk + off, n);
+        done += n;
+    }
+    free(blk);
+    return 0;
+}
+
+/* A V1 header that overflowed kept the link payloads and dropped the rows.
+ * Accept the tail only when it is nothing but link records. */
+static void v1_recover_link_tail(Volume *v, OpenFile *of)
+{
+    UW covered = 0;
+    UW tail;
+    UW save;
+    UW pos;
+    unsigned char *buf;
+    UW i;
+    if (!v || !of || of->hdr.total_size == 0 || of->data_blk == 0) return;
+    for (i = 0; i < of->nrec; i++) {
+        UW end = of->ridx[i].offset + of->ridx[i].size;
+        if (end > covered) covered = end;
+    }
+    if (of->hdr.total_size <= covered) return;
+    tail = of->hdr.total_size - covered;
+    if (tail < 16 || tail > 65536) return;
+    buf = (unsigned char *)malloc(tail);
+    if (!buf) return;
+    if (v1_read_span(v, of->data_blk, covered, buf, tail) != 0) {
+        free(buf);
+        return;
+    }
+    save = of->nrec;
+    pos = 0;
+    while (pos + 16 <= tail && of->nrec < REC_IDX_LEVEL0_MAX) {
+        UH nlen = rd_u16_be(buf + pos + 14);
+        FID tf;
+        RecordIndex *ri;
+        if (nlen == 0 || nlen > BTRON_MAX_NAME_BYTES || pos + 16u + nlen > tail)
+            break;
+        tf = rd_u32_be(buf + pos);
+        if (!fid_exists(v, tf)) break;
+        ri = &of->ridx[of->nrec];
+        memset(ri, 0, sizeof(*ri));
+        ri->type   = (UH)RT_LINK;
+        ri->size   = 16u + nlen;
+        ri->offset = covered + pos;
+        of->nrec++;
+        pos += 16u + nlen;
+    }
+    if (pos != tail || of->nrec == save) {
+        while (of->nrec > save) {
+            of->nrec--;
+            memset(&of->ridx[of->nrec], 0, sizeof(RecordIndex));
+        }
+    } else {
+        of->hdr.nrec = of->nrec;
+    }
+    free(buf);
+}
+
+/* idxlv 1: indirect entries at byte 192 are (count, block), both big-endian. */
+static int v1_load_level1(Volume *v, const unsigned char *hdr, UW bsize, OpenFile *of)
+{
+    UW nslots;
+    UW n = 0;
+    UW s;
+    unsigned char *ib;
+    if (bsize < HDR_RIDX_OFFSET + 8) return -1;
+    nslots = (bsize - HDR_RIDX_OFFSET) / 8;
+    ib = (unsigned char *)malloc(bsize);
+    if (!ib) return -1;
+    of->nidx = 0;
+    for (s = 0; s < nslots && of->nidx < V1_IDX_BLKS && n < REC_IDX_LEVEL0_MAX; s++) {
+        const unsigned char *ep = hdr + HDR_RIDX_OFFSET + s * 8;
+        UW cnt = rd_u32_be(ep);
+        UW b = rd_u32_be(ep + 4);
+        UW r;
+        if (cnt == 0 || b == 0) break;
+        if (cnt > bsize / BTRON_REC_IDX_SIZE) { free(ib); return -1; }
+        if (b >= vol_total_blocks(v)) { free(ib); return -1; }
+        if (vol_read_blk(v, b, ib) != 0) { free(ib); return -1; }
+        if (n + cnt > REC_IDX_LEVEL0_MAX) cnt = REC_IDX_LEVEL0_MAX - n;
+        for (r = 0; r < cnt; r++)
+            ridx_load_be(&of->ridx[n++], ib + r * BTRON_REC_IDX_SIZE);
+        of->idx_blk[of->nidx++] = b;
+    }
+    free(ib);
+    of->nrec = n;
+    of->hdr.nrec = n;
+    return 0;
+}
+
+/* Allocate index blocks for of->ridx[0..nrec).  Does not touch of->idx_blk. */
+static int v1_alloc_index(Volume *v, const OpenFile *of, UW bsize, UW *fresh, UW *nfresh)
+{
+    UW per;
+    UW nblk;
+    UW i;
+    unsigned char *ib;
+    if (!v || !of || !fresh || !nfresh || bsize < BTRON_REC_IDX_SIZE) return -1;
+    per = bsize / BTRON_REC_IDX_SIZE;
+    nblk = (of->nrec + per - 1) / per;
+    if (nblk == 0 || nblk > V1_IDX_BLKS) return -1;
+    ib = (unsigned char *)malloc(bsize);
+    if (!ib) return -1;
+    for (i = 0; i < nblk; i++) {
+        UW b = vol_alloc_block(v);
+        UW base = i * per;
+        UW cnt = of->nrec - base;
+        UW r;
+        if (b == 0 || b == FID_INVALID) {
+            UW k;
+            for (k = 0; k < i; k++) vol_free_block(v, fresh[k]);
+            free(ib);
+            return -1;
+        }
+        fresh[i] = b;
+        memset(ib, 0, bsize);
+        if (cnt > per) cnt = per;
+        for (r = 0; r < cnt; r++)
+            ridx_store_be(ib + r * BTRON_REC_IDX_SIZE, &of->ridx[base + r]);
+        if (vol_write_blk(v, b, ib) != 0) {
+            UW k;
+            for (k = 0; k <= i; k++) vol_free_block(v, fresh[k]);
+            free(ib);
+            return -1;
+        }
+    }
+    free(ib);
+    *nfresh = nblk;
+    return 0;
+}
+
 /* ── Read FileHeader + RecordIndex from a header block ──────────── */
 
 /* B-right/V Real Body header magic. */
@@ -309,29 +493,38 @@ static int read_header_block(Volume *v, BLK blk, OpenFile *of)
     of->hdr.did        = rd_u32_be(p + 100);
     of->hdr.pdid       = rd_u32_be(p + 104);
 
-    UW cr_room = hdr_row_capacity(bsize, 0);
-    if (of->hdr.nrec > cr_room) {
-        of->hdr.nrec = cr_room;
-    }
-    of->nrec      = of->hdr.nrec;
     of->data_blk  = of->hdr.data_blk;
     of->data_used = of->hdr.total_size;
+    of->nidx      = 0;
 
-    /* Decode RecordIndex entries */
-    for (unsigned int i = 0; i < of->nrec; i++) {
-        unsigned char *rp = buf + HDR_RIDX_OFFSET + i * BTRON_REC_IDX_SIZE;
-        of->ridx[i].kind   = rd_u16_be(rp +  0);
-        of->ridx[i].type   = rd_u16_be(rp +  2);
-        of->ridx[i].size   = rd_u32_be(rp +  4);
-        of->ridx[i].offset = rd_u32_be(rp +  8);
-        of->ridx[i].flags  = rd_u32_be(rp + 12);
+    if (of->hdr.idxlv == 1) {
+        if (v1_load_level1(v, buf, bsize, of) != 0) {
+            free(buf);
+            return -1;
+        }
+    } else {
+        /* idxlv 0 keeps its rows in this block.  A 1 KiB header holds 52.
+         * Older writers stored a larger nrec and left the extra link
+         * payloads in the data stream; recover those when the tail parses. */
+        UW declared = of->hdr.nrec;
+        UW room = hdr_row_capacity(bsize, 0);
+        UW nload = declared;
+        unsigned int i;
+        if (nload > room) nload = room;
+        if (nload > REC_IDX_LEVEL0_MAX) nload = REC_IDX_LEVEL0_MAX;
+        of->nrec = nload;
+        of->hdr.nrec = nload;
+        for (i = 0; i < of->nrec; i++)
+            ridx_load_be(&of->ridx[i], buf + HDR_RIDX_OFFSET + i * BTRON_REC_IDX_SIZE);
+        if (of->hdr.idxlv == 0 && declared > room)
+            v1_recover_link_tail(v, of);
     }
     free(buf);
     return 0;
 }
 
 /* ── Write FileHeader + RecordIndex back to the header block ─────── */
-static int write_header_block(Volume *v, BLK blk, const OpenFile *of)
+static int write_header_block(Volume *v, BLK blk, OpenFile *of)
 {
     UW bsize = vol_block_size(v);
     unsigned char *buf = (unsigned char *)malloc(bsize);
@@ -394,42 +587,89 @@ static int write_header_block(Volume *v, BLK blk, const OpenFile *of)
         return ret;
     }
 
-    /* Standard cleanroom volume */
-    memset(buf, 0, bsize);
+    /* B-FS V1.  Fifty-two rows fit in a 1 KiB header.  Past that, idxlv is 1
+     * and those bytes are indirect entries: big-endian (row count, block). */
+    {
+        UW room = hdr_row_capacity(bsize, 0);
+        int level1 = (of->nrec > room);
+        UW saved[V1_IDX_BLKS];
+        UW saved_n = of->nidx;
+        UW fresh[V1_IDX_BLKS];
+        UW nfresh = 0;
+        unsigned char *p;
+        unsigned int i;
+        int ret;
+        UH saved_lv = of->hdr.idxlv;
 
-    unsigned char *p = buf;
-    wr_u16_be(p +  0, of->hdr.flags);
-    wr_u16_be(p +  2, of->hdr.atype);
-    wr_u32_be(p +  4, of->hdr.ctime);
-    wr_u32_be(p +  8, of->hdr.mtime);
-    wr_u32_be(p + 12, of->hdr.atime);
-    wr_u16_be(p + 16, of->hdr.owner);
-    wr_u16_be(p + 18, of->hdr.group);
-    wr_u16_be(p + 20, of->hdr.nlnk);
-    wr_u16_be(p + 22, of->hdr.idxlv);
-    wr_u32_be(p + 24, of->nrec);
-    wr_u32_be(p + 28, of->hdr.total_size);
-    memcpy(p + 32, of->hdr.name, 40);
-    wr_u32_be(p + 72, of->data_blk);
-    wr_u32_be(p + 100, of->hdr.did);
-    wr_u32_be(p + 104, of->hdr.pdid);
+        memcpy(saved, of->idx_blk, sizeof(saved));
+        if (level1) {
+            if (v1_alloc_index(v, of, bsize, fresh, &nfresh) != 0) {
+                free(buf);
+                return -1;
+            }
+            of->nidx = nfresh;
+            for (i = 0; i < V1_IDX_BLKS; i++)
+                of->idx_blk[i] = (i < nfresh) ? fresh[i] : 0;
+            of->hdr.idxlv = 1;
+        } else {
+            of->hdr.idxlv = 0;
+        }
 
-    /* Encode RecordIndex entries */
-    UW crm = hdr_row_capacity(bsize, 0);
-    unsigned int cnt = (of->nrec < crm) ? of->nrec : crm;
-    for (unsigned int i = 0; i < cnt; i++) {
-        unsigned char *rp = buf + HDR_RIDX_OFFSET + i * BTRON_REC_IDX_SIZE;
-        wr_u16_be(rp +  0, of->ridx[i].kind);
-        wr_u16_be(rp +  2, of->ridx[i].type);
-        wr_u32_be(rp +  4, of->ridx[i].size);
-        wr_u32_be(rp +  8, of->ridx[i].offset);
-        wr_u32_be(rp + 12, of->ridx[i].flags);
+        memset(buf, 0, bsize);
+        p = buf;
+        wr_u16_be(p +  0, of->hdr.flags);
+        wr_u16_be(p +  2, of->hdr.atype);
+        wr_u32_be(p +  4, of->hdr.ctime);
+        wr_u32_be(p +  8, of->hdr.mtime);
+        wr_u32_be(p + 12, of->hdr.atime);
+        wr_u16_be(p + 16, of->hdr.owner);
+        wr_u16_be(p + 18, of->hdr.group);
+        wr_u16_be(p + 20, of->hdr.nlnk);
+        wr_u16_be(p + 22, of->hdr.idxlv);
+        wr_u32_be(p + 24, of->nrec);
+        wr_u32_be(p + 28, of->hdr.total_size);
+        memcpy(p + 32, of->hdr.name, 40);
+        wr_u32_be(p + 72, of->data_blk);
+        wr_u32_be(p + 100, of->hdr.did);
+        wr_u32_be(p + 104, of->hdr.pdid);
+
+        if (level1) {
+            UW per = bsize / BTRON_REC_IDX_SIZE;
+            for (i = 0; i < nfresh; i++) {
+                UW cnt = of->nrec - (UW)i * per;
+                unsigned char *ep = buf + HDR_RIDX_OFFSET + i * 8;
+                if (cnt > per) cnt = per;
+                wr_u32_be(ep, cnt);
+                wr_u32_be(ep + 4, of->idx_blk[i]);
+            }
+        } else {
+            for (i = 0; i < of->nrec && i < room; i++)
+                ridx_store_be(buf + HDR_RIDX_OFFSET + i * BTRON_REC_IDX_SIZE,
+                              &of->ridx[i]);
+        }
+
+        ret = vol_write_blk(v, blk, buf);
+        free(buf);
+        if (ret != 0) {
+            if (level1) {
+                for (i = 0; i < nfresh; i++) vol_free_block(v, fresh[i]);
+                memcpy(of->idx_blk, saved, sizeof(saved));
+                of->nidx = saved_n;
+                of->hdr.idxlv = saved_lv;
+            }
+            return ret;
+        }
+        for (i = 0; i < saved_n && i < V1_IDX_BLKS; i++) {
+            if (saved[i] != 0 && saved[i] != FID_INVALID)
+                vol_free_block(v, saved[i]);
+        }
+        if (!level1) {
+            memset(of->idx_blk, 0, sizeof(of->idx_blk));
+            of->nidx = 0;
+        }
+        fil_hier_invalidate(v);
+        return 0;
     }
-
-    int ret = vol_write_blk(v, blk, buf);
-    free(buf);
-    if (ret == 0) fil_hier_invalidate(v);
-    return ret;
 }
 
 static int fs_strcasecmp(const char *s1, const char *s2)
@@ -784,6 +1024,9 @@ ER del_fil(const char *path)
     OpenFile *of = &g_open_files[(int)fd];
     UW bsize = vol_block_size(v);
 
+    /* Index blocks are not part of the data extent. */
+    v1_release_index(v, of);
+
     /* Free data blocks if allocated */
     if (of->data_blk != 0 && of->data_used > 0) {
         UW used_blks = (of->data_used + bsize - 1) / bsize;
@@ -928,7 +1171,7 @@ ER ins_rec(ID fd, W rec_idx, const void *buf, W sz)
     of->hdr.total_size = of->data_used;
     of->dirty          = 1;
 
-    write_header_block(v, of->hdr_blk, of);
+    if (write_header_block(v, of->hdr_blk, of) != 0) return ER_IO;
     return (ER)0;
 }
 
@@ -938,6 +1181,8 @@ ER del_rec(ID fd, W rec_idx)
     if (fd < 0 || fd >= MAX_OPEN_FILES) return (ER)-1;
     OpenFile *of = &g_open_files[(int)fd];
     if (!of->used || rec_idx < 0 || (UW)rec_idx >= of->nrec) return (ER)-1;
+    Volume *v = of_vol(of);
+    if (!v) return (ER)-1;
 
     /* Shift RecordIndex entries */
     for (unsigned int i = (unsigned int)rec_idx; i + 1 < of->nrec; i++)
@@ -945,9 +1190,23 @@ ER del_rec(ID fd, W rec_idx)
     memset(&of->ridx[of->nrec - 1], 0, sizeof(RecordIndex));
     of->nrec--;
     of->hdr.nrec = of->nrec;
+    /* Replacing a V1 body's only record must not keep the old bytes in
+     * total_size.  B-right/V link rows store a FID in offset, not a length. */
+    if (v && vol_fs_type(v) != FS_TYPE_BRIGHTV && of->nrec == 0 && of->data_blk != 0) {
+        if (of->data_used > 0) {
+            UW bsize = vol_block_size(v);
+            UW nblk = (of->data_used + bsize - 1) / bsize;
+            UW b;
+            for (b = 0; b < nblk; b++) vol_free_block(v, of->data_blk + b);
+        }
+        of->data_blk = 0;
+        of->hdr.data_blk = 0;
+        of->data_used = 0;
+        of->hdr.total_size = 0;
+    }
     of->dirty    = 1;
 
-    write_header_block(of_vol(of), of->hdr_blk, of);
+    if (write_header_block(v, of->hdr_blk, of) != 0) return ER_IO;
     return (ER)0;
 }
 
@@ -1951,6 +2210,9 @@ ER fs_copy_file_vol(Volume *src_vol, FID src_fid, Volume *dst_vol,
     s_dst_of.data_blk     = dst_data_blk;
     s_dst_of.hdr.data_blk = dst_data_blk;
     s_dst_of.dirty        = 1;
+    /* Index blocks belong to the source.  The write allocates the dest's. */
+    s_dst_of.nidx = 0;
+    memset(s_dst_of.idx_blk, 0, sizeof(s_dst_of.idx_blk));
 
     char final_name[40];
     memset(final_name, 0, sizeof(final_name));

@@ -18,9 +18,9 @@ VARIABLE MC-MOT
 
 : MC-R ( j -- r_f16 )
   4 IMOD CASE
-    0 OF 0.0 ENDOF
-    1 OF 1.0 ENDOF
-    2 OF 3.0 ENDOF 4.0 SWAP ENDCASE ;
+  0 OF 0.0 ENDOF
+  1 OF 1.0 ENDOF
+  2 OF 3.0 ENDOF 4.0 SWAP ENDCASE ;
 
 : MC-H ( i_f16 -- y )
   MC-C @ MC-R +

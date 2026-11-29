@@ -270,7 +270,8 @@ enum ForthVendorSubToken {
     FORTH_VEND_WND_ON_PAINT= 0x2A,
     FORTH_VEND_MS          = 0x2B,
     FORTH_VEND_DISPLAY_Q   = 0x2C,
-    FORTH_VEND_LOAD_FILE   = 0x2D
+    FORTH_VEND_LOAD_FILE   = 0x2D,
+    FORTH_VEND_LATOM       = 0x2E  /* 3-byte ref: prefix, sub, atom index */
 };
 
 /* ── Dictionary Header Flags ────────────────────────────────────── */

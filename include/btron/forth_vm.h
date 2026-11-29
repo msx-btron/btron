@@ -206,21 +206,50 @@ forth_cell_t default_file_read(ForthVM *vm, forth_cell_t dst_addr, forth_cell_t 
 /* One FCode instruction. Returns the index of the next opcode, or 0 on a truncated stream.
  * *is_exit is set when the opcode is EXIT (end of a colon body). */
 size_t       forth_fcode_step(const uint8_t *code, size_t len, size_t i, int *is_exit);
+
+/* One FBC atom. Tag 1 is a symbol. Tag 2 is a literal instruction. */
+typedef struct {
+    uint8_t tag;
+    uint8_t len;
+    const uint8_t *bytes;
+} ForthAtom;
+
+/* Write "symbol <text>" or "literal b(lit) N" / "literal lit64 N". */
+int          forth_atom_format(const ForthAtom *atom, char *out, size_t cap);
 int          forth_disassemble(const uint8_t *code, size_t len, char *out, size_t cap);
+/* Same listing. A LATOM instruction also prints the literal that atom names. */
+int          forth_disassemble_atoms(const uint8_t *code, size_t len,
+                                     const ForthAtom *atoms, uint16_t natoms,
+                                     char *out, size_t cap);
+
+/* Known exit depth of one user token whose body lives in another image. */
+typedef struct {
+    uint16_t token;
+    int16_t  depth;
+} ForthTokFx;
+
 /* One-pass colon-body check. Not called by forth_eval or the BSF sample loop.
  * It reads only the bytecode. user_d, when set, holds the net data effect of
- * words already verified in this same image, at tokens user_base .. user_base+user_n. */
+ * words already verified in this same image, at tokens user_base .. user_base+user_n.
+ * fx holds effects of tokens that belong to other images. A token in neither
+ * table is rejected; the checker does not guess. */
 int          forth_verify_body(const uint8_t *code, size_t len, char *err, size_t err_len);
 int          forth_verify_body_env(const uint8_t *code, size_t len, char *err, size_t err_len,
                                    const int16_t *user_d, uint16_t user_base, uint16_t user_n,
-                                   int32_t *out_d);
+                                   const ForthTokFx *fx, uint16_t fx_n, int32_t *out_d);
 
 /* FBC1 image of user words defined after `since`.
- * Version 3 records dictionary gaps, a prelude, and the first user-token index
- * so a later check can resolve calls inside this image. `boot` may be NULL. */
+ * Version 4 records dictionary gaps, a prelude, the first user-token index,
+ * an atom table (module paths, word names, and repeated literal instructions),
+ * and one import per external user token. ANSI Forth source is unchanged.
+ * `boot` may be NULL. */
 int          forth_fbc_save(const ForthVM *vm, const ForthVMMark *since,
                             uint8_t *dst, size_t cap, size_t *out_len,
                             const char *boot, size_t boot_len);
+/* Spans of user tokens loaded from other modules before this image is saved.
+ * forthc of a .fth and a B-Sound VM reset clear the table. */
+void         forth_fbc_reset_modules(void);
+void         forth_fbc_note_module(uint16_t base, uint16_t count, const char *path);
 int          forth_fbc_load(ForthVM *vm, const uint8_t *src, size_t len,
                             char *entry, size_t entry_cap);
 /* Copy the prelude text. An empty prelude writes a NUL and returns 0. */

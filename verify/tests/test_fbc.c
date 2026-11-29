@@ -95,8 +95,23 @@ int main(void) {
                              listing, sizeof listing) == 0, "disassemble");
     expect(strstr(listing, "dup") != NULL && strstr(listing, "exit") != NULL,
            "listing names dup and exit");
+    {
+        ForthAtom atom;
+        uint8_t lit[5] = { FORTH_TOK_BLIT, 0x00, 0x00, 0x01, 0x90 };
+        uint8_t ref[3] = { FORTH_TOK_PFX_VENDOR, FORTH_VEND_LATOM, 0 };
+        char text[64];
+        atom.tag = 2;
+        atom.len = 5;
+        atom.bytes = lit;
+        expect(forth_atom_format(&atom, text, sizeof text) == 0, "format literal atom");
+        expect(strstr(text, "literal b(lit) 400") != NULL, "atom text is b(lit) 400");
+        expect(forth_disassemble_atoms(ref, sizeof ref, &atom, 1, listing, sizeof listing) == 0,
+               "disassemble atom reference");
+        expect(strstr(listing, "lit-atom 0") != NULL && strstr(listing, "b(lit) 400") != NULL,
+               "reference shows the literal");
+    }
     expect(forth_fbc_save(&vm, &mark, image, sizeof image, &image_len, NULL, 0) == 0, "save");
-    expect(image_len >= 18 && image[0] == 'F' && image[3] == '1' && image[4] == 3, "magic v3");
+    expect(image_len >= 22 && image[0] == 'F' && image[3] == '1' && image[4] == 4, "magic v4");
 
     init_vm(&fresh, &buf_b);
     entry[0] = '\0';
@@ -207,24 +222,34 @@ int main(void) {
         expect(strstr(err, "bsf token") != NULL, "unknown bsf sub reports bsf token");
         depth = -99;
         expect(forth_verify_body_env(blit_exit, sizeof blit_exit, err, sizeof err,
-                                     NULL, 0, 0, &depth) == 0, "blit exit verifies");
+                                     NULL, 0, 0, NULL, 0, &depth) == 0, "blit exit verifies");
         expect(depth == 1, "blit exit depth is 1");
         depth = -99;
         expect(forth_verify_body_env(clamp_w, sizeof clamp_w, err, sizeof err,
-                                     NULL, 0, 0, &depth) == 0, "clamp phrase verifies");
+                                     NULL, 0, 0, NULL, 0, &depth) == 0, "clamp phrase verifies");
         expect(depth == 0, "clamp pops three and pushes one");
         expect(forth_verify_body(call_n, sizeof call_n, err, sizeof err) != 0,
                "user token without a map is rejected");
         expect(strstr(err, "user token") != NULL, "unmapped user token reports user token");
         depth = -99;
         expect(forth_verify_body_env(call_n, sizeof call_n, err, sizeof err,
-                                     known, 5, 1, &depth) == 0,
+                                     known, 5, 1, NULL, 0, &depth) == 0,
                "user token inside the image verifies");
         expect(depth == 1, "in-image call keeps the callee depth");
         expect(forth_verify_body_env(call_n, sizeof call_n, err, sizeof err,
-                                     known, 5, 0, &depth) != 0,
+                                     known, 5, 0, NULL, 0, &depth) != 0,
                "forward user token is rejected");
         expect(strstr(err, "user token") != NULL, "forward user token reports user token");
+        {
+            ForthTokFx fx;
+            fx.token = 5;
+            fx.depth = 1;
+            depth = -99;
+            expect(forth_verify_body_env(call_n, sizeof call_n, err, sizeof err,
+                                         NULL, 0, 0, &fx, 1, &depth) == 0,
+                   "external token uses the import effect");
+            expect(depth == 1, "external call keeps the imported depth");
+        }
     }
 
     /* VARIABLE cells live in the lead gap. A cold load must hit the same address. */
@@ -257,7 +282,7 @@ int main(void) {
         xt = forth_find_xt(&dst, "GET");
         expect(xt >= 0 && forth_exec_xt(&dst, xt) == 0, "exec GET");
         expect(dst.dsp == 0 && dst.dstack[0] == 7, "loaded N is 7");
-        expect(image_len >= 18 && image[4] == 3, "variable image is v3");
+        expect(image_len >= 22 && image[4] == 4, "variable image is v4");
         expect(((unsigned)image[16] << 8 | image[17]) != 0xFFFF, "user base is recorded");
 
         /* forthv reads this image only. GET calls N, which is in the same image. */
@@ -289,6 +314,9 @@ int main(void) {
         oldv[5] = (uint8_t)FORTH_CELL_SIZE;
         expect(forth_fbc_load(&dst, oldv, sizeof oldv, entry, sizeof entry) != 0,
                "version 2 image is refused");
+        oldv[4] = 3;
+        expect(forth_fbc_load(&dst, oldv, sizeof oldv, entry, sizeof entry) != 0,
+               "version 3 image is refused");
     }
 
     /* Shell: forthc writes the .fbc, forth runs it, source is refused. */
@@ -319,7 +347,7 @@ int main(void) {
             nr = fread(mag, 1, sizeof mag, img);
             fclose(img);
         }
-        expect(nr >= 5 && mag[0] == 'F' && mag[3] == '1' && mag[4] == 3, "shell image is v3");
+        expect(nr >= 5 && mag[0] == 'F' && mag[3] == '1' && mag[4] == 4, "shell image is v4");
 
         cap.n = 0;
         clu_cmd_forthv(img_path, shell_out, &cap);
@@ -360,6 +388,109 @@ int main(void) {
 
         remove(src_path);
         remove(img_path);
+    }
+
+    /* Four copies of one b(lit) share an atom. Load expands it back. */
+    {
+        static ForthVMDefaultBuffers buf_lit_a;
+        static ForthVMDefaultBuffers buf_lit_b;
+        ForthVM src;
+        ForthVM dst;
+        ForthVMMark lmark;
+        size_t i;
+        int saw_atom = 0;
+        init_vm(&src, &buf_lit_a);
+        init_vm(&dst, &buf_lit_b);
+        forth_vm_mark(&src, &lmark);
+        define_ok(&src, ": SUM4 400 400 400 400 + + + ;");
+        image_len = 0;
+        expect(forth_fbc_save(&src, &lmark, image, sizeof image, &image_len, NULL, 0) == 0,
+               "save repeated literal");
+        for (i = 0; i + 2 < image_len; i++) {
+            if (image[i] == FORTH_TOK_PFX_VENDOR && image[i + 1] == FORTH_VEND_LATOM) saw_atom = 1;
+        }
+        expect(saw_atom, "repeated b(lit) is an atom");
+        {
+            static ShellCap cap;
+            const char *sum_path = "/tmp/btron-fth-sum4.fbc";
+            FILE *sf = fopen(sum_path, "wb");
+            expect(sf != NULL, "write sum4 image");
+            if (sf) {
+                expect(fwrite(image, 1, image_len, sf) == image_len, "sum4 image bytes");
+                fclose(sf);
+            }
+            cap.n = 0;
+            clu_cmd_forthdis(sum_path, shell_out, &cap);
+            if (!shell_has(&cap, "b(lit) 400")) shell_dump(&cap);
+            expect(shell_has(&cap, "atoms"), "forthdis prints the atom table");
+            expect(shell_has(&cap, "literal b(lit) 400"), "forthdis lists the literal atom");
+            expect(shell_has(&cap, "lit-atom") && shell_has(&cap, "b(lit) 400"),
+                   "forthdis shows the literal at the reference");
+            expect(shell_has(&cap, "SUM4"), "forthdis names SUM4");
+            remove(sum_path);
+        }
+        entry[0] = '\0';
+        expect(forth_fbc_load(&dst, image, image_len, entry, sizeof entry) == 0, "load atom image");
+        xt = forth_find_xt(&dst, "SUM4");
+        expect(xt >= 0 && forth_exec_xt(&dst, xt) == 0, "exec SUM4");
+        expect(dst.dsp == 0 && dst.dstack[0] == 1600, "400 four times is 1600");
+    }
+
+    /* The import record names the other .fbc. forthv does not open source. */
+    {
+        static ForthVMDefaultBuffers buf_lib;
+        static ShellCap cap;
+        ForthVM src;
+        ForthVMMark mark0;
+        ForthVMMark mark1;
+        const char *lib_path = "/tmp/btron-fth-lib.fbc";
+        const char *app_path = "/tmp/btron-fth-app.fbc";
+        FILE *f;
+        uint16_t base;
+        uint16_t nwords;
+        init_vm(&src, &buf_lib);
+        forth_fbc_reset_modules();
+        forth_vm_mark(&src, &mark0);
+        define_ok(&src, ": LIB 3 ;");
+        image_len = 0;
+        expect(forth_fbc_save(&src, &mark0, image, sizeof image, &image_len, NULL, 0) == 0,
+               "save lib image");
+        f = fopen(lib_path, "wb");
+        expect(f != NULL, "write lib image");
+        if (f) {
+            expect(fwrite(image, 1, image_len, f) == image_len, "lib image bytes");
+            fclose(f);
+        }
+        base = (uint16_t)(((unsigned)image[16] << 8) | image[17]);
+        nwords = (uint16_t)(((unsigned)image[6] << 8) | image[7]);
+        forth_fbc_note_module(base, nwords, lib_path);
+        forth_vm_mark(&src, &mark1);
+        define_ok(&src, ": APP LIB ;");
+        image_len = 0;
+        expect(forth_fbc_save(&src, &mark1, image, sizeof image, &image_len, NULL, 0) == 0,
+               "save app image");
+        f = fopen(app_path, "wb");
+        expect(f != NULL, "write app image");
+        if (f) {
+            expect(fwrite(image, 1, image_len, f) == image_len, "app image bytes");
+            fclose(f);
+        }
+        cap.n = 0;
+        clu_cmd_forthv(app_path, shell_out, &cap);
+        if (!shell_has(&cap, "0 rejected")) shell_dump(&cap);
+        expect(shell_has(&cap, "LIB"), "forthv names the external word");
+        expect(shell_has(&cap, lib_path), "forthv names the external module");
+        expect(shell_has(&cap, "APP  ok"), "forthv accepts the caller");
+        expect(shell_has(&cap, "0 rejected"), "external graph has no rejects");
+        expect(!shell_has(&cap, ".fth") && !shell_has(&cap, ".bsf"), "forthv stays on .fbc");
+        cap.n = 0;
+        clu_cmd_forthdis(app_path, shell_out, &cap);
+        if (!shell_has(&cap, "symbol")) shell_dump(&cap);
+        expect(shell_has(&cap, "atoms"), "forthdis prints import atoms");
+        expect(shell_has(&cap, lib_path), "forthdis shows the module atom");
+        expect(shell_has(&cap, "symbol LIB"), "forthdis shows the word atom");
+        remove(lib_path);
+        remove(app_path);
     }
 
     if (g_fail) {

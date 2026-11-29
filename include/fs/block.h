@@ -23,6 +23,20 @@ BlkDev *blk_mem_create(void *buf, UW nbytes, int readonly);
 
 BlkDev *blk_file_create(const char *path, int create_new, UW nblocks);
 
+/* 0 = consistent B-FS V1, 1 = corrupt, -1 = unreadable (missing).
+ * A level-0 root whose extra records are a pure link tail is consistent:
+ * the reader recovers that tail in memory and does not rewrite it. */
+int vol_v1_image_corrupt(const char *path);
+
+/* Rebuild path with mkbtronfs as a B-FS V1 /SYS image (512 files, 4096 blocks).
+ * The new image is written beside path and replaces it only after the packer
+ * exits 0. Returns 0 on success. */
+int btron_sys_vol_recreate(const char *path);
+
+/* First existing candidate among downloads/btron_sys.vol, ../btron_sys.vol,
+ * and btron_sys.vol. A corrupt file is recreated before it is opened. */
+BlkDev *btron_open_sys_vol(void);
+
 void blk_destroy(BlkDev *dev);
 
 void blk_partition_release(BlkDev *dev);

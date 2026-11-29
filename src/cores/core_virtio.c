@@ -135,9 +135,7 @@ void btron_core_hfds_log(void) {
     }
     /* ── Optional direct .vol slice granularity (/SYS) ──────────────── */
     if (!g_sys_vol) {
-        BlkDev *sys_blk = blk_file_create("downloads/btron_sys.vol", 0 /*open existing*/, 0);
-        if (!sys_blk) sys_blk = blk_file_create("../btron_sys.vol", 0, 0);
-        if (!sys_blk) sys_blk = blk_file_create("btron_sys.vol", 0, 0);
+        BlkDev *sys_blk = btron_open_sys_vol();
         if (sys_blk) {
             g_sys_vol = vol_mount(sys_blk);
             if (g_sys_vol)

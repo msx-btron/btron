@@ -13,6 +13,7 @@
 
 #if CLU_HOSTED
 extern BlkDev *blk_file_create(const char *path, int create_new, UW nblocks);
+extern BlkDev *btron_open_sys_vol(void);
 #endif
 
 extern Volume *g_sys_vol;
@@ -21,9 +22,7 @@ int vfs_init(void)
 {
 #if CLU_HOSTED
     if (vol_mounted_count() == 0) {
-        BlkDev *dev = blk_file_create("downloads/btron_sys.vol", 0, 0);
-        if (dev == NULL) dev = blk_file_create("../btron_sys.vol", 0, 0);
-        if (dev == NULL) dev = blk_file_create("btron_sys.vol", 0, 0);
+        BlkDev *dev = btron_open_sys_vol();
         if (dev != NULL) {
             Volume *v = vol_mount(dev);
             if (v != NULL && g_sys_vol == NULL) {

@@ -488,9 +488,7 @@ void b_drivesetup_scan_devices(DriveSetupState *st) {
 #if BTRON_HOSTED
     /* 1. Mount /SYS volume (btron_sys.vol) if backing file exists */
     if (!g_sys_vol) {
-        BlkDev *sys_blk = blk_file_create("downloads/btron_sys.vol", 0, 0);
-        if (!sys_blk) sys_blk = blk_file_create("../btron_sys.vol", 0, 0);
-        if (!sys_blk) sys_blk = blk_file_create("btron_sys.vol", 0, 0);
+        BlkDev *sys_blk = btron_open_sys_vol();
         if (sys_blk) {
             g_sys_vol = vol_mount(sys_blk);
             if (!g_sys_vol) blk_destroy(sys_blk);
@@ -2060,9 +2058,7 @@ static void drivesetup_dispatch_cmd(WND *wnd, DriveSetupState *st, int cmd) {
 #if BTRON_HOSTED
         case DSCMD_MOUNT_SYS: {
             if (!g_sys_vol) {
-                BlkDev *sys_blk = blk_file_create("downloads/btron_sys.vol", 0, 0);
-                if (!sys_blk) sys_blk = blk_file_create("../btron_sys.vol", 0, 0);
-                if (!sys_blk) sys_blk = blk_file_create("btron_sys.vol", 0, 0);
+                BlkDev *sys_blk = btron_open_sys_vol();
                 if (sys_blk) {
                     g_sys_vol = vol_mount(sys_blk);
                     if (!g_sys_vol) blk_destroy(sys_blk);

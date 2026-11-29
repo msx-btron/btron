@@ -194,6 +194,7 @@ static int vendor_effect(uint8_t sub, int *dd, int *rd) {
     switch (sub) {
     case FORTH_VEND_LIT8:
     case FORTH_VEND_LIT64:
+    case FORTH_VEND_LATOM:
     case FORTH_VEND_KEY:
     case FORTH_VEND_KEY_Q:
     case FORTH_VEND_DISPLAY_Q:
@@ -302,7 +303,7 @@ static int apply_delta(int32_t *d, int32_t *r, int dd, int rd, char *err, size_t
 
 int forth_verify_body_env(const uint8_t *code, size_t len, char *err, size_t err_len,
                           const int16_t *user_d, uint16_t user_base, uint16_t user_n,
-                          int32_t *out_d) {
+                          const ForthTokFx *fx, uint16_t fx_n, int32_t *out_d) {
     Fr fr[FORTH_FRAME_MAX];
     Endof ends[FORTH_ENDOF_MAX];
     int fp = -1;
@@ -404,6 +405,20 @@ int forth_verify_body_env(const uint8_t *code, size_t len, char *err, size_t err
                 rel = (uint16_t)(idx - user_base);
                 if (rel < user_n && user_d[rel] != FORTH_USER_UNKNOWN) {
                     if (apply_delta(&d, &r, user_d[rel], 0, err, err_len) != 0) return -1;
+                    pc = next;
+                    continue;
+                }
+            }
+            if (fx && fx_n > 0) {
+                uint16_t k;
+                int known = 0;
+                for (k = 0; k < fx_n; k++) {
+                    if (fx[k].token != idx) continue;
+                    if (apply_delta(&d, &r, fx[k].depth, 0, err, err_len) != 0) return -1;
+                    known = 1;
+                    break;
+                }
+                if (known) {
                     pc = next;
                     continue;
                 }
@@ -575,5 +590,5 @@ int forth_verify_body_env(const uint8_t *code, size_t len, char *err, size_t err
 }
 
 int forth_verify_body(const uint8_t *code, size_t len, char *err, size_t err_len) {
-    return forth_verify_body_env(code, len, err, err_len, NULL, 0, 0, NULL);
+    return forth_verify_body_env(code, len, err, err_len, NULL, 0, 0, NULL, 0, NULL);
 }

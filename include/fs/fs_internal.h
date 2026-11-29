@@ -15,6 +15,8 @@
 
 #define MAX_OPEN_FILES   64
 #define MAX_OPEN_RECS    128
+/* B-FS V1 idxlv 1.  A 1 KiB index block holds 64 rows; 8 blocks cover the in-core cap. */
+#define V1_IDX_BLKS      8
 
 /*
  * OpenFile — one slot per opn_fil / cre_fil call.
@@ -27,10 +29,12 @@ typedef struct {
     BOOL        dirty;          /* FileHeader or RecordIndex modified?      */
     UB          is_stream;      /* Real Body is a direct stream / secondary */
     FileHeader  hdr;            /* cached 192-byte FileHeader               */
-    RecordIndex ridx[REC_IDX_LEVEL0_MAX]; /* level-0 index, capacity see FS.md 7.4 */
+    RecordIndex ridx[REC_IDX_LEVEL0_MAX]; /* in-core index, capacity see FS.md 7.4 */
     UW          nrec;           /* mirrors hdr.nrec                         */
     UW          data_blk;       /* first data block allocated to this file  */
     UW          data_used;      /* bytes used in data region so far         */
+    UW          idx_blk[V1_IDX_BLKS]; /* B-FS V1 idxlv 1 index blocks       */
+    UW          nidx;
     Volume     *vol;            /* backing volume instance                  */
 } OpenFile;
 

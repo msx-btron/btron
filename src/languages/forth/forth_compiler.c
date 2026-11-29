@@ -446,19 +446,29 @@ int forth_eval(ForthVM *vm, const char *line) {
 }
 
 /* ── FBC1 image ───────────────────────────────────────────────────
- * Big-endian. Magic FBC1, version 3, cell size, word count, entry index,
+ * Big-endian. Magic FBC1, version 4, cell size, word count, entry index,
  * prelude length, the byte gap before the first header, and the first
- * user-token index. Each word is namelen, name, body_len, body, tail_len.
- * tail_len is the zero-filled gap after the body (ALLOT and the next VARIABLE cell).
- * Absolute b(lit) addresses are not relocated: a cold load must start at
- * the same here the image was compiled from. The prelude is the source
- * lines that are not definitions (INIT-PALETTE, LOAD-FILE) and is eval'd
- * after the words are placed. forthc writes the image. forth runs it.
+ * user-token index. Then an atom table and an import table.
+ * Each word is namelen, name, comp_len, raw_len, comp bytes, tail_len.
+ * comp bytes may replace a repeated b(lit) or LIT64 with a 3-byte atom
+ * reference. Load expands those references so the arena matches raw_len.
+ * tail_len is the zero-filled gap after the raw body.
+ * An import is one external user token plus the module path and word name,
+ * both atoms. ANSI Forth source is unchanged; this is the container only.
+ * Absolute b(lit) addresses are not relocated.
  */
 
 #define FORTH_FBC_MAX_WORDS 64
-#define FORTH_FBC_VERSION   3
-#define FORTH_FBC_HDR       18
+#define FORTH_FBC_VERSION   4
+#define FORTH_FBC_HDR       22
+#define FBC_MOD_MAX         40
+#define FBC_MOD_PATH        96
+#define FBC_ATOM_MAX        128
+#define FBC_ATOM_ARENA      8192
+#define FBC_IMPORT_MAX      64
+#define FBC_LIT_MAX         96
+#define FBC_ATOM_VIEW       128
+#define FBC_IMPORT_VIEW     64
 
 static void fbc_put_u16(uint8_t *p, uint16_t v) {
     p[0] = (uint8_t)((v >> 8) & 0xFF);
@@ -502,7 +512,324 @@ typedef struct {
     uint8_t name[32];
     uint8_t namelen;
     uint8_t is_user;
+    uint16_t raw_len;
+    const uint8_t *body;
 } FbcWord;
+
+typedef struct {
+    uint16_t base;
+    uint16_t count;
+    char path[FBC_MOD_PATH];
+} FbcMod;
+
+typedef struct {
+    uint8_t bytes[10];
+    uint8_t len;
+    uint8_t count;
+    int16_t atom;
+} FbcLit;
+
+static FbcMod s_mods[FBC_MOD_MAX];
+static int s_nmods;
+static uint8_t s_atom_bytes[FBC_ATOM_ARENA];
+static uint16_t s_atom_off[FBC_ATOM_MAX];
+static uint8_t s_atom_len[FBC_ATOM_MAX];
+static uint8_t s_atom_tag[FBC_ATOM_MAX];
+static uint16_t s_natoms;
+static size_t s_atom_used;
+static uint16_t s_imp_tok[FBC_IMPORT_MAX];
+static uint16_t s_imp_mod[FBC_IMPORT_MAX];
+static uint16_t s_imp_name[FBC_IMPORT_MAX];
+static uint16_t s_nimports;
+static FbcLit s_lits[FBC_LIT_MAX];
+static int s_nlits;
+static uint8_t s_fbc_scratch[8192];
+
+static int fbc_suffix(const char *s, size_t n, const char *ext) {
+    size_t m = rt_strlen(ext);
+    if (!s || n < m) return 0;
+    return rt_memcmp_scalar(s + (n - m), ext, m) == 0;
+}
+
+static void fbc_norm_path(const char *src, char *dst, size_t cap) {
+    const char *p;
+    size_t n;
+    size_t i;
+    size_t dot;
+    size_t slash;
+    if (!dst || cap < 6) return;
+    dst[0] = '\0';
+    if (!src || src[0] == '\0') return;
+    p = src;
+    if (p[0] == '/' &&
+        (p[1] == 'S' || p[1] == 's') &&
+        (p[2] == 'Y' || p[2] == 'y') &&
+        (p[3] == 'S' || p[3] == 's') &&
+        p[4] == '/') {
+        p += 5;
+    } else if (rt_memcmp_scalar(p, "assets/", 7) == 0) {
+        p += 7;
+    }
+    n = 0;
+    while (p[n] != '\0' && n + 1 < cap) {
+        dst[n] = p[n];
+        n++;
+    }
+    dst[n] = '\0';
+    if (n == 0) return;
+    slash = 0;
+    dot = n;
+    for (i = 0; i < n; i++) {
+        if (dst[i] == '/') slash = i + 1;
+    }
+    for (i = n; i > slash; i--) {
+        if (dst[i - 1] == '.') {
+            dot = i - 1;
+            break;
+        }
+    }
+    if (dot >= n) return;
+    if (fbc_suffix(dst, n, ".fbc")) return;
+    if (!(fbc_suffix(dst, n, ".fth") || fbc_suffix(dst, n, ".bsf") ||
+          fbc_suffix(dst, n, ".brf") || fbc_suffix(dst, n, ".bmf") ||
+          fbc_suffix(dst, n, ".ps") || fbc_suffix(dst, n, ".fcode"))) {
+        return;
+    }
+    if (dot + 4 >= cap) {
+        dst[0] = '\0';
+        return;
+    }
+    dst[dot] = '.';
+    dst[dot + 1] = 'f';
+    dst[dot + 2] = 'b';
+    dst[dot + 3] = 'c';
+    dst[dot + 4] = '\0';
+}
+
+void forth_fbc_reset_modules(void) {
+    s_nmods = 0;
+}
+
+void forth_fbc_note_module(uint16_t base, uint16_t count, const char *path) {
+    char norm[FBC_MOD_PATH];
+    int i;
+    if (count == 0 || !path || path[0] == '\0') return;
+    if (s_nmods >= FBC_MOD_MAX) return;
+    fbc_norm_path(path, norm, sizeof norm);
+    if (norm[0] == '\0') return;
+    for (i = 0; i < s_nmods; i++) {
+        if (s_mods[i].base == base && s_mods[i].count == count) return;
+    }
+    s_mods[s_nmods].base = base;
+    s_mods[s_nmods].count = count;
+    rt_strscpy(s_mods[s_nmods].path, norm, sizeof s_mods[s_nmods].path);
+    s_nmods++;
+}
+
+static const char *fbc_mod_path(uint16_t tok) {
+    int i;
+    for (i = 0; i < s_nmods; i++) {
+        if (tok >= s_mods[i].base &&
+            (uint16_t)(tok - s_mods[i].base) < s_mods[i].count) {
+            return s_mods[i].path;
+        }
+    }
+    return NULL;
+}
+
+static void fbc_pool_reset(void) {
+    s_natoms = 0;
+    s_atom_used = 0;
+    s_nimports = 0;
+    s_nlits = 0;
+}
+
+static int fbc_atom_intern(uint8_t tag, const uint8_t *bytes, uint8_t len) {
+    uint16_t i;
+    if (!bytes || len == 0) return -1;
+    for (i = 0; i < s_natoms; i++) {
+        if (s_atom_tag[i] == tag && s_atom_len[i] == len &&
+            rt_memcmp_scalar(s_atom_bytes + s_atom_off[i], bytes, len) == 0) {
+            return (int)i;
+        }
+    }
+    if (s_natoms >= FBC_ATOM_MAX) return -1;
+    if (s_atom_used + len > FBC_ATOM_ARENA) return -1;
+    s_atom_off[s_natoms] = (uint16_t)s_atom_used;
+    s_atom_len[s_natoms] = len;
+    s_atom_tag[s_natoms] = tag;
+    rt_memcpy_scalar(s_atom_bytes + s_atom_used, bytes, len);
+    s_atom_used += len;
+    return (int)s_natoms++;
+}
+
+static void fbc_lit_note(const uint8_t *bytes, uint8_t len) {
+    int i;
+    if (!bytes || len == 0 || len > 10) return;
+    for (i = 0; i < s_nlits; i++) {
+        if (s_lits[i].len == len &&
+            rt_memcmp_scalar(s_lits[i].bytes, bytes, len) == 0) {
+            if (s_lits[i].count < 255) s_lits[i].count++;
+            return;
+        }
+    }
+    if (s_nlits >= FBC_LIT_MAX) return;
+    rt_memcpy_scalar(s_lits[s_nlits].bytes, bytes, len);
+    s_lits[s_nlits].len = len;
+    s_lits[s_nlits].count = 1;
+    s_lits[s_nlits].atom = -1;
+    s_nlits++;
+}
+
+static void fbc_commit_lits(void) {
+    int i;
+    for (i = 0; i < s_nlits; i++) {
+        int pay = 0;
+        s_lits[i].atom = -1;
+        if (s_lits[i].len == 5 && s_lits[i].count >= 4) pay = 1;
+        if (s_lits[i].len == 10 && s_lits[i].count >= 2) pay = 1;
+        if (!pay) continue;
+        s_lits[i].atom = (int16_t)fbc_atom_intern(2, s_lits[i].bytes, s_lits[i].len);
+    }
+}
+
+static int fbc_lit_atom(const uint8_t *bytes, uint8_t len) {
+    int i;
+    for (i = 0; i < s_nlits; i++) {
+        if (s_lits[i].atom < 0 || s_lits[i].len != len) continue;
+        if (rt_memcmp_scalar(s_lits[i].bytes, bytes, len) == 0) return s_lits[i].atom;
+    }
+    return -1;
+}
+
+static void fbc_import_add(uint16_t tok, const char *mod, const char *name) {
+    int mi;
+    int ni;
+    uint16_t i;
+    size_t ml;
+    size_t nl;
+    if (!mod || !name) return;
+    for (i = 0; i < s_nimports; i++) {
+        if (s_imp_tok[i] == tok) return;
+    }
+    if (s_nimports >= FBC_IMPORT_MAX) return;
+    ml = rt_strlen(mod);
+    nl = rt_strlen(name);
+    if (ml == 0 || ml > 255 || nl == 0 || nl > 31) return;
+    mi = fbc_atom_intern(1, (const uint8_t *)mod, (uint8_t)ml);
+    ni = fbc_atom_intern(1, (const uint8_t *)name, (uint8_t)nl);
+    if (mi < 0 || ni < 0) return;
+    s_imp_tok[s_nimports] = tok;
+    s_imp_mod[s_nimports] = (uint16_t)mi;
+    s_imp_name[s_nimports] = (uint16_t)ni;
+    s_nimports++;
+}
+
+static int fbc_name_for_token(const ForthVM *vm, uint16_t tok, char *dst, size_t cap) {
+    forth_cell_t cur;
+    if (!vm || !vm->arena || !dst || cap == 0) return -1;
+    dst[0] = '\0';
+    cur = vm->latest;
+    while (cur > 0 && (uint32_t)cur + (uint32_t)sizeof(forth_cell_t) < vm->arena_cap) {
+        forth_cell_t link;
+        forth_cell_t p;
+        uint8_t flen;
+        uint8_t wlen;
+        const uint8_t *nstart;
+        rt_memcpy_scalar(&link, &vm->arena[cur], sizeof link);
+        p = cur + (forth_cell_t)sizeof(forth_cell_t);
+        flen = vm->arena[p++];
+        wlen = (uint8_t)(flen & FORTH_LEN_MASK);
+        if ((uint32_t)p + wlen >= vm->arena_cap) return -1;
+        nstart = &vm->arena[p];
+        p += wlen;
+        p = align_cell(p);
+        if ((uint32_t)p >= vm->arena_cap) {
+            cur = link;
+            continue;
+        }
+        if (!(flen & FORTH_FLAG_SMUDGE) && wlen > 0 && (flen & FORTH_FLAG_TWO_BYTE) &&
+            (uint32_t)p + 2 <= vm->arena_cap &&
+            vm->arena[p] >= FORTH_TOK_PFX_USER0 && vm->arena[p] <= FORTH_TOK_PFX_USER7) {
+            uint16_t got = (uint16_t)(((uint16_t)(vm->arena[p] - FORTH_TOK_PFX_USER0) << 8) |
+                                      vm->arena[p + 1]);
+            if (got == tok) {
+                size_t copy = wlen;
+                if (copy >= cap) copy = cap - 1;
+                rt_memcpy_scalar(dst, nstart, copy);
+                dst[copy] = '\0';
+                return 0;
+            }
+        }
+        cur = link;
+    }
+    return -1;
+}
+
+static void fbc_scan_body(const ForthVM *vm, const uint8_t *code, uint16_t len,
+                          uint16_t user_base, uint16_t nuser) {
+    size_t i = 0;
+    if (!code || len == 0) return;
+    while (i < len) {
+        int is_exit = 0;
+        size_t n = forth_fcode_step(code, len, i, &is_exit);
+        if (n == 0 || n <= i) return;
+        if (code[i] == FORTH_TOK_BLIT && n == i + 5) {
+            fbc_lit_note(code + i, 5);
+        } else if (code[i] == FORTH_TOK_PFX_VENDOR && n == i + 10 &&
+                   code[i + 1] == FORTH_VEND_LIT64) {
+            fbc_lit_note(code + i, 10);
+        } else if (code[i] >= FORTH_TOK_PFX_USER0 && code[i] <= FORTH_TOK_PFX_USER7 &&
+                   n >= i + 2) {
+            uint16_t tok = (uint16_t)(((uint16_t)(code[i] - FORTH_TOK_PFX_USER0) << 8) |
+                                      code[i + 1]);
+            int in_image = (user_base != 0xFFFF && tok >= user_base &&
+                            (uint16_t)(tok - user_base) < nuser);
+            if (!in_image) {
+                char wname[32];
+                const char *mod = fbc_mod_path(tok);
+                if (mod && fbc_name_for_token(vm, tok, wname, sizeof wname) == 0) {
+                    fbc_import_add(tok, mod, wname);
+                }
+            }
+        }
+        i = n;
+        (void)is_exit;
+    }
+}
+
+/* Compressed form is left in s_fbc_scratch when the result is shorter than raw. */
+static uint16_t fbc_compress_body(const uint8_t *raw, uint16_t raw_len) {
+    size_t i = 0;
+    size_t o = 0;
+    if (!raw || raw_len == 0) return 0;
+    if (raw_len > sizeof s_fbc_scratch) return raw_len;
+    while (i < raw_len) {
+        int is_exit = 0;
+        size_t n = forth_fcode_step(raw, raw_len, i, &is_exit);
+        int atom = -1;
+        size_t k;
+        if (n == 0 || n <= i || n > raw_len) return 0;
+        if (raw[i] == FORTH_TOK_BLIT && n == i + 5) atom = fbc_lit_atom(raw + i, 5);
+        else if (raw[i] == FORTH_TOK_PFX_VENDOR && n == i + 10 &&
+                 raw[i + 1] == FORTH_VEND_LIT64) atom = fbc_lit_atom(raw + i, 10);
+        if (atom >= 0) {
+            if (o + 3 > sizeof s_fbc_scratch) return 0;
+            s_fbc_scratch[o++] = FORTH_TOK_PFX_VENDOR;
+            s_fbc_scratch[o++] = (uint8_t)FORTH_VEND_LATOM;
+            s_fbc_scratch[o++] = (uint8_t)atom;
+        } else {
+            k = n - i;
+            if (o + k > sizeof s_fbc_scratch) return 0;
+            rt_memcpy_scalar(s_fbc_scratch + o, raw + i, k);
+            o += k;
+        }
+        i = n;
+        (void)is_exit;
+    }
+    if (o == 0 || o >= raw_len) return raw_len;
+    return (uint16_t)o;
+}
 
 int forth_fbc_save(const ForthVM *vm, const ForthVMMark *since,
                    uint8_t *dst, size_t cap, size_t *out_len,
@@ -544,6 +871,8 @@ int forth_fbc_save(const ForthVM *vm, const ForthVMMark *since,
         w->is_user = 0;
         w->pfa = 0;
         w->tail = 0;
+        w->raw_len = 0;
+        w->body = NULL;
         if (wlen > 0 && wlen <= 31) {
             rt_memcpy_scalar(w->name, &vm->arena[p], wlen);
             w->name[wlen] = '\0';
@@ -609,19 +938,6 @@ int forth_fbc_save(const ForthVM *vm, const ForthVMMark *since,
     }
     if (boot_len > 0 && !boot) return -1;
     if (boot_len > 65535) return -1;
-    if (cap < FORTH_FBC_HDR) return -1;
-    dst[0] = 'F';
-    dst[1] = 'B';
-    dst[2] = 'C';
-    dst[3] = '1';
-    dst[4] = FORTH_FBC_VERSION;
-    dst[5] = (uint8_t)FORTH_CELL_SIZE;
-    fbc_put_u16(dst + 6, (uint16_t)emitted);
-    fbc_put_u16(dst + 8, entry_index < 0 ? 0xFFFF : (uint16_t)entry_index);
-    fbc_put_u16(dst + 10, (uint16_t)boot_len);
-    fbc_put_u32(dst + 12, lead);
-    fbc_put_u16(dst + 16, user_base);
-    o = FORTH_FBC_HDR;
 
     for (i = 0; i < n; i++) {
         forth_cell_t end;
@@ -640,15 +956,68 @@ int forth_fbc_save(const ForthVM *vm, const ForthVMMark *since,
         blen = fbc_body_len(&vm->arena[words[i].pfa], (size_t)(end - words[i].pfa));
         if (blen == 0 || blen > 65535) return -1;
         if ((forth_cell_t)blen > end - words[i].pfa) return -1;
+        words[i].raw_len = (uint16_t)blen;
+        words[i].body = &vm->arena[words[i].pfa];
         words[i].tail = (uint32_t)(end - words[i].pfa - (forth_cell_t)blen);
-        if (o + 1u + words[i].namelen + 2u + blen + 4u > cap) return -1;
+    }
+
+    fbc_pool_reset();
+    for (i = 0; i < n; i++) {
+        if (!words[i].is_user || !words[i].body) continue;
+        fbc_scan_body(vm, words[i].body, words[i].raw_len, user_base, (uint16_t)emitted);
+    }
+    fbc_commit_lits();
+
+    if (cap < FORTH_FBC_HDR) return -1;
+    dst[0] = 'F';
+    dst[1] = 'B';
+    dst[2] = 'C';
+    dst[3] = '1';
+    dst[4] = FORTH_FBC_VERSION;
+    dst[5] = (uint8_t)FORTH_CELL_SIZE;
+    fbc_put_u16(dst + 6, (uint16_t)emitted);
+    fbc_put_u16(dst + 8, entry_index < 0 ? 0xFFFF : (uint16_t)entry_index);
+    fbc_put_u16(dst + 10, (uint16_t)boot_len);
+    fbc_put_u32(dst + 12, lead);
+    fbc_put_u16(dst + 16, user_base);
+    fbc_put_u16(dst + 18, s_natoms);
+    fbc_put_u16(dst + 20, s_nimports);
+    o = FORTH_FBC_HDR;
+    for (i = 0; i < (int)s_natoms; i++) {
+        if (o + 2u + s_atom_len[i] > cap) return -1;
+        dst[o++] = s_atom_tag[i];
+        dst[o++] = s_atom_len[i];
+        rt_memcpy_scalar(dst + o, s_atom_bytes + s_atom_off[i], s_atom_len[i]);
+        o += s_atom_len[i];
+    }
+    for (i = 0; i < (int)s_nimports; i++) {
+        if (o + 6 > cap) return -1;
+        fbc_put_u16(dst + o, s_imp_tok[i]);
+        o += 2;
+        fbc_put_u16(dst + o, s_imp_mod[i]);
+        o += 2;
+        fbc_put_u16(dst + o, s_imp_name[i]);
+        o += 2;
+    }
+    for (i = 0; i < n; i++) {
+        uint16_t comp;
+        const uint8_t *srcb;
+        if (!words[i].is_user || !words[i].body) continue;
+        comp = fbc_compress_body(words[i].body, words[i].raw_len);
+        if (comp == 0) return -1;
+        srcb = words[i].body;
+        if (comp < words[i].raw_len) srcb = s_fbc_scratch;
+        else comp = words[i].raw_len;
+        if (o + 1u + words[i].namelen + 4u + comp + 4u > cap) return -1;
         dst[o++] = words[i].namelen;
         rt_memcpy_scalar(dst + o, words[i].name, words[i].namelen);
         o += words[i].namelen;
-        fbc_put_u16(dst + o, (uint16_t)blen);
+        fbc_put_u16(dst + o, comp);
         o += 2;
-        rt_memcpy_scalar(dst + o, &vm->arena[words[i].pfa], blen);
-        o += blen;
+        fbc_put_u16(dst + o, words[i].raw_len);
+        o += 2;
+        rt_memcpy_scalar(dst + o, srcb, comp);
+        o += comp;
         fbc_put_u32(dst + o, words[i].tail);
         o += 4;
     }
@@ -662,6 +1031,18 @@ int forth_fbc_save(const ForthVM *vm, const ForthVMMark *since,
 }
 
 typedef struct {
+    uint8_t tag;
+    uint8_t len;
+    const uint8_t *bytes;
+} FbcAtom;
+
+typedef struct {
+    uint16_t token;
+    uint16_t mod_atom;
+    uint16_t name_atom;
+} FbcImport;
+
+typedef struct {
     const uint8_t *src;
     size_t len;
     size_t o;
@@ -670,13 +1051,20 @@ typedef struct {
     uint16_t boot_len;
     uint32_t lead;
     uint16_t user_base;
+    uint16_t natoms;
+    uint16_t nimports;
     uint16_t index;
+    FbcAtom atoms[FBC_ATOM_VIEW];
+    FbcImport imports[FBC_IMPORT_VIEW];
 } FbcCur;
 
 static int fbc_open(FbcCur *c, const uint8_t *src, size_t len) {
-    if (!c || !src || len < FORTH_FBC_HDR) return -1;
+    uint16_t i;
+    size_t o;
+    if (!c || !src || len < 8) return -1;
     if (src[0] != 'F' || src[1] != 'B' || src[2] != 'C' || src[3] != '1') return -1;
     if (src[4] != FORTH_FBC_VERSION) return -1;
+    if (len < FORTH_FBC_HDR) return -1;
     if (src[5] != (uint8_t)FORTH_CELL_SIZE) return -1;
     c->src = src;
     c->len = len;
@@ -685,22 +1073,56 @@ static int fbc_open(FbcCur *c, const uint8_t *src, size_t len) {
     c->boot_len = fbc_get_u16(src + 10);
     c->lead = fbc_get_u32(src + 12);
     c->user_base = fbc_get_u16(src + 16);
-    c->o = FORTH_FBC_HDR;
+    c->natoms = fbc_get_u16(src + 18);
+    c->nimports = fbc_get_u16(src + 20);
     c->index = 0;
     if (c->nwords > FORTH_FBC_MAX_WORDS) return -1;
+    if (c->natoms > FBC_ATOM_VIEW || c->nimports > FBC_IMPORT_VIEW) return -1;
+    o = FORTH_FBC_HDR;
+    for (i = 0; i < c->natoms; i++) {
+        uint8_t tag;
+        uint8_t alen;
+        if (o + 2 > len) return -1;
+        tag = src[o++];
+        alen = src[o++];
+        if ((tag != 1 && tag != 2) || alen == 0 || o + alen > len) return -1;
+        c->atoms[i].tag = tag;
+        c->atoms[i].len = alen;
+        c->atoms[i].bytes = src + o;
+        o += alen;
+    }
+    for (i = 0; i < c->nimports; i++) {
+        uint16_t ma;
+        uint16_t na;
+        if (o + 6 > len) return -1;
+        c->imports[i].token = fbc_get_u16(src + o);
+        o += 2;
+        ma = fbc_get_u16(src + o);
+        o += 2;
+        na = fbc_get_u16(src + o);
+        o += 2;
+        if (ma >= c->natoms || na >= c->natoms) return -1;
+        if (c->atoms[ma].tag != 1 || c->atoms[na].tag != 1) return -1;
+        c->imports[i].mod_atom = ma;
+        c->imports[i].name_atom = na;
+    }
+    c->o = o;
     return 0;
 }
 
-/* Next colon word. tail is the zero-filled gap after the body, not stored bytes. */
+/* Next colon word. comp_len is the stored body. raw_len is the expanded body.
+ * tail is the zero-filled gap after the raw body, not stored bytes. */
 static int fbc_next(FbcCur *c, char *name, size_t name_cap,
-                    const uint8_t **body, uint16_t *blen, uint32_t *tail) {
+                    const uint8_t **body, uint16_t *comp_len, uint16_t *raw_len,
+                    uint32_t *tail) {
     uint8_t namelen;
-    uint16_t n;
+    uint16_t comp;
+    uint16_t raw;
     if (!c || c->index >= c->nwords) return -1;
     if (c->o >= c->len) return -1;
     namelen = c->src[c->o++];
     if (namelen < 1 || namelen > 31) return -1;
-    if (c->o + namelen + 2 > c->len) return -1;
+    if (c->o + namelen + 4 > c->len) return -1;
     if (name && name_cap > 0) {
         size_t copy = namelen;
         if (copy >= name_cap) copy = name_cap - 1;
@@ -708,15 +1130,68 @@ static int fbc_next(FbcCur *c, char *name, size_t name_cap,
         name[copy] = '\0';
     }
     c->o += namelen;
-    n = fbc_get_u16(c->src + c->o);
+    comp = fbc_get_u16(c->src + c->o);
     c->o += 2;
-    if (n == 0 || c->o + n + 4 > c->len) return -1;
+    raw = fbc_get_u16(c->src + c->o);
+    c->o += 2;
+    if (comp == 0 || raw == 0 || c->o + comp + 4 > c->len) return -1;
     if (body) *body = c->src + c->o;
-    if (blen) *blen = n;
-    c->o += n;
+    if (comp_len) *comp_len = comp;
+    if (raw_len) *raw_len = raw;
+    c->o += comp;
     if (tail) *tail = fbc_get_u32(c->src + c->o);
     c->o += 4;
     c->index++;
+    return 0;
+}
+
+static int fbc_expand(const FbcCur *c, const uint8_t *comp, uint16_t comp_len,
+                      uint8_t *dst, size_t cap, size_t *out_n) {
+    size_t i = 0;
+    size_t o = 0;
+    if (!c || !comp || !dst || !out_n) return -1;
+    while (i < comp_len) {
+        if (comp[i] == FORTH_TOK_PFX_VENDOR && i + 3 <= comp_len &&
+            comp[i + 1] == FORTH_VEND_LATOM) {
+            uint8_t ai = comp[i + 2];
+            uint8_t alen;
+            if (ai >= c->natoms || c->atoms[ai].tag != 2) return -1;
+            alen = c->atoms[ai].len;
+            if (alen == 0 || o + alen > cap) return -1;
+            rt_memcpy_scalar(dst + o, c->atoms[ai].bytes, alen);
+            o += alen;
+            i += 3;
+        } else {
+            int is_exit = 0;
+            size_t n = forth_fcode_step(comp, comp_len, i, &is_exit);
+            size_t k;
+            if (n == 0 || n <= i) return -1;
+            k = n - i;
+            if (o + k > cap) return -1;
+            rt_memcpy_scalar(dst + o, comp + i, k);
+            o += k;
+            i = n;
+            (void)is_exit;
+        }
+    }
+    *out_n = o;
+    return 0;
+}
+
+static int fbc_materialize(const FbcCur *c, const uint8_t *comp, uint16_t comp_len,
+                           uint16_t raw_len, const uint8_t **out, uint16_t *out_len) {
+    size_t n = 0;
+    if (!out || !out_len) return -1;
+    if (!comp || comp_len == 0 || raw_len == 0) return -1;
+    if (comp_len == raw_len) {
+        *out = comp;
+        *out_len = raw_len;
+        return 0;
+    }
+    if (fbc_expand(c, comp, comp_len, s_fbc_scratch, sizeof s_fbc_scratch, &n) != 0) return -1;
+    if (n != (size_t)raw_len) return -1;
+    *out = s_fbc_scratch;
+    *out_len = raw_len;
     return 0;
 }
 
@@ -753,23 +1228,29 @@ int forth_fbc_load(ForthVM *vm, const uint8_t *src, size_t len,
     while (cur.index < cur.nwords) {
         char name[32];
         const uint8_t *body;
-        uint16_t blen;
+        const uint8_t *rawb;
+        uint16_t comp;
+        uint16_t raw;
+        uint16_t rawn;
         uint32_t tail;
         uint16_t word_index;
         forth_cell_t pfa;
 
         word_index = cur.index;
-        if (fbc_next(&cur, name, sizeof name, &body, &blen, &tail) != 0) return -1;
+        rawb = NULL;
+        rawn = 0;
+        if (fbc_next(&cur, name, sizeof name, &body, &comp, &raw, &tail) != 0) return -1;
+        if (fbc_materialize(&cur, body, comp, raw, &rawb, &rawn) != 0) return -1;
         vm->last_error = 0;
         dict_create_user(vm, name, 0);
         if (vm->last_error != 0) return -1;
         pfa = vm->here;
         if ((uint32_t)pfa > vm->arena_cap ||
-            (uint32_t)blen > vm->arena_cap - (uint32_t)pfa) return -1;
-        if (tail > vm->arena_cap - ((uint32_t)pfa + blen)) return -1;
-        rt_memcpy_scalar(&vm->arena[pfa], body, blen);
-        fbc_clear_gap(vm, pfa + (forth_cell_t)blen, tail);
-        vm->here = pfa + (forth_cell_t)blen + (forth_cell_t)tail;
+            (uint32_t)rawn > vm->arena_cap - (uint32_t)pfa) return -1;
+        if (tail > vm->arena_cap - ((uint32_t)pfa + rawn)) return -1;
+        rt_memcpy_scalar(&vm->arena[pfa], rawb, rawn);
+        fbc_clear_gap(vm, pfa + (forth_cell_t)rawn, tail);
+        vm->here = pfa + (forth_cell_t)rawn + (forth_cell_t)tail;
         if (entry && entry_cap > 0 && word_index == cur.entry_index) {
             rt_strscpy(entry, name, entry_cap);
         }
@@ -788,7 +1269,7 @@ int forth_fbc_prelude(const uint8_t *src, size_t len, char *dst, size_t cap) {
     dst[0] = '\0';
     if (fbc_open(&cur, src, len) != 0) return -1;
     while (cur.index < cur.nwords) {
-        if (fbc_next(&cur, name, sizeof name, NULL, NULL, NULL) != 0) return -1;
+        if (fbc_next(&cur, name, sizeof name, NULL, NULL, NULL, NULL) != 0) return -1;
     }
     if (fbc_finish(&cur, &boot) != 0) return -1;
     if ((size_t)cur.boot_len + 1 > cap) return -1;
@@ -954,14 +1435,16 @@ __attribute__((weak)) int bsf_shell_compile(const char *path, char *err, size_t 
 __attribute__((weak)) int forth_verify_body_env(const uint8_t *code, size_t len,
                                                 char *err, size_t err_len,
                                                 const int16_t *user_d, uint16_t user_base,
-                                                uint16_t user_n, int32_t *out_d) {
-    (void)code; (void)len; (void)user_d; (void)user_base; (void)user_n; (void)out_d;
+                                                uint16_t user_n, const ForthTokFx *fx,
+                                                uint16_t fx_n, int32_t *out_d) {
+    (void)code; (void)len; (void)user_d; (void)user_base; (void)user_n;
+    (void)fx; (void)fx_n; (void)out_d;
     if (err && err_len > 0) rt_strscpy(err, "verifier not linked", err_len);
     return -1;
 }
 __attribute__((weak)) int forth_verify_body(const uint8_t *code, size_t len,
                                             char *err, size_t err_len) {
-    return forth_verify_body_env(code, len, err, err_len, NULL, 0, 0, NULL);
+    return forth_verify_body_env(code, len, err, err_len, NULL, 0, 0, NULL, 0, NULL);
 }
 __attribute__((weak)) BOOL wnd_mgr_contains(const WND *wnd) {
     (void)wnd;
@@ -1681,6 +2164,7 @@ static void init_system_devtree(ForthVM *vm) {
 
 static void clu_forth_reset_vm(void) {
     ForthVMConfig cfg = forth_vm_default_config(&s_forth_bufs);
+    forth_fbc_reset_modules();
     forth_vm_init_with_config(&s_forth_vm, &cfg);
     s_forth_vm.emit_fn = clu_forth_emit;
     s_forth_vm.key_q_fn = clu_forth_key_q;
@@ -1959,7 +2443,7 @@ static int fbc_entry_name(const uint8_t *src, size_t len, char *dst, size_t cap)
     if (fbc_open(&cur, src, len) != 0) return -1;
     while (cur.index < cur.nwords) {
         uint16_t idx = cur.index;
-        if (fbc_next(&cur, name, sizeof(name), &body, &blen, &tail) != 0) return -1;
+        if (fbc_next(&cur, name, sizeof(name), &body, &blen, NULL, &tail) != 0) return -1;
         if (idx == cur.entry_index) rt_strscpy(dst, name, cap);
     }
     return fbc_finish(&cur, NULL);
@@ -2054,82 +2538,369 @@ static int forth_open_image(const char *path, size_t *out_n) {
 
 static void clu_forth_dis_file(const char *path) {
     FbcCur cur;
+    static ForthAtom atoms[FBC_ATOM_VIEW];
     size_t n = 0;
-    char head[80];
+    char head[160];
+    uint16_t ai;
     if (forth_open_image(path, &n) != 0) return;
     if (fbc_open(&cur, s_forth_image, n) != 0) {
         forth_say("forthdis: bad FBC image", COLOR_RED);
         return;
     }
+    rt_snprintf(head, sizeof head, "atoms %u", (unsigned)cur.natoms);
+    forth_say(head, COLOR_CYAN);
+    for (ai = 0; ai < cur.natoms; ai++) {
+        char text[128];
+        atoms[ai].tag = cur.atoms[ai].tag;
+        atoms[ai].len = cur.atoms[ai].len;
+        atoms[ai].bytes = cur.atoms[ai].bytes;
+        if (forth_atom_format(&atoms[ai], text, sizeof text) != 0) {
+            forth_say("forthdis: atom does not fit", COLOR_YELLOW);
+            continue;
+        }
+        rt_snprintf(head, sizeof head, "  %u  %s", (unsigned)ai, text);
+        forth_say(head, COLOR_LTGRAY);
+    }
     while (cur.index < cur.nwords) {
         char name[32];
         const uint8_t *body = NULL;
-        uint16_t blen = 0;
-        uint32_t tail = 0;
-        if (fbc_next(&cur, name, sizeof(name), &body, &blen, &tail) != 0) {
+        uint16_t comp = 0;
+        if (fbc_next(&cur, name, sizeof(name), &body, &comp, NULL, NULL) != 0) {
             forth_say("forthdis: truncated image", COLOR_RED);
             return;
         }
         snprintf(head, sizeof(head), "%s", name);
         forth_say(head, COLOR_CYAN);
-        if (!body || forth_disassemble(body, blen, s_forth_list, sizeof(s_forth_list)) != 0) {
+        if (forth_disassemble_atoms(body, comp, atoms, cur.natoms,
+                                    s_forth_list, sizeof(s_forth_list)) != 0) {
             forth_say("forthdis: listing does not fit", COLOR_YELLOW);
         } else {
             forth_say_lines(s_forth_list, COLOR_LTGRAY);
         }
-        (void)tail;
     }
     if (fbc_finish(&cur, NULL) != 0) forth_say("forthdis: truncated image", COLOR_RED);
 }
 
-static void clu_forth_verify_file(const char *path) {
-    FbcCur cur;
-    size_t n = 0;
-    int words = 0;
-    int fails = 0;
-    char line[120];
-    char err[80];
-    int16_t eff[FORTH_FBC_MAX_WORDS];
-    int ei;
-    if (forth_open_image(path, &n) != 0) return;
-    if (fbc_open(&cur, s_forth_image, n) != 0) {
-        forth_say("forthv: bad FBC image", COLOR_RED);
-        return;
+#define FBC_VDEPTH   6
+#define FBC_DEP_CAP  4096
+#define FBC_MEMO_MAX 64
+#define FBC_CALL_MAX 40
+
+static uint8_t s_dep[FBC_VDEPTH][FBC_DEP_CAP];
+static FbcCur s_vcur[FBC_VDEPTH];
+
+typedef struct {
+    char path[FBC_MOD_PATH];
+    char name[32];
+    int16_t depth;
+    uint8_t indent;
+    uint8_t state;
+    uint8_t printed;
+} FbcMemo;
+
+static FbcMemo s_memo[FBC_MEMO_MAX];
+static int s_nmemo;
+static int s_ext_n;
+static char s_last_err[80];
+static int16_t s_eff[FBC_VDEPTH][FORTH_FBC_MAX_WORDS];
+static uint16_t s_toks[FBC_VDEPTH][FBC_CALL_MAX];
+static ForthTokFx s_fx[FBC_VDEPTH][FBC_CALL_MAX];
+
+static int fbc_streq(const char *a, const char *b) {
+    size_t i = 0;
+    if (!a || !b) return 0;
+    while (a[i] != '\0' && a[i] == b[i]) i++;
+    return a[i] == b[i];
+}
+
+static void fbc_say_word(int indent, const char *name, const char *path, const char *status, int bad) {
+    char line[192];
+    char pad[16];
+    int n;
+    int i;
+    if (!name) name = "?";
+    if (!status) status = "rejected";
+    n = 2 + indent * 2;
+    if (n > 12) n = 12;
+    if (n < 0) n = 0;
+    for (i = 0; i < n; i++) pad[i] = ' ';
+    pad[n] = '\0';
+    if (path && path[0] != '\0') {
+        rt_snprintf(line, sizeof line, "%s%s  %s  %s", pad, name, path, status);
+    } else {
+        rt_snprintf(line, sizeof line, "%s%s  %s", pad, name, status);
     }
+    forth_say(line, bad ? COLOR_YELLOW : COLOR_GREEN);
+}
+
+static int fbc_memo_find(const char *path, const char *name) {
+    int i;
+    for (i = 0; i < s_nmemo; i++) {
+        if (fbc_streq(s_memo[i].path, path) && fbc_streq(s_memo[i].name, name)) return i;
+    }
+    return -1;
+}
+
+static int fbc_atom_copy(const FbcCur *c, uint16_t ai, char *dst, size_t cap) {
+    if (!c || !dst || cap == 0 || ai >= c->natoms || c->atoms[ai].tag != 1) return -1;
+    if ((size_t)c->atoms[ai].len + 1 > cap || c->atoms[ai].len == 0) return -1;
+    rt_memcpy_scalar(dst, c->atoms[ai].bytes, c->atoms[ai].len);
+    dst[c->atoms[ai].len] = '\0';
+    return 0;
+}
+
+static int fbc_tok_in_image(const FbcCur *c, uint16_t tok) {
+    if (!c || c->user_base == 0xFFFF || tok < c->user_base) return 0;
+    return (uint16_t)(tok - c->user_base) < c->nwords;
+}
+
+static int fbc_imp_find(const FbcCur *c, uint16_t tok) {
+    uint16_t i;
+    if (!c) return -1;
+    for (i = 0; i < c->nimports; i++) {
+        if (c->imports[i].token == tok) return (int)i;
+    }
+    return -1;
+}
+
+static int fbc_collect_users(const uint8_t *code, uint16_t len, uint16_t *toks, int max) {
+    size_t i = 0;
+    int n = 0;
+    if (!code || !toks || max <= 0) return -1;
+    while (i < len) {
+        int is_exit = 0;
+        size_t next = forth_fcode_step(code, len, i, &is_exit);
+        uint8_t op;
+        if (next == 0 || next <= i) return -1;
+        op = code[i];
+        if (op >= FORTH_TOK_PFX_USER0 && op <= FORTH_TOK_PFX_USER7 && next >= i + 2) {
+            uint16_t tok = (uint16_t)(((uint16_t)(op - FORTH_TOK_PFX_USER0) << 8) | code[i + 1]);
+            int k;
+            int seen = 0;
+            for (k = 0; k < n; k++) {
+                if (toks[k] == tok) seen = 1;
+            }
+            if (!seen && n < max) toks[n++] = tok;
+        }
+        i = next;
+        (void)is_exit;
+    }
+    return n;
+}
+
+static int fbc_check_words(int depth, const uint8_t *src, size_t len,
+                           const char *want, int *words, int *fails, int32_t *out_d);
+static int fbc_verify_external(const char *path, const char *name, int depth, int32_t *out_d);
+
+static int fbc_verify_external(const char *path, const char *name, int depth, int32_t *out_d) {
+    int mi;
+    size_t n = 0;
+    size_t pl;
+    char opened[160];
+    int rc;
+    const char *st;
+    if (!path || !name || path[0] == '\0') return -1;
+    mi = fbc_memo_find(path, name);
+    if (mi >= 0) {
+        if (s_memo[mi].state == 1) {
+            if (!s_memo[mi].printed) {
+                fbc_say_word(s_memo[mi].indent, name, path, "recursive", 1);
+                s_memo[mi].printed = 1;
+                s_ext_n++;
+            }
+            return -1;
+        }
+        if (s_memo[mi].state == 2) {
+            if (out_d) *out_d = s_memo[mi].depth;
+            return 0;
+        }
+        return -1;
+    }
+    if (s_nmemo >= FBC_MEMO_MAX || depth <= 0 || depth >= FBC_VDEPTH) {
+        fbc_say_word(depth > 0 ? depth : 1, name, path, "recursive", 1);
+        s_ext_n++;
+        return -1;
+    }
+    mi = s_nmemo++;
+    rt_strscpy(s_memo[mi].path, path, sizeof s_memo[mi].path);
+    rt_strscpy(s_memo[mi].name, name, sizeof s_memo[mi].name);
+    s_memo[mi].depth = 0;
+    s_memo[mi].indent = (uint8_t)depth;
+    s_memo[mi].state = 1;
+    s_memo[mi].printed = 0;
+    pl = rt_strlen(path);
+    if (pl < 4 || !fbc_suffix(path, pl, ".fbc")) {
+        fbc_say_word(depth, name, path, "missing", 1);
+        s_memo[mi].printed = 1;
+        s_memo[mi].state = 3;
+        s_ext_n++;
+        return -1;
+    }
+    if (path[0] == '/') rt_strscpy(opened, path, sizeof opened);
+    else rt_snprintf(opened, sizeof opened, "/SYS/%s", path);
+    if (forth_read_bytes(opened, s_dep[depth], FBC_DEP_CAP, &n) != 0 || n == 0) {
+        fbc_say_word(depth, name, path, "missing", 1);
+        s_memo[mi].printed = 1;
+        s_memo[mi].state = 3;
+        s_ext_n++;
+        return -1;
+    }
+    rc = fbc_check_words(depth, s_dep[depth], n, name, NULL, NULL, out_d);
+    if (rc != 0) {
+        st = "user token";
+        if (rc == -2) st = "external";
+        else if (rc == -4) st = "missing";
+        else if (rc == -3) st = s_last_err[0] ? s_last_err : "rejected";
+        if (!s_memo[mi].printed) {
+            fbc_say_word(depth, name, path, st, 1);
+            s_memo[mi].printed = 1;
+            s_ext_n++;
+        }
+        s_memo[mi].state = 3;
+        return -1;
+    }
+    if (out_d && *out_d >= -32768 && *out_d <= 32767) s_memo[mi].depth = (int16_t)*out_d;
+    if (!s_memo[mi].printed) {
+        fbc_say_word(depth, name, path, "ok", 0);
+        s_memo[mi].printed = 1;
+        s_ext_n++;
+    }
+    s_memo[mi].state = 2;
+    return 0;
+}
+
+static int fbc_check_words(int depth, const uint8_t *src, size_t len,
+                           const char *want, int *words, int *fails, int32_t *out_d) {
+    FbcCur *cur;
+    int16_t *eff;
+    int ei;
+    char err[80];
+    if (depth < 0 || depth >= FBC_VDEPTH || !src) return -1;
+    cur = &s_vcur[depth];
+    eff = s_eff[depth];
+    if (fbc_open(cur, src, len) != 0) return want ? -4 : -1;
     for (ei = 0; ei < FORTH_FBC_MAX_WORDS; ei++) eff[ei] = 32767;
-    while (cur.index < cur.nwords) {
+    while (cur->index < cur->nwords) {
         char name[32];
         const uint8_t *body = NULL;
-        uint16_t blen = 0;
+        const uint8_t *rawb = NULL;
+        uint16_t comp = 0;
+        uint16_t raw = 0;
+        uint16_t rawn = 0;
         uint32_t tail = 0;
         uint16_t word_index;
-        int32_t depth = 0;
-        word_index = cur.index;
-        if (fbc_next(&cur, name, sizeof(name), &body, &blen, &tail) != 0) {
-            forth_say("forthv: truncated image", COLOR_RED);
-            return;
-        }
-        words++;
-        err[0] = '\0';
-        if (!body || forth_verify_body_env(body, blen, err, sizeof(err),
-                                           eff, cur.user_base, word_index, &depth) != 0) {
-            fails++;
-            snprintf(line, sizeof(line), "  %s  %s", name, err[0] ? err : "rejected");
-            forth_say(line, COLOR_YELLOW);
-        } else {
-            if (word_index < FORTH_FBC_MAX_WORDS && depth >= -32768 && depth <= 32767) {
-                eff[word_index] = (int16_t)depth;
+        uint16_t *toks;
+        int ntok;
+        int t;
+        ForthTokFx *fx;
+        uint16_t fx_n = 0;
+        int ext_fail = 0;
+        int32_t stack_d = 0;
+        int show;
+        word_index = cur->index;
+        toks = s_toks[depth];
+        fx = s_fx[depth];
+        if (fbc_next(cur, name, sizeof name, &body, &comp, &raw, &tail) != 0) return -5;
+        show = (want == NULL) || fbc_streq(want, name);
+        if (fbc_materialize(cur, body, comp, raw, &rawb, &rawn) != 0) return -5;
+        ntok = fbc_collect_users(rawb, rawn, toks, FBC_CALL_MAX);
+        if (ntok < 0) {
+            if (want == NULL) {
+                if (words) (*words)++;
+                if (fails) (*fails)++;
+                fbc_say_word(0, name, NULL, "truncated", 1);
+                continue;
             }
-            snprintf(line, sizeof(line), "  %s  ok", name);
-            forth_say(line, COLOR_GREEN);
+            rt_strscpy(s_last_err, "truncated", sizeof s_last_err);
+            return -3;
+        }
+        for (t = 0; t < ntok; t++) {
+            int imp;
+            char mpath[96];
+            char mname[32];
+            int32_t cd = 0;
+            if (fbc_tok_in_image(cur, toks[t])) continue;
+            imp = fbc_imp_find(cur, toks[t]);
+            if (imp < 0) continue;
+            if (fbc_atom_copy(cur, cur->imports[imp].mod_atom, mpath, sizeof mpath) != 0 ||
+                fbc_atom_copy(cur, cur->imports[imp].name_atom, mname, sizeof mname) != 0 ||
+                depth + 1 >= FBC_VDEPTH ||
+                fbc_verify_external(mpath, mname, depth + 1, &cd) != 0) {
+                ext_fail = 1;
+                continue;
+            }
+            if (fx_n < FBC_CALL_MAX && cd >= -32768 && cd <= 32767) {
+                fx[fx_n].token = toks[t];
+                fx[fx_n].depth = (int16_t)cd;
+                fx_n++;
+            }
+        }
+        if (fbc_materialize(cur, body, comp, raw, &rawb, &rawn) != 0) return -5;
+        err[0] = '\0';
+        if (want == NULL && words) (*words)++;
+        if (ext_fail) {
+            if (show) {
+                if (want == NULL) {
+                    if (fails) (*fails)++;
+                    fbc_say_word(0, name, NULL, "external", 1);
+                } else {
+                    return -2;
+                }
+            }
+            (void)tail;
+            continue;
+        }
+        if (!rawb || forth_verify_body_env(rawb, rawn, err, sizeof err,
+                                           eff, cur->user_base, word_index,
+                                           fx, fx_n, &stack_d) != 0) {
+            if (show) {
+                if (want == NULL) {
+                    if (fails) (*fails)++;
+                    fbc_say_word(0, name, NULL, err[0] ? err : "rejected", 1);
+                } else {
+                    rt_strscpy(s_last_err, err[0] ? err : "rejected", sizeof s_last_err);
+                    return -3;
+                }
+            }
+            continue;
+        }
+        if (word_index < FORTH_FBC_MAX_WORDS && stack_d >= -32768 && stack_d <= 32767) {
+            eff[word_index] = (int16_t)stack_d;
+        }
+        if (want == NULL) {
+            fbc_say_word(0, name, NULL, "ok", 0);
+        } else if (show) {
+            if (out_d) *out_d = stack_d;
+            return 0;
         }
         (void)tail;
     }
-    if (fbc_finish(&cur, NULL) != 0) {
+    if (fbc_finish(cur, NULL) != 0) return -5;
+    if (want != NULL) return -1;
+    return 0;
+}
+
+static void clu_forth_verify_file(const char *path) {
+    size_t n = 0;
+    int words = 0;
+    int fails = 0;
+    int rc;
+    char line[160];
+    if (forth_open_image(path, &n) != 0) return;
+    s_nmemo = 0;
+    s_ext_n = 0;
+    s_last_err[0] = '\0';
+    rc = fbc_check_words(0, s_forth_image, n, NULL, &words, &fails, NULL);
+    if (rc == -1) {
+        forth_say("forthv: bad FBC image", COLOR_RED);
+        return;
+    }
+    if (rc != 0) {
         forth_say("forthv: truncated image", COLOR_RED);
         return;
     }
-    snprintf(line, sizeof(line), "forthv: %d words, %d rejected", words, fails);
+    rt_snprintf(line, sizeof line, "forthv: %d words, %d external, %d rejected",
+                words, s_ext_n, fails);
     forth_say(line, fails ? COLOR_YELLOW : COLOR_GREEN);
 }
 
