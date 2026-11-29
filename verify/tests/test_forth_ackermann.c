@@ -20,6 +20,9 @@
 static int g_fail;
 static char s_emit[256];
 static size_t s_emit_n;
+static char s_table[2048];
+static size_t s_table_n;
+static int s_tee;
 
 static void expect(int cond, const char *msg) {
     if (!cond) {
@@ -34,6 +37,12 @@ static void cap_emit(char c) {
         s_emit[s_emit_n++] = c;
         s_emit[s_emit_n] = '\0';
     }
+    if (!s_tee) return;
+    if (s_table_n + 1 < sizeof s_table) {
+        s_table[s_table_n++] = c;
+        s_table[s_table_n] = '\0';
+    }
+    fputc(c, stdout);
 }
 
 static void clear_emit(void) {
@@ -188,6 +197,10 @@ static int run_case(ForthVM *vm, int m, int n) {
         snprintf(msg, sizeof msg, "A(%d,%d) calls %lld", m, n, (long long)want_c);
         expect((int64_t)vm->dstack[vm->dsp] == want_c, msg);
     }
+    if (!g_fail) {
+        printf("  A(%d,%d) = %lld  calls %lld\n",
+               m, n, (long long)want_u, (long long)want_c);
+    }
     return g_fail ? -1 : 0;
 }
 
@@ -246,12 +259,27 @@ int main(void) {
     size_t i;
 
     printf("Ackermann closure on a %u MiB POSIX heap\n", ACK_HEAP_BYTES / (1024u * 1024u));
+    printf("Forth source table (m n u calls):\n");
+    fflush(stdout);
     memset(&cfg, 0, sizeof cfg);
     if (init_big(&vm, &cfg) != 0) {
         free_cfg(&cfg);
         return 1;
     }
+    s_table_n = 0;
+    s_table[0] = '\0';
+    s_tee = 1;
     if (load_fth(&vm, "assets/forth/ackermann.fth") != 0) {
+        free_cfg(&cfg);
+        return 1;
+    }
+    s_tee = 0;
+    fflush(stdout);
+    expect(strstr(s_table, "0 0 1 1") != NULL, "Forth prints A(0,0) = 1");
+    expect(strstr(s_table, "1 1 3 4") != NULL, "Forth prints A(1,1) = 3");
+    expect(strstr(s_table, "2 2 7 27") != NULL, "Forth prints A(2,2) = 7");
+    expect(strstr(s_table, "3 4 125 10307") != NULL, "Forth prints A(3,4) = 125");
+    if (g_fail) {
         free_cfg(&cfg);
         return 1;
     }
@@ -261,8 +289,8 @@ int main(void) {
     expect(frames > FORTH_RSTACK_MAX, "A(3,6) is deeper than the default return stack");
     expect(FORTH_STACK_MAX < (2 * frames - 2), "A(3,6) data depth exceeds the default data stack");
 
+    printf("POSIX test values:\n");
     for (i = 0; i < sizeof sanity / sizeof sanity[0]; i++) {
-        printf("  A(%d,%d)\n", sanity[i][0], sanity[i][1]);
         if (run_case(&vm, sanity[i][0], sanity[i][1]) != 0) {
             free_cfg(&cfg);
             return 1;
@@ -299,9 +327,8 @@ int main(void) {
         free_cfg(&cfg);
         return 1;
     }
-    printf("  A(3,10) = %lld in %.2fs, heap %u MiB, rstack %u\n",
-           (long long)ack_u(3, 10), seconds_since(&t0),
-           ACK_HEAP_BYTES / (1024u * 1024u), (unsigned)vm.rstack_cap);
+    printf("  A(3,10) finished in %.2fs, heap %u MiB, rstack %u\n",
+           seconds_since(&t0), ACK_HEAP_BYTES / (1024u * 1024u), (unsigned)vm.rstack_cap);
 
     free_cfg(&cfg);
     if (g_fail) return 1;

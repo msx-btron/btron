@@ -44,6 +44,7 @@ FILE "Heart_Sutra_Tibetan.txt"   TXT   assets/texts/Heart_Sutra_Tibetan.txt
 FILE "sample.ps"                 TXT   doc/ps/sample.ps
 
 # Native Forth Demos & Scripts
+FILE "ackermann.fth"             TXT   assets/forth/ackermann.fth
 FILE "mandelbrot.fth"            TXT   assets/forth/mandelbrot.fth
 FILE "mars.fth"                  TXT   assets/forth/mars.fth
 FILE "mars_height.bin"           BIN   assets/forth/mars_height.bin
