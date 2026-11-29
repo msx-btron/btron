@@ -35,23 +35,29 @@
       <div class="nav-heading">Overview</div>
       <a href="index.html" class="nav-link">B-Media Home</a>
 
-      <div class="nav-heading">Part 1: Subsystem Map</div>
+      <div class="nav-heading">Part 1: Foundations</div>
       <div class="nav-sublinks">
-        <a href="#subfolders" class="nav-sublink">1. Subfolder &amp; Export Table</a>
-        <a href="#dispatch" class="nav-sublink">2. Dispatch &amp; EGL-lite Bridge</a>
-        <a href="#offload-matrix" class="nav-sublink">3. Target Offload Matrix</a>
+        <a href="#foundations" class="nav-sublink">1. Pipeline Theory (Stages 1–7)</a>
+        <a href="#practices" class="nav-sublink">2. Best Practices &amp; Limits</a>
       </div>
 
-      <div class="nav-heading">Part 2: Native Targets</div>
+      <div class="nav-heading">Part 2: Subsystem Map</div>
       <div class="nav-sublinks">
-        <a href="#pi400" class="nav-sublink">4. Pi 400 (BCM2711 V3D 4.2)</a>
-        <a href="#ps2" class="nav-sublink">5. PlayStation 2 (EE/VU/GS)</a>
-        <a href="#picocalc" class="nav-sublink">6. PicoCalc (RP2xxx Core1/DMA)</a>
+        <a href="#subfolders" class="nav-sublink">3. Subfolder &amp; Export Table</a>
+        <a href="#dispatch" class="nav-sublink">4. Dispatch &amp; EGL-lite Bridge</a>
+        <a href="#offload-matrix" class="nav-sublink">5. Target Offload Matrix</a>
       </div>
 
-      <div class="nav-heading">Part 3: Reference</div>
+      <div class="nav-heading">Part 3: Native Targets</div>
       <div class="nav-sublinks">
-        <a href="#credits" class="nav-sublink">7. Credits</a>
+        <a href="#pi400" class="nav-sublink">6. Pi 400 (BCM2711 V3D 4.2)</a>
+        <a href="#ps2" class="nav-sublink">7. PlayStation 2 (EE/VU/GS)</a>
+        <a href="#picocalc" class="nav-sublink">8. PicoCalc (RP2xxx Core1/DMA)</a>
+      </div>
+
+      <div class="nav-heading">Part 4: Reference</div>
+      <div class="nav-sublinks">
+        <a href="#credits" class="nav-sublink">9. Credits</a>
       </div>
 
       <div class="nav-heading">B-Media Pages</div>
@@ -81,8 +87,161 @@
       Every backend under <code>src/desktop/graphics/</code> binds to a fixed static memory budget (<code>.btron.nocache</code> pools on BCM2711, 4 MiB eDRAM + 512-entry GIF ring on PS2, 7.5 KiB band bins + 3 KiB SPSC span ring on RP2040/RP2350). Applications talk either through the 33-method <code>gl_ops_t</code> vector table (<code>gles/gl_dispatch.h</code>) or directly to a target's retained geometry fast-path (<code>eegs_geom.h</code>, <code>picogl.h</code>).
     </div>
 
-    <!-- Section 1: Subfolder & Export Summary Table -->
-    <h2 id="subfolders">1. Subfolder Coverage &amp; Exported API Map</h2>
+    <!-- Section 1: Academic Introduction -->
+    <h2 id="foundations">1. Theoretical Foundations: From Projective Geometry to Silicon</h2>
+    <p>
+      Real-time 3D rasterization solves a single mathematical problem under a hard frame deadline: given a set of triangles defined in 3D object space <b>R</b><sup>3</sup>, determine which surface is visible at every discrete pixel center (<i>x</i> + 0.5, <i>y</i> + 0.5) on a 2D display and evaluate its shaded color. Classical graphics architecture decomposes this problem into a seven-stage dataflow pipeline—five mathematical stages followed by two systems-engineering layers that govern how work crosses hardware boundaries:
+    </p>
+
+    <pre><code>Object Space (x,y,z,1)
+   │  [1] MVP Transform &amp; Lighting   ──► Clip Space (xc, yc, zc, wc) + Vertex Color
+   ▼
+   │  [2] Clipping &amp; Assembly        ──► Frustum-clipped triangles, NDC (-1..+1), Device (x,y)
+   ▼
+   │  [3] Rasterization &amp; Span Fill  ──► Discrete pixel fragments / horizontal spans
+   ▼
+   │  [4] Shading &amp; Texture          ──► Interpolated RGB / texel sample + alpha blend
+   ▼
+   │  [5] Depth Test                 ──► Visibility resolution (Z-buffer / 1/w / coverage mask)
+   ▼
+═══════════════════════════════════════════════════════════════════════════════
+   │  [6] Offload Interface          ──► MMIO CLE / DMAC GIF ring / Dual-Core SPSC + DMA
+   │  [7] Static Memory Capacity     ──► Bounded tile, vertex, texture &amp; ring pools (JPL Rule 3)</code></pre>
+
+    <h3>1.1 MVP Transform &amp; Lighting</h3>
+    <p>
+      Vertices enter in homogeneous projective coordinates <b>v</b> = (<i>x</i>, <i>y</i>, <i>z</i>, 1)<sup>T</sup> &isin; <b>P</b><sup>3</sup> so that affine translations, rotations, scales, and perspective projection all compose into a single 4&times;4 matrix product:
+    </p>
+    <p>
+      <code><b>v</b><sub>clip</sub> = <b>P</b> &middot; <b>V</b> &middot; <b>M</b> &middot; <b>v</b><sub>obj</sub></code>
+    </p>
+    <p>
+      where <b>M</b> maps object to world space, <b>V</b> maps world to eye (camera) space, and <b>P</b> encodes the perspective frustum (<code>glFrustum</code>) or orthographic box (<code>glOrtho</code>). Surface normals transform by the inverse-transpose upper 3&times;3 of the modelview matrix, <code><b>n</b><sub>eye</sub> = normalize((<b>MV</b><sup>&minus;1</sup>)<sup>T</sup> <b>n</b><sub>obj</sub>)</code>, preserving perpendicularity under non-uniform scale. Fixed-function illumination evaluates Lambertian diffuse response <code>max(0, <b>n</b> &middot; <b>l</b>)</code> plus ambient/material terms per vertex.
+    </p>
+    <p>
+      <em>Hardware implication:</em> This stage is pure 4-wide dot-product arithmetic. It maps naturally onto vector coprocessors (PS2 VU0/VU1 128-bit SIMD) or Q12 fixed-point integer math on FPU-less microcontrollers (RP2040 Cortex-M0+).
+    </p>
+
+    <h3>1.2 Clipping &amp; Primitive Assembly</h3>
+    <p>
+      Before dividing by <i>w<sub>c</sub></i> to obtain Normalized Device Coordinates (NDC), primitives must be clipped against the six homogeneous frustum planes:
+    </p>
+    <p>
+      <code>&minus;<i>w<sub>c</sub></i> &le; <i>x<sub>c</sub></i> &le; +<i>w<sub>c</sub></i>, &nbsp; &minus;<i>w<sub>c</sub></i> &le; <i>y<sub>c</sub></i> &le; +<i>w<sub>c</sub></i>, &nbsp; &minus;<i>w<sub>c</sub></i> &le; <i>z<sub>c</sub></i> &le; +<i>w<sub>c</sub></i></code>
+    </p>
+    <p>
+      Clipping in homogeneous space prior to division prevents division-by-zero and sign-inversion artifacts when a polygon straddles the eye plane (<i>w<sub>c</sub></i> &le; 0). Sutherland–Hodgman clipping against a plane produces at most one additional vertex per plane, hence the bounded scratch arrays (<code>EEGS_GEOM_CLIP_MAX = 40</code>, <code>PICOGL_VERTS = 40</code>). After perspective divide (<code>1/w<sub>c</sub></code>) and viewport scaling, signed screen-space triangle area determines winding for backface culling. Where hardware enforces a finite fixed-point guard-band (e.g., PS2 GS 12.4 coordinates in [&minus;2048, +2047]), out-of-range vertices must still be clipped geometrically even when a hardware <code>SCISSOR</code> rectangle handles screen edges.
+    </p>
+
+    <h3>1.3 Rasterization &amp; Span Fill</h3>
+    <p>
+      Rasterization converts continuous 2D triangle vertices into discrete pixel coverage. Two classical families are used in B-System:
+    </p>
+    <ul>
+      <li><strong>Immediate-Mode Scanline / Edge-Function Fill:</strong> Walks each scanline intersecting a triangle, stepping left/right edge <i>x</i>-intercepts incrementally and filling horizontal spans. A strict top-left fill convention ensures shared edges between adjacent triangles are rasterized once without cracks or double-blending; on low-precision integer projections, <code>PICOGL_SEAL</code> widens world spans by one pixel to close rounding cracks.</li>
+      <li><strong>Tile-Based / Band-Binned Deferred Rendering (TBDR):</strong> Instead of streaming random pixel writes to slow main DRAM, the viewport is partitioned into fixed tiles (64&times;64 on V3D 4.2) or horizontal bands (320&times;16 on PicoCalc). Geometry is first <em>binned</em> into per-tile lists; each tile is then rasterized entirely inside fast on-chip SRAM/cache and written out once linearly.</li>
+    </ul>
+
+    <h3>1.4 Shading &amp; Texture Mapping</h3>
+    <p>
+      Linearly interpolating attributes across screen space is exact only for orthographic projection or quantities divided by <i>w<sub>c</sub></i>. Under perspective projection, <code>1/w<sub>c</sub></code>, <code>s/w<sub>c</sub></code>, and <code>t/w<sub>c</sub></code> are affine in screen coordinates, whereas raw (<i>s</i>, <i>t</i>) warps along deep polygons. Gouraud shading interpolates vertex RGB linearly (PS2 GS <code>IIP</code>); fragment shaders (V3D 4.2 QPUs) evaluate lighting and texture modulation per pixel. For power-of-two (POT) padded hardware texture atlases, UV coordinates must map to texel centers of the <em>uploaded</em> extent—<code>uv &middot; (px &minus; 1) + 0.5</code> (<code>eegs_geom_uv_to_st</code>)—so bilinear filtering never bleeds into uninitialized padding texels.
+    </p>
+
+    <h3>1.5 Depth Test (Visibility Determination)</h3>
+    <p>
+      Because perspective projection maps eye-space depth <i>z<sub>e</sub></i> nonlinearly into NDC <i>z<sub>ndc</sub></i> &prop; <code>1/z<sub>e</sub></code>, depth precision concentrates near the near plane <i>z<sub>near</sub></i> (choosing <i>z<sub>near</sub></i> too small starves far-plane precision and causes Z-fighting). Hardware targets resolve visibility via three distinct mechanisms:
+    </p>
+    <ul>
+      <li><strong>On-Chip Tile Z-Buffer (Pi 400 V3D 4.2):</strong> Resolved per 64&times;64 tile inside tile memory with zero DRAM depth traffic when discarded at tile end.</li>
+      <li><strong>High-Bandwidth eDRAM Z-Buffer (PS2 GS):</strong> Dedicated 8 KiB-aligned Z-pages inside 4 MiB eDRAM, dynamically enabled per frame only when geometry requests it (<code>eegs_depth_test_active()</code>).</li>
+      <li><strong>Band-Local <code>1/w</code> &amp; Coverage Bitmask (PicoCalc):</strong> Either a single-band 320&times;16 <code>int32_t</code> Q10 <code>iz</code> buffer (20 KiB) or front-to-back triangle sorting paired with a 320&times;16 1-bit coverage mask (<code>s_cov</code>, 640 bytes) that skips already-covered pixels with zero Z-buffer reads or writes.</li>
+    </ul>
+
+    <h3>1.6 Offload Interface (CPU &harr; Coprocessor Coupling)</h3>
+    <p>
+      Offloading rasterization fails if the CPU stalls waiting for the video processor to finish every draw call. Every native B-System backend decouples producer and consumer through an explicit asynchronous transport:
+    </p>
+    <ul>
+      <li><strong>MMIO Control Lists (Pi 400):</strong> CPU writes command streams into <code>.btron.nocache</code> memory, issues <code>dmb sy</code>, and rings hardware doorbells (<code>V3D_CLE_CT1EA</code> / <code>V3D_CLE_CT0EA</code>).</li>
+      <li><strong>DMA Descriptor Ring (PS2):</strong> CPU appends 128-bit quadword GIF packets into a 512-entry SPSC ring (<code>ps2_gif_post</code>) feeding DMAC Channel 2 asynchronously, synchronizing only at frame presentation (<code>ps2_gif_reap</code>).</li>
+      <li><strong>Lock-Free Inter-Core Ring + Peripheral DMA (PicoCalc):</strong> Core 0 publishes 24-byte triangles into a 128-slot Nexus SPSC ring (<code>dmb sy</code> + <code>sev</code>/<code>wfe</code>) consumed by IRQ-masked Core 1, while DMA Channel 0 simultaneously bursts the previous completed band over SPI1.</li>
+    </ul>
+
+    <h3>1.7 Static Memory Capacity Limitations</h3>
+    <p>
+      Embedded and bare-metal systems cannot tolerate heap fragmentation or unbounded dynamic growth inside a 60 Hz frame loop. Every stage therefore operates inside compile-time static pools: if a scene exceeds a backend's vertex buffer, chain table, texture pool, or band bin capacity, the excess is explicitly counted in telemetry (<code>eegs_chain_dropped</code>, <code>picogl_drop</code>, <code>ps2_gif_stats_t.refused</code>) rather than corrupting memory.
+    </p>
+
+    <!-- Section 2: Best Practices & Backend Limitations -->
+    <h2 id="practices">2. Backend Best Practices &amp; Hard Limitations</h2>
+    <p>
+      To write 3D applications that run at full frame rate across Pi 400, PlayStation 2, and PicoCalc without hitting silent fallbacks or pool overflows, follow these architectural rules:
+    </p>
+
+    <table class="api-table">
+      <thead>
+        <tr>
+          <th>Backend</th>
+          <th>Best Practices (Fast Paths)</th>
+          <th>Hard Limitations &amp; Pitfalls to Avoid</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Pi 400 (<code>v3d/</code>)</strong><br>BCM2711 V3D 4.2</td>
+          <td>
+            &bull; Batch triangles into large contiguous <code>glBegin(GL_TRIANGLES)</code> / display-list submissions to amortize CLE Thread 1/0 kick overhead.<br>
+            &bull; Keep textures &le; 64 active IDs and total uploaded footprint within 256 KiB (<code>V3D_TEX_CACHE_SIZE</code>).<br>
+            &bull; Use the 3 built-in QPU shaders (flat/smooth color, texture modulate, directional lighting) without custom shader state churn.
+          </td>
+          <td>
+            &bull; <strong>64 KiB vertex stream</strong> (<code>V3D_VERTEX_BUF_SIZE</code> &asymp; 1,024 <code>v3d_vertex_t</code> per flush) and <strong>256 KiB PTB</strong> tile bin pool.<br>
+            &bull; All GPU buffers must reside in <code>.btron.nocache</code>; passing cached heap pointers to <code>v3d_set_render_target</code> causes stale DMA reads.<br>
+            &bull; Unavailable in QEMU (auto-falls back to TinyGL via <code>v3d_is_available()</code>).
+          </td>
+        </tr>
+        <tr>
+          <td><strong>PlayStation 2 (<code>eegs/</code>)</strong><br>EE / VU0 / VU1 / GS</td>
+          <td>
+            &bull; Bypass TinyGL immediate mode for high-poly scenes: call <code>eegs_geom_world_tris()</code> (VU0 batch MVP), <code>eegs_geom_grid_px()</code>, or <code>eegs_geom_tex_quads_px()</code>.<br>
+            &bull; Group primitives by identical <code>PRIM</code> state and texture to stay well below <code>EEGS_CHAIN_MAX = 40</code> chains/frame.<br>
+            &bull; Always convert 0..1 UVs through <code>eegs_geom_uv_to_st(uv, px)</code> and keep <code>z_near</code> reasonable to preserve GS ZBUF precision.
+          </td>
+          <td>
+            &bull; <strong>4 MiB total eDRAM</strong> shared by 2&times; 832&times;600 display pages (~2 MiB in 16-bit, ~4 MiB in 32-bit), ZBUF, and 16 KiB-aligned textures.<br>
+            &bull; <strong>12.4 fixed-point GS coordinates</strong> (<code>&minus;2048..+2047</code>): unclipped giant triangles wrap or get rejected (<code>TGL_GRID_REFUSE_RANGE</code>).<br>
+            &bull; <code>EEGS_CHAIN_MAX = 40</code> chains and <code>PS2_GIF_RING_CAP = 512</code> descriptors; excess chains drop (check <code>eegs_chain_dropped()</code>).
+          </td>
+        </tr>
+        <tr>
+          <td><strong>PicoCalc (<code>picogl/</code>)</strong><br>RP2040 / RP2350</td>
+          <td>
+            &bull; Use <code>picogl_capture()</code> + front-to-back sort + <code>picogl_set_cover(1)</code> + <code>picogl_paint_band_split()</code> for indoor scenes (Quake) to skip Z-buffer writes and split work 50/50 across Core 0 &amp; Core 1.<br>
+            &bull; Supply persistent edge-resume arrays (<code>picogl_set_edge_resume</code> / <code>picogl_set_edge_step</code>) so multi-band triangles divide once instead of per band.<br>
+            &bull; Register a lightweight CPU slice with <code>st7365p_set_wait_slice()</code> to harvest SPI1 DMA wait cycles.
+          </td>
+          <td>
+            &bull; <strong>Strict SRAM ceiling</strong> on RP2040 (264 KiB total): uncaptured band bins hold at most <strong>16 triangles per 16-px band</strong> (<code>PICOGL_BAND_CAP = 16</code>); overflow increments <code>picogl_drop()</code>.<br>
+            &bull; No per-pixel perspective texture mapping or Gouraud shading—flat RGB565, single-texel, and additive lift (<code>PICOGL_LIFT</code>) only.<br>
+            &bull; Core 1 runs with <code>cpsid i</code> and must never touch SPI1, DMA, or the RP2040 SIO hardware divider.
+          </td>
+        </tr>
+        <tr>
+          <td><strong>Software / Host (<code>tinygl/</code>, <code>virgl/</code>)</strong></td>
+          <td>
+            &bull; Keep <code>gl_fill_stats()</code> under watch: split frame cost into <em>per-triangle</em> (<code>verts</code>, <code>tris</code>) vs. <em>per-pixel</em> (<code>covered</code>, <code>scanlines</code>, <code>fill_us</code>).<br>
+            &bull; Use display lists (<code>glNewList</code>/<code>glCallList</code>) for static meshes to skip per-frame vertex submission.
+          </td>
+          <td>
+            &bull; CPU fill-rate bound: overdraw on full-screen blended quads dominates frame time (<code>covered / scanlines</code> near viewport width).<br>
+            &bull; TinyGL ZBuffer uses 16-bit depth (<code>ZB_Z_BITS = 16</code>); narrow <code>z_near..z_far</code> ratio is essential to avoid Z-fighting.
+          </td>
+        </tr>
+      </tbody>
+    </table>
+
+    <!-- Section 3: Subfolder & Export Summary Table -->
+    <h2 id="subfolders">3. Subfolder Coverage &amp; Exported API Map</h2>
     <p>
       The 3D subsystem lives in <code>src/desktop/graphics/</code> with public GL constants in <code>include/graphics/gl.h</code>. Each subfolder owns one distinct layer or backend:
     </p>
@@ -154,8 +313,8 @@
       </tbody>
     </table>
 
-    <!-- Section 2: Dispatch & EGL-lite Bridge -->
-    <h2 id="dispatch">2. Dispatch Architecture &amp; EGL-lite Surface Bridge</h2>
+    <!-- Section 4: Dispatch & EGL-lite Bridge -->
+    <h2 id="dispatch">4. Dispatch Architecture &amp; EGL-lite Surface Bridge</h2>
     <p>
       <code>gles/gl_dispatch.h</code> defines the <code>GL_BACKEND</code> enum (<code>GL_BACKEND_TINYGL=0</code>, <code>VIRGL=1</code>, <code>I915=2</code>, <code>EEGS=3</code>, <code>V3D=4</code>, <code>PICOGL=5</code>) and the 33-pointer <code>gl_ops_t</code> table. Calling <code>gl_init(backend, w, h, pixel_buf)</code> installs <code>g_gl</code>; <code>gl_active_backend()</code> reports what actually bound (for example, <code>GL_BACKEND_V3D</code> falls back to TinyGL if hardware V3D probing fails in QEMU).
     </p>
@@ -178,8 +337,8 @@
       On PlayStation 2, <code>gl_tinygl_pipeline()</code> returns <code>1</code> for both <code>GL_BACKEND_TINYGL</code> and <code>GL_BACKEND_EEGS</code> because immediate-mode GL callers still use TinyGL's matrix stack, lighting, and 6-plane clipper before handing finished triangles to <code>eegs_triangle()</code>; native apps (Quake, XMB, Lil Cu 64) bypass TinyGL completely and call <code>eegs_geom_*()</code> directly.
     </p>
 
-    <!-- Section 3: Native Hardware Offload Matrix -->
-    <h2 id="offload-matrix">3. Native Target Hardware Offload Matrix</h2>
+    <!-- Section 5: Native Hardware Offload Matrix -->
+    <h2 id="offload-matrix">5. Native Target Hardware Offload Matrix</h2>
     <p>
       Each production hardware target splits the 3D pipeline along its strongest silicon boundary—never forcing a bus or coprocessor to do work that stalls it:
     </p>
@@ -239,14 +398,14 @@
       </tbody>
     </table>
 
-    <!-- Section 4: Raspberry Pi 400 -->
-    <h2 id="pi400">4. Target 1: Raspberry Pi 400 (BCM2711 · VideoCore VI V3D 4.2)</h2>
+    <!-- Section 6: Raspberry Pi 400 -->
+    <h2 id="pi400">6. Target 1: Raspberry Pi 400 (BCM2711 · VideoCore VI V3D 4.2)</h2>
     <div class="callout callout-success">
       <div class="callout-title">Native Backend: <code>src/desktop/graphics/v3d/backend_v3d.c</code> + <code>src/drivers/broadcom/v3d_{init,cl,qpu}.c</code></div>
       Silicon: Broadcom BCM2711 VideoCore VI (V3D 4.2) &nbsp;·&nbsp; MMIO: <code>0xFEC00000</code> (VC Bus <code>0x7EC00000</code>) &nbsp;·&nbsp; Clock: 800 MHz via Property Mailbox Ch 8
     </div>
 
-    <h3>4.1 Offload Split &amp; Hardware Interface</h3>
+    <h3>6.1 Offload Split &amp; Hardware Interface</h3>
     <p>
       <code>v3d_init()</code> powers on the V3D domain and sets the 800 MHz clock through the VideoCore Property Mailbox (<code>g_mmio_base + 0xB880</code>, channel 8), then probes <code>V3D_IDENT0..3</code> (<code>0x0000..0x000C</code>) to confirm V3D 4.2 technology and QPU slice count. If hardware is absent (e.g., QEMU), <code>v3d_is_available()</code> returns <code>false</code> and <code>gl_init()</code> cleanly falls back to TinyGL.
     </p>
@@ -259,14 +418,14 @@
       <li><strong>CLE Thread 0 — Tile Rendering &amp; QPU Shading:</strong> Builds <code>s_v3d_cl_render[64 KiB]</code> targeting <code>s_render_target_phys</code> (bound via <code>v3d_set_render_target()</code>), executes per-tile sublists on the QPU array using <code>s_v3d_shader_records[]</code> and <code>s_v3d_tex_pool[256 KiB]</code> (up to 64 textures), and triggers execution via <code>V3D_CLE_CT0EA</code> (<code>0x00104</code>).</li>
     </ul>
 
-    <!-- Section 5: PlayStation 2 -->
-    <h2 id="ps2">5. Target 2: Sony PlayStation 2 (EE R5900 · VU0/VU1 · DMAC GIF · GS)</h2>
+    <!-- Section 7: PlayStation 2 -->
+    <h2 id="ps2">7. Target 2: Sony PlayStation 2 (EE R5900 · VU0/VU1 · DMAC GIF · GS)</h2>
     <div class="callout callout-success">
       <div class="callout-title">Native Backend: <code>src/desktop/graphics/eegs/</code> + <code>src/drivers/playstation2/ps2_{vu0_kernel,vu1_geom,gif_ring,gs_*}.c</code></div>
       Silicon: Emotion Engine (294 MHz MIPS R5900 + VU0 + VU1) &rarr; DMAC Ch2 GIF &rarr; Graphics Synthesizer (4 MiB eDRAM @ 48 GB/s)
     </div>
 
-    <h3>5.1 Offload Split &amp; Hardware Interface</h3>
+    <h3>7.1 Offload Split &amp; Hardware Interface</h3>
     <p>
       The PS2 backend exposes two entry paths into the same Graphics Synthesizer packet pipeline:
     </p>
@@ -278,14 +437,14 @@
       <li><strong>GScube Multi-Node Scaling (<code>gscube_nexus.c</code>):</strong> Extends the same pipeline to <code>N=1..16</code> paired EE+GS nodes by broadcasting 16-byte-aligned <code>gscube_uniform_payload_t</code> over SIF, partitioning screen tiles per node (<code>gscube_compute_tile_partition</code>), and stitching sub-tiles via GIF <code>Local&rarr;Local</code> BITBLT packets (<code>gscube_build_composite_packet</code>).</li>
     </ul>
 
-    <!-- Section 6: PicoCalc -->
-    <h2 id="picocalc">6. Target 3: PicoCalc (RP2040 / RP2350 Dual-Core + DMA + ST7365P)</h2>
+    <!-- Section 8: PicoCalc -->
+    <h2 id="picocalc">8. Target 3: PicoCalc (RP2040 / RP2350 Dual-Core + DMA + ST7365P)</h2>
     <div class="callout callout-success">
       <div class="callout-title">Native Backend: <code>src/desktop/graphics/picogl/</code> + <code>src/drivers/pico/{pico_core1,st7365p_spi}.c</code></div>
       Silicon: Dual Cortex-M0+ (RP2040, 264 KiB SRAM) / Cortex-M33 (RP2350, 520 KiB SRAM) &rarr; DMA Ch0 &rarr; SPI1 @ 25 MHz &rarr; ST7365P 320&times;320 IPS
     </div>
 
-    <h3>6.1 Offload Split &amp; Hardware Interface</h3>
+    <h3>8.1 Offload Split &amp; Hardware Interface</h3>
     <p>
       A full 320&times;320&times;16-bit framebuffer (200 KiB) plus 32-bit Z-buffer (400 KiB) cannot fit in RP2040's 264 KiB SRAM. PicoGL eliminates the full-screen framebuffer entirely by partitioning the screen into <strong>20 horizontal bands of 16 rows</strong> (<code>PICOGL_BAND_H=16</code>, <code>PICOGL_BANDS=20</code>) and overlapping three hardware engines simultaneously:
     </p>
@@ -301,8 +460,8 @@
       <li><strong>DMA Channel 0 &rarr; SPI1 &rarr; ST7365P (<code>st7365p_spi.c</code>):</strong> Streams each completed 320&times;16 big-endian RGB565 band (10 KiB) over SPI1 at 25 MHz (<code>COLMOD=0x55</code>, <code>MADCTL=0x48</code>) while Core 0 and Core 1 rasterize the next ping-pong band. While <code>DMA_CH0_CTRL_TRIG</code> busy bit is set (bit 24 on RP2040, bit 26 on RP2350), <code>st7365p_dma_wait()</code> yields CPU cycles to a registered work slice (<code>st7365p_set_wait_slice</code>) instead of spinning idle.</li>
     </ul>
 
-    <!-- Section 7: Credits -->
-    <h2 id="credits">7. Credits &amp; Acknowledgements</h2>
+    <!-- Section 9: Credits -->
+    <h2 id="credits">9. Credits &amp; Acknowledgements</h2>
     <div class="feature-box" style="border-left-color: #008080;">
       <ul>
         <li><strong>Fabrice Bellard &amp; C-Chads Community:</strong> Creators and modernizers of TinyGL, providing the freestanding C99 fixed-function GL pipeline and ZBuffer rasterizer.</li>
