@@ -129,9 +129,9 @@
             </li>
             <li><a href="#native-targets">4. Native Video Processors</a>
               <ul>
-                <li><a href="#pi400">4.1 Raspberry Pi 400 (BCM2711 · VideoCore VI V3D 4.2)</a></li>
-                <li><a href="#ps2">4.2 Sony PlayStation 2 (EE R5900 · VU0/VU1 · DMAC GIF · GS)</a></li>
-                <li><a href="#picocalc">4.3 PicoCalc (RP2040 / RP2350 Dual-Core + DMA + ST7365P)</a></li>
+                <li><a href="#pi400">4.1 Raspberry Pi 400 (BCM2711 · VideoCore VI V3D)</a></li>
+                <li><a href="#ps2">4.2 Sony PlayStation 2 (R5900 · DMAC GIF · GS)</a></li>
+                <li><a href="#picocalc">4.3 PicoCalc (RP2040 · DMA · ST7365P)</a></li>
               </ul>
             </li>
           </ul>
@@ -359,13 +359,13 @@
       <div class="math-eq">
         <span class="math-lhs"><code>glRotatef</code>(<i>&theta;</i>, <b>u</b>) =</span>
         <table class="math-mat">
-          <tr><td><i>u<sub>x</sub></i>²(1&minus;<i>c</i>)+<i>c</i></td><td><i>u<sub>x</sub>u<sub>y</sub></i>(1&minus;<i>c</i>)&minus;<i>u<sub>z</sub>s</i></td><td><i>u<sub>x</sub>u<sub>z</sub></i>(1&minus;<i>c</i>)+<i>u<sub>y</sub>s</i></td><td>0</td></tr>
-          <tr><td><i>u<sub>y</sub>u<sub>x</sub></i>(1&minus;<i>c</i>)+<i>u<sub>z</sub>s</i></td><td><i>u<sub>y</sub></i>²(1&minus;<i>c</i>)+<i>c</i></td><td><i>u<sub>y</sub>u<sub>z</sub></i>(1&minus;<i>c</i>)&minus;<i>u<sub>x</sub>s</i></td><td>0</td></tr>
-          <tr><td><i>u<sub>z</sub>u<sub>x</sub></i>(1&minus;<i>c</i>)&minus;<i>u<sub>y</sub>s</i></td><td><i>u<sub>z</sub>u<sub>y</sub></i>(1&minus;<i>c</i>)+<i>u<sub>x</sub>s</i></td><td><i>u<sub>z</sub></i>²(1&minus;<i>c</i>)+<i>c</i></td><td>0</td></tr>
+          <tr><td><i>tx</i>²+<i>c</i></td><td><i>txy</i>&minus;<i>sz</i></td><td><i>txz</i>+<i>sy</i></td><td>0</td></tr>
+          <tr><td><i>txy</i>+<i>sz</i></td><td><i>ty</i>²+<i>c</i></td><td><i>tyz</i>&minus;<i>sx</i></td><td>0</td></tr>
+          <tr><td><i>txz</i>&minus;<i>sy</i></td><td><i>tyz</i>+<i>sx</i></td><td><i>tz</i>²+<i>c</i></td><td>0</td></tr>
           <tr><td>0</td><td>0</td><td>0</td><td>1</td></tr>
         </table>
-        <span class="math-lhs">&nbsp;(‖<b>u</b>‖ = 1, <i>c</i> = cos <i>&theta;</i>, <i>s</i> = sin <i>&theta;</i>)</span>
       </div>
+      <div class="math-note">where unit axis <b>u</b> = {<i>x</i>, <i>y</i>, <i>z</i>} (‖<b>u</b>‖ = 1), <i>c</i> = cos <i>&theta;</i>, <i>s</i> = sin <i>&theta;</i>, <i>t</i> = 1 &minus; <i>c</i>.</div>
     </div>
 
     <div class="math-row">
@@ -745,45 +745,45 @@
       <tbody>
         <tr>
           <td><strong>MVP Transform &amp; Lighting</strong></td>
-          <td><strong>CPU (Cortex-A72):</strong> 4&times;4 matrix stack &amp; <code>v3d_vertex_t</code> (64 B) packing in <code>backend_v3d.c</code>.</td>
-          <td><strong>VU0 (COP2) / VU1:</strong> <code>ps2_vu0_transform_batch</code> (4-wide SIMD) &amp; VU1 microcode (<code>VU1GeomPipe</code>) for MVP + directional light.</td>
-          <td><strong>Core 0 (M0+/M33):</strong> Q12 fixed-point camera matrix, integer clip &amp; <code>iz = 1024 / w</code> perspective divide.</td>
+          <td data-label="Pi 400"><strong>CPU (Cortex-A72):</strong> 4&times;4 matrix stack &amp; <code>v3d_vertex_t</code> (64 B) packing in <code>backend_v3d.c</code>.</td>
+          <td data-label="PlayStation 2"><strong>VU0 (COP2) / VU1:</strong> <code>ps2_vu0_transform_batch</code> (4-wide SIMD) &amp; VU1 microcode (<code>VU1GeomPipe</code>) for MVP + directional light.</td>
+          <td data-label="PicoCalc"><strong>Core 0 (M0+/M33):</strong> Q12 fixed-point camera matrix, integer clip &amp; <code>iz = 1024 / w</code> perspective divide.</td>
         </tr>
         <tr>
           <td><strong>Clipping &amp; Assembly</strong></td>
-          <td><strong>CPU + V3D Binner:</strong> CPU decomposes quads/strips into triangles; V3D CLE Thread 1 clips to tile window.</td>
-          <td><strong>EE CPU:</strong> 6-plane homogeneous clip (<code>eegs_clip_poly</code>, max 40 verts) + 12.4 GS <code>XYZ2</code> map; GS hardware <code>SCISSOR</code> clips screen edges.</td>
-          <td><strong>Core 0:</strong> Near-plane clip + viewport map into 24-byte <code>picogl_tri_t</code>; binned into 20 horizontal 16-px bands.</td>
+          <td data-label="Pi 400"><strong>CPU + V3D Binner:</strong> CPU decomposes quads/strips into triangles; V3D CLE Thread 1 clips to tile window.</td>
+          <td data-label="PlayStation 2"><strong>EE CPU:</strong> 6-plane homogeneous clip (<code>eegs_clip_poly</code>, max 40 verts) + 12.4 GS <code>XYZ2</code> map; GS hardware <code>SCISSOR</code> clips screen edges.</td>
+          <td data-label="PicoCalc"><strong>Core 0:</strong> Near-plane clip + viewport map into 24-byte <code>picogl_tri_t</code>; binned into 20 horizontal 16-px bands.</td>
         </tr>
         <tr>
           <td><strong>Rasterization &amp; Span Fill</strong></td>
-          <td><strong>V3D 4.2 Hardware TBDR:</strong> 64&times;64 pixel tiles binned by PTB and rasterized by CLE Thread 0 + QPU slices.</td>
-          <td><strong>Graphics Synthesizer (GS):</strong> Fixed-function rasterizer in 4 MiB eDRAM (48 GB/s internal bus); 16-pixel/clock fill.</td>
-          <td><strong>Core 0 + Core 1 Split:</strong> Integer edge stepper with per-band remainder resume; Core 1 drains SPSC ring or paints far half into <code>far_be</code>.</td>
+          <td data-label="Pi 400"><strong>V3D 4.2 Hardware TBDR:</strong> 64&times;64 pixel tiles binned by PTB and rasterized by CLE Thread 0 + QPU slices.</td>
+          <td data-label="PlayStation 2"><strong>Graphics Synthesizer (GS):</strong> Fixed-function rasterizer in 4 MiB eDRAM (48 GB/s internal bus); 16-pixel/clock fill.</td>
+          <td data-label="PicoCalc"><strong>Core 0 + Core 1 Split:</strong> Integer edge stepper with per-band remainder resume; Core 1 drains SPSC ring or paints far half into <code>far_be</code>.</td>
         </tr>
         <tr>
           <td><strong>Shading &amp; Texture</strong></td>
-          <td><strong>V3D QPU Shaders:</strong> 3 pre-assembled QPU programs (<code>BASIC_COLOR</code>, <code>TEXTURE_MODULATE</code>, <code>LIGHTING</code>); 256 KiB texture pool (64 max).</td>
-          <td><strong>GS Hardware:</strong> Gouraud (<code>IIP</code>), perspective/UV texture (<code>TME</code>, <code>TEX0</code>/<code>ST</code> in texels), dual-context alpha blend (<code>ABE</code>, <code>CTXT 0/1</code>).</td>
-          <td><strong>Core 0/1 Integer:</strong> Flat RGB565, single-texel/lifted quads (<code>PICOGL_LIFT</code>), 320&times;16 bitmask coverage (<code>s_cov</code> / <code>s_cov_far</code>).</td>
+          <td data-label="Pi 400"><strong>V3D QPU Shaders:</strong> 3 pre-assembled QPU programs (<code>BASIC_COLOR</code>, <code>TEXTURE_MODULATE</code>, <code>LIGHTING</code>); 256 KiB texture pool (64 max).</td>
+          <td data-label="PlayStation 2"><strong>GS Hardware:</strong> Gouraud (<code>IIP</code>), perspective/UV texture (<code>TME</code>, <code>TEX0</code>/<code>ST</code> in texels), dual-context alpha blend (<code>ABE</code>, <code>CTXT 0/1</code>).</td>
+          <td data-label="PicoCalc"><strong>Core 0/1 Integer:</strong> Flat RGB565, single-texel/lifted quads (<code>PICOGL_LIFT</code>), 320&times;16 bitmask coverage (<code>s_cov</code> / <code>s_cov_far</code>).</td>
         </tr>
         <tr>
           <td><strong>Depth Test</strong></td>
-          <td><strong>V3D Tile Buffer:</strong> On-chip tile Z-buffer resolved per 64&times;64 tile before store-out.</td>
-          <td><strong>GS eDRAM ZBUF:</strong> Hardware Z-buffer page (<code>ZBA</code>, 8 KiB aligned); enabled on demand via <code>eegs_depth_test_active()</code>.</td>
-          <td><strong>Per-Band <code>iz</code> / Coverage:</strong> 320&times;16 <code>int32_t</code> Q10 <code>1/w</code> buffer, or front-to-back sort + 1-bit/pixel coverage skip (zero Z writes).</td>
+          <td data-label="Pi 400"><strong>V3D Tile Buffer:</strong> On-chip tile Z-buffer resolved per 64&times;64 tile before store-out.</td>
+          <td data-label="PlayStation 2"><strong>GS eDRAM ZBUF:</strong> Hardware Z-buffer page (<code>ZBA</code>, 8 KiB aligned); enabled on demand via <code>eegs_depth_test_active()</code>.</td>
+          <td data-label="PicoCalc"><strong>Per-Band <code>iz</code> / Coverage:</strong> 320&times;16 <code>int32_t</code> Q10 <code>1/w</code> buffer, or front-to-back sort + 1-bit/pixel coverage skip (zero Z writes).</td>
         </tr>
         <tr>
           <td><strong>Offload Interface</strong></td>
-          <td><strong>MMIO CLE + Mailbox:</strong> <code>0xFEC00000</code> (<code>CT1CS/CT1EA</code> bin, <code>CT0CS/CT0EA</code> render, <code>PTB_BPCA/BPCS</code>) + <code>.btron.nocache</code> DMA buffers.</td>
-          <td><strong>DMAC Ch2 (GIF PATH3):</strong> 512-slot SPSC descriptor ring (<code>ps2_gif_post</code>/<code>drain</code>/<code>reap</code>) streaming 128-bit QW packets; VU1 via VIF1/PATH1.</td>
-          <td><strong>SIO FIFO + Nexus SPSC + DMA Ch0:</strong> 128-slot SPSC ring (<code>dmb sy</code> + <code>sev</code>/<code>wfe</code>) to Core 1; DMA Ch0 bursts 320&times;16 RGB565 bands over SPI1 @ 25 MHz.</td>
+          <td data-label="Pi 400"><strong>MMIO CLE + Mailbox:</strong> <code>0xFEC00000</code> (<code>CT1CS/CT1EA</code> bin, <code>CT0CS/CT0EA</code> render, <code>PTB_BPCA/BPCS</code>) + <code>.btron.nocache</code> DMA buffers.</td>
+          <td data-label="PlayStation 2"><strong>DMAC Ch2 (GIF PATH3):</strong> 512-slot SPSC descriptor ring (<code>ps2_gif_post</code>/<code>drain</code>/<code>reap</code>) streaming 128-bit QW packets; VU1 via VIF1/PATH1.</td>
+          <td data-label="PicoCalc"><strong>SIO FIFO + Nexus SPSC + DMA Ch0:</strong> 128-slot SPSC ring (<code>dmb sy</code> + <code>sev</code>/<code>wfe</code>) to Core 1; DMA Ch0 bursts 320&times;16 RGB565 bands over SPI1 @ 25 MHz.</td>
         </tr>
         <tr>
           <td><strong>Static Memory Capacity</strong></td>
-          <td><strong>704 KiB <code>.btron.nocache</code>:</strong> 256 KiB PTB + 64 KiB bin CL + 64 KiB render CL + 64 KiB verts + 256 KiB tex.</td>
-          <td><strong>4 MiB GS eDRAM:</strong> 2&times; 832&times;600 display pages + ZBUF + texture planes (16 KiB aligned); 40 GIF chains/frame staged in EE RAM.</td>
-          <td><strong>10.5 KiB SRAM:</strong> 7,680 B band bins (<code>20&times;16&times;24 B</code>) + 3,072 B span ring (<code>128&times;24 B</code>) + 2&times; 10 KiB ping-pong SPI strips.</td>
+          <td data-label="Pi 400"><strong>704 KiB <code>.btron.nocache</code>:</strong> 256 KiB PTB + 64 KiB bin CL + 64 KiB render CL + 64 KiB verts + 256 KiB tex.</td>
+          <td data-label="PlayStation 2"><strong>4 MiB GS eDRAM:</strong> 2&times; 832&times;600 display pages + ZBUF + texture planes (16 KiB aligned); 40 GIF chains/frame staged in EE RAM.</td>
+          <td data-label="PicoCalc"><strong>10.5 KiB SRAM:</strong> 7,680 B band bins (<code>20&times;16&times;24 B</code>) + 3,072 B span ring (<code>128&times;24 B</code>) + 2&times; 10 KiB ping-pong SPI strips.</td>
         </tr>
       </tbody>
     </table>

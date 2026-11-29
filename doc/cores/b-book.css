@@ -669,6 +669,15 @@ pre code {
   padding: 1px 3px 0;
 }
 
+.math-note {
+  width: 100%;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 12.5px;
+  font-style: italic;
+  color: var(--text-muted);
+  margin: -4px 0 0;
+}
+
 /* ── FreeBSD Handbook-Style Detailed Table of Contents ──────────────────── */
 .book-toc {
   margin: 24px 0 36px;
@@ -745,6 +754,72 @@ pre code {
 .book-toc ul ul li > a:hover {
   color: var(--accent-teal);
 }
+
+/* ── Mobile Refinements: Stacked Tables & Compact Matrices ──────────────── */
+@media (max-width: 720px) {
+  .book-toc {
+    padding: 14px 16px;
+  }
+  .book-toc-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .math-row {
+    gap: 12px 16px;
+  }
+  .math-eq {
+    flex-wrap: wrap;
+    max-width: 100%;
+    overflow-x: auto;
+    font-size: 13px;
+  }
+  .math-mat td {
+    padding: 2px 5px;
+    font-size: 12px;
+  }
+  .api-table,
+  .api-table tbody,
+  .api-table tr,
+  .api-table td {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+  }
+  .api-table thead {
+    display: none;
+  }
+  .api-table tr {
+    border-bottom: 2px solid var(--border-light);
+    background: var(--bg-card);
+  }
+  .api-table tr:last-child {
+    border-bottom: none;
+  }
+  .api-table td {
+    padding: 7px 12px;
+    border-bottom: 1px dashed var(--border-light);
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: 13px;
+  }
+  .api-table td:last-child {
+    border-bottom: none;
+  }
+  .api-table td:first-child {
+    background: #eef2f7;
+    color: #0f172a;
+    font-weight: 700;
+    white-space: normal;
+    border-bottom: 1px solid var(--border-light);
+    padding: 8px 12px;
+  }
+  .api-table td[data-label]::before {
+    content: attr(data-label) " — ";
+    font-weight: 700;
+    color: #475569;
+  }
+}
+
 
 
 
