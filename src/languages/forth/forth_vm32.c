@@ -169,7 +169,15 @@ void forth_vm_mark(const ForthVM *vm, ForthVMMark *out) {
 }
 
 void forth_vm_rewind(ForthVM *vm, const ForthVMMark *mark) {
+    forth_cell_t old_here;
     if (!vm || !mark) return;
+    /* Dropped dictionary bytes are padding for the next compile. A non-zero
+     * gap makes the FBC body scan walk off an instruction and refuse the image. */
+    old_here = vm->here;
+    if (vm->arena && mark->here >= 0 && old_here > mark->here &&
+        (size_t)old_here <= vm->arena_cap) {
+        memset(&vm->arena[mark->here], 0, (size_t)(old_here - mark->here));
+    }
     vm->latest        = mark->latest;
     vm->here          = mark->here;
     vm->user_xt_count = mark->user_xt_count;

@@ -215,6 +215,9 @@ int          forth_fbc_save(const ForthVM *vm, const ForthVMMark *since,
                             uint8_t *dst, size_t cap, size_t *out_len);
 int          forth_fbc_load(ForthVM *vm, const uint8_t *src, size_t len,
                             char *entry, size_t entry_cap);
+/* Store that image as a sibling .fbc. `image` is caller storage. 0 on success. */
+int          forth_fbc_shadow(ForthVM *vm, const ForthVMMark *since, const char *path,
+                              uint8_t *image, size_t image_cap);
 forth_cell_t forth_find_xt(ForthVM *vm, const char *name);
 int         forth_exec_xt(ForthVM *vm, forth_cell_t xt);
 void        forth_abort(ForthVM *vm, const char *msg);

@@ -448,7 +448,8 @@ int forth_eval(ForthVM *vm, const char *line) {
  * Big-endian. Magic FBC1, version, cell size, word count, entry index.
  * Each word is namelen, name, body_len, body. Absolute addresses inside
  * literals are not relocated. forth /SYS/mars.fth and assets/synth still
- * enter through forth_eval; this writer is not on those paths.
+ * enter through forth_eval. After a successful compile, forth_fbc_shadow
+ * writes the sibling .fbc onto the volume.
  */
 
 #define FORTH_FBC_MAX_WORDS 64
@@ -648,6 +649,96 @@ int forth_fbc_load(ForthVM *vm, const uint8_t *src, size_t len,
     return 0;
 }
 
+static int forth_src_ext_len(const char *path) {
+    size_t n;
+    if (!path) return 0;
+    n = strlen(path);
+    if (n > 6 && strcmp(path + n - 6, ".fcode") == 0) return 6;
+    if (n > 4 && strcmp(path + n - 4, ".fth") == 0) return 4;
+    if (n > 4 && strcmp(path + n - 4, ".bsf") == 0) return 4;
+    if (n > 4 && strcmp(path + n - 4, ".brf") == 0) return 4;
+    if (n > 4 && strcmp(path + n - 4, ".bmf") == 0) return 4;
+    if (n > 3 && strcmp(path + n - 3, ".ps") == 0) return 3;
+    return 0;
+}
+
+static int forth_fbc_sibling(const char *src, int ext_len, char *dst, size_t cap) {
+    size_t n;
+    size_t keep;
+    if (!src || !dst || cap < 6 || ext_len <= 0) return -1;
+    n = strlen(src);
+    if (n < (size_t)ext_len || n - (size_t)ext_len + 4 >= cap) return -1;
+    keep = n - (size_t)ext_len;
+    memcpy(dst, src, keep);
+    dst[keep] = '.';
+    dst[keep + 1] = 'f';
+    dst[keep + 2] = 'b';
+    dst[keep + 3] = 'c';
+    dst[keep + 4] = '\0';
+    return 0;
+}
+
+static int forth_fbc_host_write(const char *path, const uint8_t *img, size_t n) {
+    FILE *f;
+    size_t wr;
+    if (!path || path[0] == '\0' || !img || n == 0) return 0;
+    f = fopen(path, "wb");
+    if (!f) return 0;
+    wr = fwrite(img, 1, n, f);
+    if (fclose(f) != 0) return 0;
+    return wr == n;
+}
+
+/* Hosted desktop also mirrors the image next to the asset the volume was packed from.
+ * A host-relative sibling (assets/forth/mars.fbc) is written in place and left there. */
+static int forth_fbc_host_mirror(const char *sib, const uint8_t *img, size_t n) {
+#if BTRON_HOSTED
+    const char *rel;
+    char forth_rel[256];
+    char path[4][300];
+    int i;
+    if (!sib || !img || n == 0) return 0;
+    if (sib[0] != '/' && forth_fbc_host_write(sib, img, n)) return 1;
+    rel = sib;
+    if (strncmp(sib, "/SYS/", 5) == 0) rel = sib + 5;
+    else if (sib[0] == '/') rel = sib + 1;
+    if (strncmp(rel, "synth/", 6) != 0 && strchr(rel, '/') == NULL) {
+        snprintf(forth_rel, sizeof(forth_rel), "forth/%s", rel);
+        rel = forth_rel;
+    }
+    snprintf(path[0], sizeof(path[0]), "assets/%s", rel);
+    snprintf(path[1], sizeof(path[1]), "btron/assets/%s", rel);
+    snprintf(path[2], sizeof(path[2]), "../btron/assets/%s", rel);
+    snprintf(path[3], sizeof(path[3]), "../assets/%s", rel);
+    for (i = 0; i < 4; i++) {
+        if (forth_fbc_host_write(path[i], img, n)) return 1;
+    }
+    return 0;
+#else
+    (void)sib;
+    (void)img;
+    (void)n;
+    return 0;
+#endif
+}
+
+int forth_fbc_shadow(ForthVM *vm, const ForthVMMark *since, const char *path,
+                     uint8_t *image, size_t image_cap) {
+    int ext;
+    char sib[256];
+    size_t n = 0;
+    int stored;
+    int mirrored;
+    if (!vm || !since || !path || !image || image_cap < 12) return -1;
+    ext = forth_src_ext_len(path);
+    if (ext == 0) return 0;
+    if (forth_fbc_sibling(path, ext, sib, sizeof(sib)) != 0) return -1;
+    if (forth_fbc_save(vm, since, image, image_cap, &n) != 0 || n == 0) return -1;
+    stored = vfs_store_file(sib, (const char *)image, n);
+    mirrored = forth_fbc_host_mirror(sib, image, n);
+    return (stored == 0 || mirrored != 0) ? 0 : -1;
+}
+
 __attribute__((weak)) WND* opn_wnd(const char *title, H x, H y, H w, H h, UW attr) {
     (void)title; (void)x; (void)y; (void)w; (void)h; (void)attr;
     return NULL;
@@ -692,6 +783,10 @@ __attribute__((weak)) int vfs_read_file(const char *path, char *buf, size_t max_
 }
 __attribute__((weak)) int vfs_read_blob(const char *path, void *buf, size_t cap, size_t *out_bytes) {
     (void)path; (void)buf; (void)cap; (void)out_bytes;
+    return -1;
+}
+__attribute__((weak)) int vfs_store_file(const char *path, const char *buf, size_t bytes) {
+    (void)path; (void)buf; (void)bytes;
     return -1;
 }
 __attribute__((weak)) BOOL wnd_mgr_contains(const WND *wnd) {
@@ -1098,17 +1193,22 @@ static int clu_forth_include_file(ForthVM *vm, const char *path) {
     if (!vm || !path || !*path) return -1;
 
     static char s_inc_buf[65536];
+    static uint8_t s_fbc_image[65536];
     size_t got_bytes = 0;
     int read_ok = 0;
+    char used[256];
+    used[0] = '\0';
 
     /* 1. Try VFS directly or with /SYS/ prefix */
     if (vfs_read_file(path, s_inc_buf, sizeof(s_inc_buf) - 1, &got_bytes) == 0 && got_bytes > 0) {
         read_ok = 1;
+        snprintf(used, sizeof(used), "%s", path);
     } else {
-        char sys_path[128];
+        char sys_path[256];
         snprintf(sys_path, sizeof(sys_path), "/SYS/%s", path);
         if (vfs_read_file(sys_path, s_inc_buf, sizeof(s_inc_buf) - 1, &got_bytes) == 0 && got_bytes > 0) {
             read_ok = 1;
+            snprintf(used, sizeof(used), "%s", sys_path);
         }
     }
 
@@ -1137,8 +1237,15 @@ static int clu_forth_include_file(ForthVM *vm, const char *path) {
     }
 
     s_inc_buf[got_bytes] = '\0';
+    if (used[0] == '\0') {
+        if (path[0] == '/') snprintf(used, sizeof(used), "%s", path);
+        else snprintf(used, sizeof(used), "/SYS/%s", path);
+    }
 
-    /* Evaluate line by line */
+    /* Evaluate line by line. Words defined here become the sibling .fbc. */
+    ForthVMMark mark;
+    forth_vm_mark(vm, &mark);
+    vm->last_error = 0;
     char *cur = s_inc_buf;
     while (*cur && !vm->halted) {
         char *line_start = cur;
@@ -1152,6 +1259,11 @@ static int clu_forth_include_file(ForthVM *vm, const char *path) {
         }
     }
     clu_forth_flush();
+    if (vm->last_error == 0 && !vm->state) {
+        if (forth_fbc_shadow(vm, &mark, used, s_fbc_image, sizeof(s_fbc_image)) != 0 && s_clu_out) {
+            s_clu_out("forth: FBC cache was not written", COLOR_YELLOW, s_clu_ud);
+        }
+    }
     return vm->last_error;
 }
 

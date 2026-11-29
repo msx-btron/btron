@@ -845,14 +845,20 @@ static int bsf_vm_run_track_eval(fix16_t x_pos, int32_t part_idx) {
 }
 
 int bsf_compile_source(const char *src, const char *origin) {
+    ForthVMMark mark;
+    static uint8_t s_fbc_image[65536];
     if (!src) return -1;
-    (void)origin;
+    forth_vm_mark(&s_bsf_vm, &mark);
     s_bsf_vm.last_error = 0;
     if (forth_eval(&s_bsf_vm, src) != 0) return -1;
     if (s_bsf_vm.state) {
         bsf_dsp_set_error("Unterminated colon definition (missing ;)");
         s_bsf_vm.state = false;
         return -1;
+    }
+    /* Cache failure must not stop playback. The sample loop does not call this. */
+    if (origin) {
+        (void)forth_fbc_shadow(&s_bsf_vm, &mark, origin, s_fbc_image, sizeof(s_fbc_image));
     }
     return 0;
 }
@@ -1031,7 +1037,7 @@ int bsf_load_base_libraries(void) {
             bsf_dsp_set_error(err);
             return -1;
         }
-        if (bsf_compile_source(s_file_buf, k_prims[i].word) != 0) {
+        if (bsf_compile_source(s_file_buf, k_prims[i].filepath) != 0) {
             return -1;
         }
     }
@@ -1045,7 +1051,7 @@ int bsf_load_base_libraries(void) {
             bsf_dsp_set_error(err);
             return -1;
         }
-        if (bsf_compile_source(s_file_buf, k_shims[i].word) != 0) {
+        if (bsf_compile_source(s_file_buf, k_shims[i].filepath) != 0) {
             return -1;
         }
     }
@@ -1119,7 +1125,7 @@ int bsf_select_track(int track_idx, int part_idx) {
 
     bsf_vm_restore_watermark();
     s_telem.last_error[0] = '\0';
-    if (bsf_compile_source(s_file_buf, tr->title) != 0) {
+    if (bsf_compile_source(s_file_buf, tr->filepath) != 0) {
         audio_nexus_vm_unlock();
         return -1;
     }

@@ -66,7 +66,7 @@ endif
         segui-screens tbios-tools tbios-roms test-tbios \
         test-mozc test-editor test-hmi test-tad test-chat test-wylie verify test-fs test-sps test-chokanji test-quake test-replay \
         test-hull test-view test-secret test-render test-drone test-drone-all test-zexall msx-trace \
-        test-mars-capture \
+        test-mars-capture test-forth-compiler \
         run-posix run-qemu run-kernel run-yoko run-yoko4 run-sakamura run-foma run-uefi run-eufi run-uefu run-pc98 run-m68k run-ps2 run-mips debug-virtio debug-gdb clean \
         ps2-cfg ps2-dials \
         pi400 pi400-payload flash-pi400 fetch-pi400-fw \
@@ -870,7 +870,7 @@ btron_disk.img: $(DISK_IMG)
 
 # ── FS unit tests ──────────────────────────────────────────────────────
 TEST_FS_BIN = ./.build/test_fs
-$(TEST_FS_BIN): verify/tests/test_fs.c $(FS_OBJS) src/apps/clu/clu.host.o $(CLU_APPS_HOST_OBJS)
+$(TEST_FS_BIN): verify/tests/test_fs.c $(FS_OBJS) src/apps/clu/clu.host.o src/apps/clu/vfs.host.o $(CLU_APPS_HOST_OBJS)
 	$(CC) $(CFLAGS) -Isrc $^ -o $@
 
 test-fs: $(TEST_FS_BIN) btron_sys.vol
@@ -961,7 +961,16 @@ $(TEST_FBC_BIN): verify/tests/test_fbc.c $(FORTH_FBC_SRCS) src/languages/forth/f
 test-fbc: $(TEST_FBC_BIN)
 	./$(TEST_FBC_BIN)
 
-test-forth: test-clu-forth test-forth16 test-forth-perf test-tfw-forth test-mars-capture test-fbc
+TEST_FORTH_COMPILER_BIN = ./.build/test_forth_compiler
+$(TEST_FORTH_COMPILER_BIN): verify/tests/test_forth_compiler.c $(FORTH_FBC_SRCS) \
+		src/media/dsp/dsp_bsf.c src/rt/common/scalar/fix16.c
+	@mkdir -p ./.build
+	$(CC) $(CFLAGS) $^ -o $@ -lm
+
+test-forth-compiler: $(TEST_FORTH_COMPILER_BIN)
+	./$(TEST_FORTH_COMPILER_BIN)
+
+test-forth: test-clu-forth test-forth16 test-forth-perf test-tfw-forth test-mars-capture test-fbc test-forth-compiler
 
 CHOKANJI_GOLDEN   ?= $(if $(wildcard hda.golden),hda.golden,hda.qcow2)
 CHOKANJI_RW_IMAGE  = ./.build/hda.rw.qcow2
@@ -3723,7 +3732,7 @@ test-tbios: $(TEST_TBIOS_DIFF_BIN) $(TEST_TBIOS_CORE_BIN) $(TEST_TBIOS_VIDEO_BIN
 	@./$(TEST_TBIOS_DISK_BIN)
 	@./$(TEST_BMSX_CFG_BIN)
 
-test: test-tad test-editor test-chat test-mozc test-wylie test-hmi test-ski test-tracker test-deskclip test-settings test-global-menu test-app-menu test-review test-drivesetup test-virtio-blk test-installer test-storage-images test-fs test-hd64180 test-aurel-vault test-bmsx-cfg test-tbios test-quake test-ps2-softfloat test-arm-aeabi test-hdmi-audio test-usb-audio test-bt-audio test-ps2-gs-pack test-ps2-gs-env test-ps2-gs-rec test-ps2-vu1-geom test-ps2-vu0-kernel test-gscube-nexus test-ps2-gs-poster test-ps2-gs-read test-ps2-gs-tex test-ps2-pointer test-ps2-fused-row test-ps2-gif-ring test-ps2-paintw test-eegs-raster test-eegs-geom test-eegs-present test-picogl-bin test-picogl-raster test-gl-math test-gl-backend-choice test-ps2-fb-order test-grid-map test-xmb-atlas test-ps2-opengl-routing test-gl-context test-nexus-ring test-compositor test-ps2-iso9660 test-demo-paths test-printf-float test-ps2-cdvd-loop
+test: test-forth-compiler test-tad test-editor test-chat test-mozc test-wylie test-hmi test-ski test-tracker test-deskclip test-settings test-global-menu test-app-menu test-review test-drivesetup test-virtio-blk test-installer test-storage-images test-fs test-hd64180 test-aurel-vault test-bmsx-cfg test-tbios test-quake test-ps2-softfloat test-arm-aeabi test-hdmi-audio test-usb-audio test-bt-audio test-ps2-gs-pack test-ps2-gs-env test-ps2-gs-rec test-ps2-vu1-geom test-ps2-vu0-kernel test-gscube-nexus test-ps2-gs-poster test-ps2-gs-read test-ps2-gs-tex test-ps2-pointer test-ps2-fused-row test-ps2-gif-ring test-ps2-paintw test-eegs-raster test-eegs-geom test-eegs-present test-picogl-bin test-picogl-raster test-gl-math test-gl-backend-choice test-ps2-fb-order test-grid-map test-xmb-atlas test-ps2-opengl-routing test-gl-context test-nexus-ring test-compositor test-ps2-iso9660 test-demo-paths test-printf-float test-ps2-cdvd-loop
 	@echo "=========================================================="
 	@echo " ALL B-SYSTEM TEST SUITES PASSED (100% SUCCESS)!"
 	@echo "=========================================================="

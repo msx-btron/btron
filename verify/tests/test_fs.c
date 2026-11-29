@@ -26,6 +26,7 @@
 
 /* Include CLU header for test 10 */
 #include "clu/clu.h"
+#include "vfs.h"
 
 /* clu.c's launcher table takes the address of every app the shell can open.  An
  * opener that is not linked reads NULL there on ELF, which is what lets one table
@@ -1255,6 +1256,106 @@ static void test_v1_fast_file_copy_and_contig(void)
     TEST_PASS();
 }
 
+/* Link one basename into an open directory. */
+static int test_link_name(ID dir, FID child, const char *name)
+{
+    unsigned char buf[16 + 40];
+    unsigned int nlen;
+    int idx;
+    if (dir < 0 || name == NULL) return -1;
+    nlen = (unsigned int)strlen(name);
+    if (nlen == 0 || nlen > 39) return -1;
+    memset(buf, 0, sizeof(buf));
+    buf[0] = (unsigned char)(child >> 24);
+    buf[1] = (unsigned char)(child >> 16);
+    buf[2] = (unsigned char)(child >> 8);
+    buf[3] = (unsigned char)child;
+    buf[14] = (unsigned char)(nlen >> 8);
+    buf[15] = (unsigned char)nlen;
+    memcpy(buf + 16, name, nlen);
+    idx = (int)g_open_files[(int)dir].nrec;
+    if (ins_rec(dir, (W)idx, buf, (W)(16 + nlen)) != 0) return -1;
+    fil_set_rec_type(dir, (W)idx, (UH)RT_LINK);
+    return 0;
+}
+
+static int test_list_hits(const char *dir, const char *name)
+{
+    VfsEntry ents[32];
+    int count;
+    int hits = 0;
+    int i;
+    count = vfs_list_dir(dir, ents, 32);
+    for (i = 0; i < count; i++) {
+        if (strcmp(ents[i].name, name) == 0) hits++;
+    }
+    return hits;
+}
+
+/* A scoped directory (the packed /SYS shape) must show a stored .fbc. */
+static void test_fbc_cache_is_listed(void)
+{
+    BlkDev *dev = make_mem_vol();
+    Volume *v;
+    ID root;
+    ID holder;
+    ID prims;
+    FID holder_fid;
+    FID prim_fid;
+    unsigned char payload[8] = { 'F', 'B', 'C', '1', 0, 1, 2, 0 };
+    unsigned char payload2[8] = { 'F', 'B', 'C', '1', 9, 9, 9, 9 };
+    unsigned char got[16];
+    size_t n = 0;
+
+    CHECK(dev != NULL, "blk_mem_create");
+    CHECK(vol_format(dev, VOL_NFMAX, VOL_NLB, "SYS") == 0, "vol_format");
+    v = vol_mount(dev);
+    CHECK(v != NULL, "vol_mount");
+    g_sys_vol = v;
+
+    holder = cre_fil("holder", F_WRITE);
+    CHECK(holder >= 0, "cre_fil holder");
+    CHECK(ins_rec(holder, 0, "x", 1) == 0, "holder body");
+    holder_fid = g_open_files[(int)holder].fid;
+    cls_fil(holder);
+
+    prims = cre_fil("primitives", F_WRITE);
+    CHECK(prims >= 0, "cre_fil primitives");
+    prim_fid = g_open_files[(int)prims].fid;
+    cls_fil(prims);
+
+    root = opn_fil("/SYS", F_WRITE);
+    if (root < 0) root = opn_fil("SYS", F_WRITE);
+    CHECK(root >= 0, "open /SYS");
+    CHECK(test_link_name(root, holder_fid, "holder") == 0, "link holder");
+    CHECK(test_link_name(root, prim_fid, "primitives") == 0, "link primitives");
+    cls_fil(root);
+
+    CHECK(vfs_store_file("/SYS/mars.fbc", (const char *)payload, sizeof(payload)) == 0,
+          "store /SYS/mars.fbc");
+    CHECK(test_list_hits("/SYS", "mars.fbc") == 1, "/SYS lists mars.fbc once");
+    CHECK(vfs_read_blob("/SYS/mars.fbc", got, sizeof(got), &n) == 0, "read mars.fbc");
+    CHECK(n == sizeof(payload) && memcmp(got, payload, sizeof(payload)) == 0,
+          "mars.fbc bytes");
+
+    CHECK(vfs_store_file("/SYS/primitives/01_sine.fbc", (const char *)payload, sizeof(payload)) == 0,
+          "store primitive cache");
+    CHECK(test_list_hits("/SYS/primitives", "01_sine.fbc") == 1, "primitives lists 01_sine.fbc");
+
+    CHECK(vfs_store_file("/SYS/primitives/01_sine.fbc", (const char *)payload2, sizeof(payload2)) == 0,
+          "rewrite primitive cache");
+    CHECK(test_list_hits("/SYS/primitives", "01_sine.fbc") == 1, "rewrite keeps one name");
+    n = 0;
+    CHECK(vfs_read_blob("/SYS/primitives/01_sine.fbc", got, sizeof(got), &n) == 0, "reread");
+    CHECK(n == sizeof(payload2) && memcmp(got, payload2, sizeof(payload2)) == 0,
+          "rewritten bytes");
+
+    vol_umount(v);
+    g_sys_vol = NULL;
+    blk_destroy(dev);
+    TEST_PASS();
+}
+
 /* ─────────────────────────────────────────────────────────────────── */
 /* Main                                                                */
 /* ─────────────────────────────────────────────────────────────────── */
@@ -1283,6 +1384,7 @@ int main(void)
     test_df_all_volumes();
     test_clu_tree_cleanroom();
     test_v1_fast_file_copy_and_contig();
+    test_fbc_cache_is_listed();
 
     printf("\n=== Results: %d PASS  %d FAIL ===\n", g_pass, g_fail);
     return (g_fail > 0) ? 1 : 0;

@@ -6,8 +6,10 @@
  */
 #include "vfs.h"
 #include <btron/file.h>
+#include <btron/tad.h>
 #include <fs/vol_api.h>
 #include <fs/fs_types.h>
+#include <fs/fs_internal.h>
 
 #if CLU_HOSTED
 extern BlkDev *blk_file_create(const char *path, int create_new, UW nblocks);
@@ -279,6 +281,189 @@ int vfs_write_file(const char *path, const char *buf, size_t bytes)
     }
     (void)cls_fil(fd);
     return 0;
+}
+
+static const char *vfs_base_name(const char *path)
+{
+    const char *base = path;
+    const char *p;
+    if (path == NULL) return "";
+    for (p = path; *p != '\0'; p++) {
+        if (*p == '/') base = p + 1;
+    }
+    return base;
+}
+
+static void vfs_parent_of(const char *path, char *dst, size_t cap)
+{
+    const char *slash = NULL;
+    const char *p;
+    size_t n;
+    if (dst == NULL || cap < 2) return;
+    dst[0] = '\0';
+    if (path == NULL) return;
+    for (p = path; *p != '\0'; p++) {
+        if (*p == '/') slash = p;
+    }
+    if (slash == NULL || slash == path) {
+        dst[0] = '/';
+        dst[1] = '\0';
+        return;
+    }
+    n = (size_t)(slash - path);
+    if (n >= cap) n = cap - 1;
+    memcpy(dst, path, n);
+    dst[n] = '\0';
+}
+
+static void vfs_set_base_name(OpenFile *of, const char *base)
+{
+    unsigned int i;
+    if (of == NULL || base == NULL) return;
+    memset(of->hdr.name, 0, sizeof(of->hdr.name));
+    for (i = 0; base[i] != '\0' && i + 1u < sizeof(of->hdr.name); i++) {
+        of->hdr.name[i] = (UB)base[i];
+    }
+    of->dirty = 1;
+    if (of->vol != NULL) vol_hash_set(of->vol, of->fid, vol_name_hash(base));
+}
+
+/* 1 when this directory already links a child with this basename. */
+static int vfs_dir_has_name(ID fd, const char *base)
+{
+    OpenFile *of;
+    unsigned int i;
+    if (fd < 0 || base == NULL || base[0] == '\0') return 0;
+    of = &g_open_files[(int)fd];
+    if (!of->used) return 0;
+    for (i = 0; i < of->nrec && i < REC_IDX_LEVEL0_MAX; i++) {
+        FID link_fid = FID_INVALID;
+        char name[64];
+        if (!fil_rec_is_link(fd, (W)i)) continue;
+        name[0] = '\0';
+        if (fil_get_rec_link_info(fd, (W)i, &link_fid, name, sizeof(name), NULL) != 0) continue;
+        if (strcmp(name, base) == 0) return 1;
+    }
+    return 0;
+}
+
+static int vfs_link_child(const char *path, FID child)
+{
+    char parent[VFS_MAX_PATH];
+    const char *base;
+    unsigned int nlen;
+    unsigned char payload[16 + 40];
+    ID fd;
+    OpenFile *of;
+    Volume *vol;
+    int idx;
+    int bright;
+
+    base = vfs_base_name(path);
+    nlen = 0;
+    while (base[nlen] != '\0' && nlen < 39u) nlen++;
+    if (nlen == 0 || child == FID_INVALID) return -1;
+
+    vfs_parent_of(path, parent, sizeof(parent));
+    fd = opn_fil(parent, F_WRITE);
+    if (fd < 0 && parent[0] == '/' && strcmp(parent, "/SYS") == 0) {
+        fd = opn_fil("SYS", F_WRITE);
+    }
+    if (fd < 0) return -1;
+    if (vfs_dir_has_name(fd, base)) {
+        cls_fil(fd);
+        return 0;
+    }
+
+    of = &g_open_files[(int)fd];
+    if (of->nrec >= REC_IDX_LEVEL0_MAX) {
+        cls_fil(fd);
+        return -1;
+    }
+    memset(payload, 0, sizeof(payload));
+    payload[0] = (unsigned char)(child >> 24);
+    payload[1] = (unsigned char)(child >> 16);
+    payload[2] = (unsigned char)(child >> 8);
+    payload[3] = (unsigned char)child;
+    payload[14] = (unsigned char)(nlen >> 8);
+    payload[15] = (unsigned char)nlen;
+    memcpy(payload + 16, base, nlen);
+
+    idx = (int)of->nrec;
+    bright = (of->vol != NULL && vol_fs_type(of->vol) == FS_TYPE_BRIGHTV);
+    if (ins_rec(fd, (W)idx, payload, (W)(16 + nlen)) != 0) {
+        cls_fil(fd);
+        return -1;
+    }
+    fil_set_rec_type(fd, (W)idx, (UH)RT_LINK);
+    if (bright) {
+        of->ridx[idx].kind = 0x8000;
+        of->ridx[idx].size = 0;
+        of->ridx[idx].offset = (UW)child;
+        of->dirty = 1;
+    }
+    vol = of->vol;
+    cls_fil(fd);
+    if (vol != NULL) vol_sync(vol);
+    return 0;
+}
+
+static int vfs_put_body(ID fd, const char *buf, size_t bytes)
+{
+    OpenFile *of = &g_open_files[(int)fd];
+    if (!of->used) return -1;
+    if (of->nrec > 0) {
+        if (del_rec(fd, 0) != 0) return -1;
+    }
+    if (bytes > 0 && buf != NULL) {
+        if (ins_rec(fd, 0, buf, (W)bytes) != 0) return -1;
+    } else if (ins_rec(fd, 0, "", 0) != 0) {
+        return -1;
+    }
+    fil_set_rec_type(fd, 0, (UH)RT_DATABOX);
+    return 0;
+}
+
+int vfs_store_file(const char *path, const char *buf, size_t bytes)
+{
+    const char *base;
+    ID fd;
+    FID child;
+    Volume *vol;
+    int linked;
+
+    (void)vfs_init();
+    if (path == NULL || path[0] == '\0') return -1;
+    base = vfs_base_name(path);
+    if (base[0] == '\0') return -1;
+
+    fd = opn_fil(path, F_WRITE);
+    if (fd >= 0) {
+        child = g_open_files[(int)fd].fid;
+        vol = g_open_files[(int)fd].vol;
+        if (vfs_put_body(fd, buf, bytes) != 0) {
+            cls_fil(fd);
+            return -1;
+        }
+        cls_fil(fd);
+        linked = vfs_link_child(path, child);
+        if (vol != NULL) vol_sync(vol);
+        return linked;
+    }
+
+    fd = cre_fil(path, F_WRITE);
+    if (fd < 0) return -1;
+    vfs_set_base_name(&g_open_files[(int)fd], base);
+    if (vfs_put_body(fd, buf, bytes) != 0) {
+        cls_fil(fd);
+        return -1;
+    }
+    child = g_open_files[(int)fd].fid;
+    vol = g_open_files[(int)fd].vol;
+    cls_fil(fd);
+    linked = vfs_link_child(path, child);
+    if (vol != NULL) vol_sync(vol);
+    return linked;
 }
 
 int vfs_exists(const char *path)

@@ -64,6 +64,13 @@ int  vfs_read_blob(const char *path, void *buf, size_t cap, size_t *out_bytes);
 /* Write file from buffer (returns 0 on success, <0 on error) */
 int  vfs_write_file(const char *path, const char *buf, size_t bytes);
 
+/*
+ * Write a body and link its basename into the parent directory so a listing
+ * of that directory shows the file. Replaces the body when the path exists.
+ * Returns 0 on success, <0 on error.
+ */
+int  vfs_store_file(const char *path, const char *buf, size_t bytes);
+
 /* Check if path exists (returns 1 if exists, 0 otherwise) */
 int  vfs_exists(const char *path);
 
