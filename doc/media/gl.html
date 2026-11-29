@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>B-GL – 3D Graphics Subsystem &amp; Hardware Backends | B-Media</title>
-  <meta name="description" content="Formal developer documentation for the B-System OpenGL ES 1.1 3D Graphics Subsystem: dispatch table, EGL-lite surface bridge, and existing &amp; future backends (TinyGL, VirtIO-GPU, Intel i915 Venus, N64 LibDragon, PS2 ps2gl, Raspberry Pi VC4).">
+  <title>B-GL – 3D Graphics Subsystem &amp; Native Hardware Offload Reference | B-Media</title>
+  <meta name="description" content="Systems programming and hardware offload reference for B-System 3D graphics (src/desktop/graphics/): subfolder export map (gles, tinygl, eegs, picogl, v3d, virgl) and native video processor offload pipelines for Raspberry Pi 400 (V3D 4.2), Sony PlayStation 2 (EE/VU/GS), and PicoCalc (RP2040/RP2350 dual-core + DMA).">
   <link rel="stylesheet" href="../cores/b-book.css">
 </head>
 <body>
@@ -16,49 +16,42 @@
         <span class="hamburger"></span>
       </button>
       <ul class="book-global-links">
-<li><a href="../../index.html">System</a></li>
-<li><a href="../../apps/index.html">Applications</a></li>
-<li><a href="../../devices/index.html">Devices</a></li>
-<li><a href="../index.html" class="active">Books</a></li>
-<li><a href=\"https://depot.btron.pro/\">Downloads</a></li>
-</ul>
+        <li><a href="../../index.html">System</a></li>
+        <li><a href="../../apps/index.html">Applications</a></li>
+        <li><a href="../../devices/index.html">Devices</a></li>
+        <li><a href="../index.html" class="active">Books</a></li>
+        <li><a href="https://depot.btron.pro/">Downloads</a></li>
+      </ul>
     </div>
   </nav>
 
   <!-- Navigation Sidebar -->
   <nav class="book-sidebar">
     <div class="sidebar-brand">
-      <div class="brand-title">B-GL <span class="badge">Rev 1.00</span></div>
-      <div class="brand-sub">3D Graphics Subsystem</div>
+      <div class="brand-title">B-GL <span class="badge">Rev 3.20</span></div>
+      <div class="brand-sub">3D Graphics &amp; Offload Reference</div>
     </div>
     <div class="sidebar-nav">
       <div class="nav-heading">Overview</div>
       <a href="index.html" class="nav-link">B-Media Home</a>
 
-      <div class="nav-heading">Part 1: Architecture</div>
+      <div class="nav-heading">Part 1: Subsystem Map</div>
       <div class="nav-sublinks">
-        <a href="#arch" class="nav-sublink">3D Architecture &amp; Pipeline</a>
-        <a href="#dispatch" class="nav-sublink">Dispatch Table (gl_ops_t)</a>
-        <a href="#egl" class="nav-sublink">EGL-lite Window Bridge</a>
+        <a href="#subfolders" class="nav-sublink">1. Subfolder &amp; Export Table</a>
+        <a href="#dispatch" class="nav-sublink">2. Dispatch &amp; EGL-lite Bridge</a>
+        <a href="#offload-matrix" class="nav-sublink">3. Target Offload Matrix</a>
       </div>
 
-      <div class="nav-heading">Part 2: Production Backends</div>
+      <div class="nav-heading">Part 2: Native Targets</div>
       <div class="nav-sublinks">
-        <a href="#tinygl" class="nav-sublink">1. TinyGL Software Backend</a>
-        <a href="#virtio" class="nav-sublink">2. VirtIO-GPU 3D Backend</a>
+        <a href="#pi400" class="nav-sublink">4. Pi 400 (BCM2711 V3D 4.2)</a>
+        <a href="#ps2" class="nav-sublink">5. PlayStation 2 (EE/VU/GS)</a>
+        <a href="#picocalc" class="nav-sublink">6. PicoCalc (RP2xxx Core1/DMA)</a>
       </div>
 
-      <div class="nav-heading">Part 3: Roadmap Backends</div>
+      <div class="nav-heading">Part 3: Reference</div>
       <div class="nav-sublinks">
-        <a href="#venus" class="nav-sublink">3. Awe Morris i915 (Venus)</a>
-        <a href="#libdragon" class="nav-sublink">4. LibDragon OpenGL (N64)</a>
-        <a href="#ps2gl" class="nav-sublink">5. ps2dev ps2gl (PlayStation 2)</a>
-        <a href="#vc4" class="nav-sublink">6. Broadcom VC4 (Raspberry Pi)</a>
-      </div>
-
-      <div class="nav-heading">Part 4: Credits</div>
-      <div class="nav-sublinks">
-        <a href="#credits" class="nav-sublink">Credits &amp; Acknowledgements</a>
+        <a href="#credits" class="nav-sublink">7. Credits</a>
       </div>
 
       <div class="nav-heading">B-Media Pages</div>
@@ -66,7 +59,7 @@
       <a href="rtp.html" class="nav-link">B-RTP (WebRTC Core)</a>
       <a href="audio.html" class="nav-link">B-Audio (PCM Stack)</a>
       <a href="video.html" class="nav-link">B-Video (Display Path)</a>
-      <a href="sound.html" class="nav-link">B-Sound (lilcu64 Synth)</a>
+      <a href="sound.html" class="nav-link">B-Sound (BSF Synth)</a>
       <a href="msx.html" class="nav-link">B-MSX (MSX2+ Home · tronMSX)</a>
     </div>
   </nav>
@@ -75,235 +68,248 @@
   <main class="book-content">
     <header class="book-header">
       <div class="breadcrumb">
-        <a href="index.html">B-Media</a> / <span>B-GL · OpenGL</span>
+        <a href="index.html">B-Media</a> / <span>B-GL · 3D Graphics</span>
       </div>
-      <h1 class="page-title">B-GL: 3D Graphics Subsystem, Architecture &amp; Backends</h1>
+      <h1 class="page-title">B-GL: 3D Graphics Subsystem &amp; Hardware Offload Reference</h1>
       <p class="page-lead">
-        Formal C99 developer manual and architectural specification for the B-System OpenGL ES 1.1 3D graphics pipeline. Documents the uniform function pointer dispatch engine, EGL-lite window surface compositor bridge, and the six production and roadmap backends: TinyGL, VirtIO-GPU, Intel Gen12 i915 (Venus), Nintendo 64 (LibDragon), Sony PlayStation 2 (ps2gl), and Broadcom VideoCore IV.
+        1:1 code-to-hardware architectural reference for <code>src/desktop/graphics/</code>. Maps every graphics subfolder and its exported C symbols to the exact pipeline stage it owns, and documents how the three native hardware targets—<strong>Raspberry Pi 400</strong>, <strong>Sony PlayStation 2</strong>, and <strong>PicoCalc</strong>—partition geometry, rasterization, and scanout across their video processors.
       </p>
     </header>
 
     <div class="callout callout-info">
-      <div class="callout-title">Architectural Scope &amp; Zero Post-Boot Allocations</div>
-      The B-System 3D graphics subsystem provides an industry-standard, fixed-function OpenGL ES 1.1 API decoupled from physical hardware through a lightweight 26-method dispatch table. All display list allocations, vertex pipeline buffers, and depth buffers adhere to <strong>NASA JPL Rule 3</strong> (zero dynamic heap allocation during live animation frames).
+      <div class="callout-title">Design Contract (NASA JPL Rule 3 · Zero Per-Frame Heap)</div>
+      Every backend under <code>src/desktop/graphics/</code> binds to a fixed static memory budget (<code>.btron.nocache</code> pools on BCM2711, 4 MiB eDRAM + 512-entry GIF ring on PS2, 7.5 KiB band bins + 3 KiB SPSC span ring on RP2040/RP2350). Applications talk either through the 33-method <code>gl_ops_t</code> vector table (<code>gles/gl_dispatch.h</code>) or directly to a target's retained geometry fast-path (<code>eegs_geom.h</code>, <code>picogl.h</code>).
     </div>
 
-    <!-- Section 1: Architecture -->
-    <h2 id="arch">1. 3D Graphics Architecture &amp; Pipeline Overview</h2>
+    <!-- Section 1: Subfolder & Export Summary Table -->
+    <h2 id="subfolders">1. Subfolder Coverage &amp; Exported API Map</h2>
     <p>
-      In classic TRON specifications, 2D display primitives (GDEV) handled all desktop drawing. B-System extends this model by embedding a full 3D rasterization engine that treats window client canvases as offscreen color buffers. Applications call standard OpenGL functions (<code>glMatrixMode</code>, <code>glRotatef</code>, <code>glLightfv</code>, <code>glCallList</code>), which route transparently through the active backend into the window's backing pixmap:
-    </p>
-
-    <pre><code>┌────────────────────────────────────────────────────────────────────────┐
-│               B-System Application Layer (glgears, 3D CAD)             │
-│   • glMatrixMode / glLoadIdentity / glTranslatef / glRotatef           │
-│   • glEnable(GL_LIGHTING) / glMaterialfv / glColor3f                   │
-│   • glGenLists / glNewList / glEndList / glCallList                    │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │ Standard OpenGL API
-┌───────────────────────────────────▼────────────────────────────────────┐
-│          B-System OpenGL Dispatch Engine (src/gl/gl_dispatch.c)        │
-│          Uniform 26-Method Vector Table: gl_ops_t *g_gl                │
-└───────────────────┬────────────────────────────────┬───────────────────┘
-                    │                                │
-┌───────────────────▼──────────────┐   ┌─────────────▼───────────────────┐
-│     Bare-Metal x86_64 UEFI       │   │   POSIX / QEMU / Sakamura Host  │
-│  TinyGL Software Rasterizer      │   │  VirtIO-GPU 3D (virgl) Engine   │
-│  (src/gl/backend_tinygl.c)       │   │  (src/gl/backend_virgl.c)       │
-└───────────────────┬──────────────┘   └─────────────┬───────────────────┘
-                    │                                │
-┌───────────────────▼────────────────────────────────▼───────────────────┐
-│              EGL-lite Window Bridge (src/gl/egl_surface.c)             │
-│   • egl_create_window_surface(WND*) ──► wnd-&gt;dev-&gt;pixels (ARGB8888)    │
-│   • egl_swap_buffers(EGL_SURFACE*)  ──► inval_wnd(WND*) (Tear-Free WM) │
-└───────────────────┬────────────────────────────────────────────────────┘
-                    │
-┌───────────────────▼────────────────────────────────────────────────────┐
-│      BTRON Desktop Window Compositor &amp; Display Engine (wnd.c, dp_sdl.c)│
-│      1024x768x32 ARGB8888 Opaque Blit ──► VESA LFB / SDL2 Streaming    │
-└────────────────────────────────────────────────────────────────────────┘</code></pre>
-
-    <!-- Section 2: Dispatch Table -->
-    <h2 id="dispatch">2. Dispatch Table Architecture (<code>gl_ops_t</code>)</h2>
-    <p>
-      The core dispatch interface is defined in <code>src/gl/gl_dispatch.h</code>. It defines function pointers for all supported OpenGL ES 1.1 primitives, state toggles, and buffer presentation:
+      The 3D subsystem lives in <code>src/desktop/graphics/</code> with public GL constants in <code>include/graphics/gl.h</code>. Each subfolder owns one distinct layer or backend:
     </p>
 
     <table class="api-table">
       <thead>
         <tr>
-          <th>Category</th>
-          <th>Dispatch Operations</th>
-          <th>Description</th>
+          <th>Subfolder</th>
+          <th>Pipeline Role</th>
+          <th>Exported Symbols &amp; Entry Points (1:1 with Code)</th>
         </tr>
       </thead>
       <tbody>
         <tr>
-          <td><strong>Primitives</strong></td>
-          <td><code>gl_begin</code>, <code>gl_end</code>, <code>gl_vertex3f</code>, <code>gl_normal3f</code>, <code>gl_color3f</code>, <code>gl_color3fv</code></td>
-          <td>Immediate mode vertex submission for <code>GL_TRIANGLES</code>, <code>GL_QUADS</code>, and <code>GL_QUAD_STRIP</code>.</td>
+          <td><strong><code>gles/</code></strong><br><code>gl_dispatch.c</code><br><code>gl_backend_choice.c</code><br><code>egl_surface.c</code><br><code>backend_tinygl.c</code><br><code>grid_map.h</code></td>
+          <td><strong>Dispatch, Surface Bridge &amp; Backend Selection.</strong><br>Routes OpenGL ES 1.1 calls through <code>g_gl</code> (<code>gl_ops_t</code>), binds <code>WND</code> backing pixmaps via EGL-lite, tracks fill/area telemetry, and exposes TinyGL's affine fast-path snapshot.</td>
+          <td>
+            <strong>Dispatch:</strong> <code>g_gl</code>, <code>gl_init</code>, <code>gl_resize</code>, <code>gl_shutdown</code>, <code>gl_active_backend</code>, <code>gl_set_active_backend</code>, <code>gl_backend_name</code>, <code>gl_tinygl_pipeline</code>, <code>gl_fill_stats</code>, <code>gl_perf_us</code>, <code>tinygl_texture_pixmap</code>, <code>tinygl_texture_commit</code><br>
+            <strong>Selection:</strong> <code>gl_backend_software_default</code>, <code>gl_backend_default</code>, <code>gl_backend_selected</code>, <code>gl_backend_select</code><br>
+            <strong>EGL-lite:</strong> <code>egl_create_window_surface</code>, <code>egl_make_current</code>, <code>egl_surface_resize</code>, <code>egl_swap_buffers</code>, <code>egl_destroy_surface</code>, <code>egl_surface_apply_live_backend</code><br>
+            <strong>TinyGL adapter:</strong> <code>g_tinygl_ops</code>, <code>tinygl_backend_init</code>, <code>tinygl_backend_resize</code>, <code>tinygl_backend_shutdown</code>, <code>tinygl_backend_make_current_ctx</code>, <code>tinygl_backend_destroy_ctx</code><br>
+            <strong>Grid snapshot:</strong> <code>tgl_grid_map</code>, <code>tgl_grid_map_points</code>, <code>tgl_grid_map_tex</code>, <code>tgl_grid_map_tex_points</code>
+          </td>
         </tr>
         <tr>
-          <td><strong>Transformations</strong></td>
-          <td><code>gl_matrix_mode</code>, <code>gl_load_identity</code>, <code>gl_push_matrix</code>, <code>gl_pop_matrix</code>, <code>gl_translate_f</code>, <code>gl_rotate_f</code>, <code>gl_frustum</code>, <code>gl_viewport</code></td>
-          <td>4x4 matrix stack arithmetic for ModelView and Projection matrices (16 levels deep).</td>
+          <td><strong><code>tinygl/</code></strong><br><code>api.c</code>, <code>vertex_stage.c</code>,<br><code>clip.c</code>, <code>light.c</code>,<br><code>matrix.c</code>, <code>texture.c</code>,<br><code>zbuffer.c</code>, <code>ztriangle.c</code>,<br><code>zline.c</code>, <code>ztext.c</code></td>
+          <td><strong>CPU Fixed-Function Pipeline &amp; Software Rasterizer.</strong><br>Full GL ES 1.1 state machine (16-deep matrix stack, display lists, lighting, 6-plane clip, 16-bit ZBuffer, perspective-correct textured/Gouraud spans). Also acts as the transform/clip front-end when PS2 <code>GL_BACKEND_EEGS</code> is driven through immediate-mode GL.</td>
+          <td>
+            <strong>GL API:</strong> <code>glInit</code>, <code>glClose</code>, <code>glBegin</code>, <code>glEnd</code>, <code>glVertex*</code>, <code>glNormal*</code>, <code>glColor*</code>, <code>glTexCoord*</code>, <code>glMatrixMode</code>, <code>glLoadIdentity</code>, <code>glPushMatrix</code>, <code>glPopMatrix</code>, <code>glTranslatef</code>, <code>glRotatef</code>, <code>glScalef</code>, <code>glFrustum</code>, <code>glOrtho</code>, <code>glViewport</code>, <code>glClear</code>, <code>glEnable</code>, <code>glDisable</code>, <code>glLightfv</code>, <code>glMaterialfv</code>, <code>glGenLists</code>/<code>glCallList</code>, <code>glTexImage2D</code>, <code>glBlendFunc</code><br>
+            <strong>Vertex stage:</strong> <code>tgl_vertex_transform</code>, <code>tgl_vertex_to_viewport</code><br>
+            <strong>ZBuffer:</strong> <code>ZB_open</code>, <code>ZB_close</code>, <code>ZB_resize</code>, <code>ZB_clear</code>, <code>ZB_setTexture</code>, <code>ZB_fillTriangle*</code>, <code>ZB_line*</code>, <code>ZB_copyFrameBuffer</code>
+          </td>
         </tr>
         <tr>
-          <td><strong>Buffers &amp; State</strong></td>
-          <td><code>gl_clear</code>, <code>gl_clear_color</code>, <code>gl_enable</code>, <code>gl_disable</code>, <code>gl_shade_model</code></td>
-          <td>Depth buffer clear (1.0e10f), color buffer clear, lighting toggles, culling, and smooth shading.</td>
+          <td><strong><code>eegs/</code></strong><br><code>backend_eegs.c</code><br><code>eegs_geom.c</code><br><code>eegs_present.c</code><br><code>gscube_nexus.c</code></td>
+          <td><strong>PlayStation 2 Native EE/VU/GS Pipeline.</strong><br>Converts clipped device-space vertices into GS GIF packets, manages dual-context alpha blending, batches retained ribbons/quads, submits via DMAC Ch2 GIF ring, and provides VU0-accelerated geometry + GScube L6 multi-node tiling.</td>
+          <td>
+            <strong>GS packet emitter:</strong> <code>eegs_frame_begin</code>, <code>eegs_frame_end</code>, <code>eegs_enable_dual_context</code>, <code>eegs_is_dual_context</code>, <code>eegs_triangle</code>, <code>eegs_line</code>, <code>eegs_point</code>, <code>eegs_clear</code>, <code>eegs_grid_strip</code>, <code>eegs_tex_quads</code>, <code>eegs_texture</code>, <code>eegs_depth_test_active</code>, <code>eegs_chain_*</code>, <code>eegs_prims</code>, <code>eegs_verts</code><br>
+            <strong>VU0/EE geometry:</strong> <code>eegs_mat_ident</code>, <code>eegs_mat_mul</code>, <code>eegs_mat_frustum</code>, <code>eegs_mat_rotate</code>, <code>eegs_mat_translate</code>, <code>eegs_geom_rgba</code>, <code>eegs_geom_viewport</code>, <code>eegs_clip_poly</code>, <code>eegs_geom_map</code>, <code>eegs_geom_submit_poly</code>, <code>eegs_geom_world_poly</code>, <code>eegs_geom_world_tris</code>, <code>eegs_geom_fill_rect</code>, <code>eegs_geom_fill_quad</code>, <code>eegs_geom_line_loop</code>, <code>eegs_geom_grid_px</code>, <code>eegs_geom_tex_quads_px</code><br>
+            <strong>Presentation:</strong> <code>eegs_present_begin</code>, <code>eegs_present_end</code>, <code>eegs_present_send</code>, <code>eegs_present_replay</code>, <code>eegs_present_invalidate</code>, <code>eegs_present_get_stats</code>, <code>eegs_present_groups_staged</code>, <code>eegs_present_groups_sent</code>, <code>eegs_present_group_peek</code><br>
+            <strong>GScube L6:</strong> <code>gscube_init_node</code>, <code>gscube_get_config</code>, <code>gscube_broadcast_uniforms</code>, <code>gscube_get_active_uniforms</code>, <code>gscube_compute_tile_partition</code>, <code>gscube_assign_entity_node</code>, <code>gscube_is_entity_local</code>, <code>gscube_composite_packet_qwc</code>, <code>gscube_build_composite_packet</code>
+          </td>
         </tr>
         <tr>
-          <td><strong>Lighting &amp; Material</strong></td>
-          <td><code>gl_light_fv</code>, <code>gl_material_fv</code></td>
-          <td>Ambient, diffuse, and specular illumination from directional and positional lights; front/back material responses.</td>
+          <td><strong><code>picogl/</code></strong><br><code>picogl_span.c</code><br><code>picogl_ctx.c</code><br><code>picogl_host_core1.c</code></td>
+          <td><strong>PicoCalc RP2040/RP2350 Band-Binned 3D Engine.</strong><br>Zero-framebuffer 320&times;320 tiled renderer (20 bands &times; 16 rows). Q12 camera transform, integer edge stepping with per-band remainder resume, lock-free Core-0&rarr;Core-1 SPSC span ring, and split near/far dual-core band painting.</td>
+          <td>
+            <strong>Frame &amp; submit:</strong> <code>picogl_begin_frame</code>, <code>picogl_begin_capture</code>, <code>picogl_set_camera</code>, <code>picogl_set_display</code>, <code>picogl_set_mvp</code>, <code>picogl_set_cull</code>, <code>picogl_set_depth</code>, <code>picogl_poly</code>, <code>picogl_tris</code>, <code>picogl_world_tri</code>, <code>picogl_screen_tri</code>, <code>picogl_screen_lift</code>, <code>picogl_fill</code>, <code>picogl_string</code><br>
+            <strong>Band &amp; target raster:</strong> <code>picogl_capture</code>, <code>picogl_captured</code>, <code>picogl_paint_band</code>, <code>picogl_paint_band_split</code>, <code>picogl_raster_band</code>, <code>picogl_set_cover</code>, <code>picogl_set_edge_resume</code>, <code>picogl_set_edge_step</code>, <code>picogl_bind_target</code>, <code>picogl_clear_target</code>, <code>picogl_target_push</code>, <code>picogl_target_pop</code><br>
+            <strong>Core-1 SPSC offload:</strong> <code>picogl_core1_job</code>, <code>picogl_core1_busy</code>, <code>picogl_flush_target</code>, <code>picogl_flush_target_now</code>, <code>picogl_span_drain</code>, <code>picogl_span_posted</code>, <code>picogl_span_finished</code>, <code>picogl_span_queued</code>, <code>picogl_span_refused</code>, <code>pico_core1_launch</code>, <code>pico_core1_run_flush</code>, <code>pico_core1_reap</code>, <code>pico_core1_sev</code>, <code>pico_core1_state</code><br>
+            <strong>GLES door:</strong> <code>picogl_gl_begin</code>, <code>picogl_gl_end</code>, <code>picogl_gl_vertex3f</code>, <code>picogl_gl_normal3f</code>, <code>picogl_gl_color3f</code>, <code>picogl_gl_matrix_mode</code>, <code>picogl_gl_load_identity</code>, <code>picogl_gl_push_matrix</code>, <code>picogl_gl_pop_matrix</code>, <code>picogl_gl_rotate_f</code>, <code>picogl_gl_translate_f</code>, <code>picogl_gl_frustum</code>, <code>picogl_gl_viewport</code>, <code>picogl_gl_clear</code>, <code>picogl_gl_clear_color</code>, <code>picogl_gl_enable</code>, <code>picogl_gl_disable</code>, <code>picogl_gl_shade_model</code>, <code>picogl_gl_light_fv</code>, <code>picogl_gl_material_fv</code>
+          </td>
         </tr>
         <tr>
-          <td><strong>Display Lists</strong></td>
-          <td><code>gl_gen_lists</code>, <code>gl_new_list</code>, <code>gl_end_list</code>, <code>gl_call_list</code></td>
-          <td>Pre-compiled geometry lists enabling static mesh caching without per-frame vertex generation overhead.</td>
+          <td><strong><code>v3d/</code></strong><br><code>backend_v3d.c</code></td>
+          <td><strong>Raspberry Pi 400 VideoCore VI (V3D 4.2) Backend.</strong><br>Implements <code>gl_ops_t</code> on top of BCM2711 V3D 4.2 Control List Executor (CLE) binning/rendering and QPU fragment shaders (<code>src/drivers/broadcom/v3d_*.c</code>).</td>
+          <td>
+            <strong>GL backend:</strong> <code>g_v3d_ops</code>, <code>v3d_backend_init</code>, <code>v3d_backend_resize</code>, <code>v3d_backend_make_current</code><br>
+            <strong>Driver bridge (<code>include/drivers/broadcom/v3d.h</code>):</strong> <code>v3d_init</code>, <code>v3d_is_available</code>, <code>v3d_get_info</code>, <code>v3d_clear</code>, <code>v3d_set_viewport</code>, <code>v3d_set_render_target</code>, <code>v3d_upload_texture</code>, <code>v3d_submit_primitives</code>, <code>v3d_emit_primitive_batch</code>, <code>v3d_flush</code>
+          </td>
         </tr>
         <tr>
-          <td><strong>Presentation</strong></td>
-          <td><code>swap_buffers</code></td>
-          <td>Flushes rendered frame to underlying host/hypervisor driver (VirtIO scanout sync or VESA LFB).</td>
+          <td><strong><code>virgl/</code></strong><br><code>backend_virgl.c</code></td>
+          <td><strong>VirtIO-GPU 3D / Host Reference Backend.</strong><br>Self-contained <code>gl_ops_t</code> implementation for QEMU/POSIX hosts with view-space Lambertian lighting, display lists, and direct ARGB8888 window rasterization.</td>
+          <td>
+            <strong>GL backend:</strong> <code>g_virgl_ops</code>, <code>virgl_backend_init</code>, <code>virgl_backend_resize</code>, <code>virgl_backend_make_current</code>, <code>virgl_backend_make_current_ctx</code>, <code>virgl_backend_destroy_ctx</code>, <code>virgl_backend_shutdown</code>
+          </td>
         </tr>
       </tbody>
     </table>
 
-    <!-- Section 3: EGL-lite Surface Bridge -->
-    <h2 id="egl">3. EGL-lite Window Surface Bridge</h2>
+    <!-- Section 2: Dispatch & EGL-lite Bridge -->
+    <h2 id="dispatch">2. Dispatch Architecture &amp; EGL-lite Surface Bridge</h2>
     <p>
-      Instead of requiring full EGL/X11 infrastructure, B-System introduces <strong>EGL-lite</strong> (<code>src/gl/egl_surface.c</code>). It seamlessly links any BTRON window (<code>WND</code>) with the active 3D rasterizer:
+      <code>gles/gl_dispatch.h</code> defines the <code>GL_BACKEND</code> enum (<code>GL_BACKEND_TINYGL=0</code>, <code>VIRGL=1</code>, <code>I915=2</code>, <code>EEGS=3</code>, <code>V3D=4</code>, <code>PICOGL=5</code>) and the 33-pointer <code>gl_ops_t</code> table. Calling <code>gl_init(backend, w, h, pixel_buf)</code> installs <code>g_gl</code>; <code>gl_active_backend()</code> reports what actually bound (for example, <code>GL_BACKEND_V3D</code> falls back to TinyGL if hardware V3D probing fails in QEMU).
     </p>
 
-    <pre><code>/* Create EGL surface directly bound to window client device context */
-EGL_SURFACE* egl_create_window_surface(WND *wnd) {
-    if (!wnd || !wnd-&gt;dev || !wnd-&gt;dev-&gt;pixels) return NULL;
-    EGL_SURFACE *surf = (EGL_SURFACE *)calloc(1, sizeof(EGL_SURFACE));
-    surf-&gt;wnd    = wnd;
-    surf-&gt;width  = wnd-&gt;dev-&gt;width;
-    surf-&gt;height = wnd-&gt;dev-&gt;height;
-    surf-&gt;pixels = wnd-&gt;dev-&gt;pixels;
-#if defined(BTRON_UEFI_TARGET)
-    gl_init(GL_BACKEND_TINYGL, surf-&gt;width, surf-&gt;height, surf-&gt;pixels);
-#else
-    gl_init(GL_BACKEND_VIRGL, surf-&gt;width, surf-&gt;height, surf-&gt;pixels);
-#endif
-    return surf;
-}
+    <pre><code>  Application (glgears, Quake, XMB, Lil Cu 64)
+     │                                       │
+     │ Standard GL ES 1.1 macros (g_gl-&gt;*)   │ Direct retained / fast-path submit
+     ▼                                       ▼
+  gles/gl_dispatch.c                     eegs_geom.c (PS2) / picogl_span.c (PicoCalc)
+     ├── GL_BACKEND_V3D    ──► v3d/backend_v3d.c    ──► drivers/broadcom/v3d_cl.c (CLE/QPU)
+     ├── GL_BACKEND_EEGS   ──► tinygl/ (T&amp;L/clip)   ──► eegs/backend_eegs.c ──► DMAC Ch2 GIF ──► GS
+     ├── GL_BACKEND_PICOGL ──► picogl/picogl_ctx.c  ──► Core 0/1 SPSC ring ──► DMA Ch0 SPI1 ──► ST7365P
+     ├── GL_BACKEND_TINYGL ──► gles/backend_tinygl.c──► tinygl/ ZBuffer (CPU ARGB8888/RGB565)
+     └── GL_BACKEND_VIRGL  ──► virgl/backend_virgl.c──► POSIX / QEMU window pixmap
+                                             │
+                                             ▼
+                         gles/egl_surface.c (egl_swap_buffers ──► inval_wnd)</code></pre>
 
-/* Present frame: triggers backend flush and marks window region for WM compositor */
-void egl_swap_buffers(EGL_SURFACE *surf) {
-    if (!surf) return;
-    if (g_gl &amp;&amp; g_gl-&gt;swap_buffers) g_gl-&gt;swap_buffers();
-    if (surf-&gt;wnd) inval_wnd(surf-&gt;wnd);
-}</code></pre>
+    <p>
+      On PlayStation 2, <code>gl_tinygl_pipeline()</code> returns <code>1</code> for both <code>GL_BACKEND_TINYGL</code> and <code>GL_BACKEND_EEGS</code> because immediate-mode GL callers still use TinyGL's matrix stack, lighting, and 6-plane clipper before handing finished triangles to <code>eegs_triangle()</code>; native apps (Quake, XMB, Lil Cu 64) bypass TinyGL completely and call <code>eegs_geom_*()</code> directly.
+    </p>
 
-    <!-- Section 4: Production Backends -->
-    <h2 id="tinygl">4. Production Backend 1: TinyGL Software Rasterizer</h2>
+    <!-- Section 3: Native Hardware Offload Matrix -->
+    <h2 id="offload-matrix">3. Native Target Hardware Offload Matrix</h2>
+    <p>
+      Each production hardware target splits the 3D pipeline along its strongest silicon boundary—never forcing a bus or coprocessor to do work that stalls it:
+    </p>
+
+    <table class="api-table">
+      <thead>
+        <tr>
+          <th>Pipeline Stage</th>
+          <th>Raspberry Pi 400<br>(BCM2711 · V3D 4.2)</th>
+          <th>PlayStation 2<br>(EE R5900 · VU0/1 · GS)</th>
+          <th>PicoCalc<br>(RP2040 / RP2350 · ST7365P)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>MVP Transform &amp; Lighting</strong></td>
+          <td><strong>CPU (Cortex-A72):</strong> 4&times;4 matrix stack &amp; <code>v3d_vertex_t</code> (64 B) packing in <code>backend_v3d.c</code>.</td>
+          <td><strong>VU0 (COP2) / VU1:</strong> <code>ps2_vu0_transform_batch</code> (4-wide SIMD) &amp; VU1 microcode (<code>VU1GeomPipe</code>) for MVP + directional light.</td>
+          <td><strong>Core 0 (M0+/M33):</strong> Q12 fixed-point camera matrix, integer clip &amp; <code>iz = 1024 / w</code> perspective divide.</td>
+        </tr>
+        <tr>
+          <td><strong>Clipping &amp; Assembly</strong></td>
+          <td><strong>CPU + V3D Binner:</strong> CPU decomposes quads/strips into triangles; V3D CLE Thread 1 clips to tile window.</td>
+          <td><strong>EE CPU:</strong> 6-plane homogeneous clip (<code>eegs_clip_poly</code>, max 40 verts) + 12.4 GS <code>XYZ2</code> map; GS hardware <code>SCISSOR</code> clips screen edges.</td>
+          <td><strong>Core 0:</strong> Near-plane clip + viewport map into 24-byte <code>picogl_tri_t</code>; binned into 20 horizontal 16-px bands.</td>
+        </tr>
+        <tr>
+          <td><strong>Rasterization &amp; Span Fill</strong></td>
+          <td><strong>V3D 4.2 Hardware TBDR:</strong> 64&times;64 pixel tiles binned by PTB and rasterized by CLE Thread 0 + QPU slices.</td>
+          <td><strong>Graphics Synthesizer (GS):</strong> Fixed-function rasterizer in 4 MiB eDRAM (48 GB/s internal bus); 16-pixel/clock fill.</td>
+          <td><strong>Core 0 + Core 1 Split:</strong> Integer edge stepper with per-band remainder resume; Core 1 drains SPSC ring or paints far half into <code>far_be</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>Shading &amp; Texture</strong></td>
+          <td><strong>V3D QPU Shaders:</strong> 3 pre-assembled QPU programs (<code>BASIC_COLOR</code>, <code>TEXTURE_MODULATE</code>, <code>LIGHTING</code>); 256 KiB texture pool (64 max).</td>
+          <td><strong>GS Hardware:</strong> Gouraud (<code>IIP</code>), perspective/UV texture (<code>TME</code>, <code>TEX0</code>/<code>ST</code> in texels), dual-context alpha blend (<code>ABE</code>, <code>CTXT 0/1</code>).</td>
+          <td><strong>Core 0/1 Integer:</strong> Flat RGB565, single-texel/lifted quads (<code>PICOGL_LIFT</code>), 320&times;16 bitmask coverage (<code>s_cov</code> / <code>s_cov_far</code>).</td>
+        </tr>
+        <tr>
+          <td><strong>Depth Test</strong></td>
+          <td><strong>V3D Tile Buffer:</strong> On-chip tile Z-buffer resolved per 64&times;64 tile before store-out.</td>
+          <td><strong>GS eDRAM ZBUF:</strong> Hardware Z-buffer page (<code>ZBA</code>, 8 KiB aligned); enabled on demand via <code>eegs_depth_test_active()</code>.</td>
+          <td><strong>Per-Band <code>iz</code> / Coverage:</strong> 320&times;16 <code>int32_t</code> Q10 <code>1/w</code> buffer, or front-to-back sort + 1-bit/pixel coverage skip (zero Z writes).</td>
+        </tr>
+        <tr>
+          <td><strong>Offload Interface</strong></td>
+          <td><strong>MMIO CLE + Mailbox:</strong> <code>0xFEC00000</code> (<code>CT1CS/CT1EA</code> bin, <code>CT0CS/CT0EA</code> render, <code>PTB_BPCA/BPCS</code>) + <code>.btron.nocache</code> DMA buffers.</td>
+          <td><strong>DMAC Ch2 (GIF PATH3):</strong> 512-slot SPSC descriptor ring (<code>ps2_gif_post</code>/<code>drain</code>/<code>reap</code>) streaming 128-bit QW packets; VU1 via VIF1/PATH1.</td>
+          <td><strong>SIO FIFO + Nexus SPSC + DMA Ch0:</strong> 128-slot SPSC ring (<code>dmb sy</code> + <code>sev</code>/<code>wfe</code>) to Core 1; DMA Ch0 bursts 320&times;16 RGB565 bands over SPI1 @ 25 MHz.</td>
+        </tr>
+        <tr>
+          <td><strong>Static Memory Capacity</strong></td>
+          <td><strong>704 KiB <code>.btron.nocache</code>:</strong> 256 KiB PTB + 64 KiB bin CL + 64 KiB render CL + 64 KiB verts + 256 KiB tex.</td>
+          <td><strong>4 MiB GS eDRAM:</strong> 2&times; 832&times;600 display pages + ZBUF + texture planes (16 KiB aligned); 40 GIF chains/frame staged in EE RAM.</td>
+          <td><strong>10.5 KiB SRAM:</strong> 7,680 B band bins (<code>20&times;16&times;24 B</code>) + 3,072 B span ring (<code>128&times;24 B</code>) + 2&times; 10 KiB ping-pong SPI strips.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <!-- Section 4: Raspberry Pi 400 -->
+    <h2 id="pi400">4. Target 1: Raspberry Pi 400 (BCM2711 · VideoCore VI V3D 4.2)</h2>
     <div class="callout callout-success">
-      <div class="callout-title">Production Status: Active in Bare-Metal x86_64 UEFI SMP</div>
-      Source: <code>src/gl/backend_tinygl.c</code> | Credits: <strong>Fabrice Bellard</strong> &amp; <strong>C-Chads</strong>
+      <div class="callout-title">Native Backend: <code>src/desktop/graphics/v3d/backend_v3d.c</code> + <code>src/drivers/broadcom/v3d_{init,cl,qpu}.c</code></div>
+      Silicon: Broadcom BCM2711 VideoCore VI (V3D 4.2) &nbsp;·&nbsp; MMIO: <code>0xFEC00000</code> (VC Bus <code>0x7EC00000</code>) &nbsp;·&nbsp; Clock: 800 MHz via Property Mailbox Ch 8
     </div>
+
+    <h3>4.1 Offload Split &amp; Hardware Interface</h3>
     <p>
-      TinyGL is a high-performance, freestanding C99 software 3D rasterizer designed for operating environments with no libc, no FPU runtime helpers, and no GPU hardware. In B-System, it serves as the primary 3D engine for bare-metal UEFI:
+      <code>v3d_init()</code> powers on the V3D domain and sets the 800 MHz clock through the VideoCore Property Mailbox (<code>g_mmio_base + 0xB880</code>, channel 8), then probes <code>V3D_IDENT0..3</code> (<code>0x0000..0x000C</code>) to confirm V3D 4.2 technology and QPU slice count. If hardware is absent (e.g., QEMU), <code>v3d_is_available()</code> returns <code>false</code> and <code>gl_init()</code> cleanly falls back to TinyGL.
+    </p>
+    <p>
+      All GPU-visible memory is statically placed in the non-cacheable section <code>.btron.nocache</code> (64-byte aligned, above <code>BTRON_NOCACHE_BASE = 0x02400000</code>) and fenced with <code>dmb sy</code> on every MMIO read/write:
     </p>
     <ul>
-      <li><strong>Direct Framebuffer Rendering</strong>: Renders 32-bit ARGB8888 color directly into allocated window pixmaps without intermediate host driver translation.</li>
-      <li><strong>Fixed-Point Depth Buffering</strong>: Operates a 16-bit or 32-bit Z-buffer with sub-pixel barycentric interpolation.</li>
-      <li><strong>Zero Dependencies</strong>: Compiles cleanly under freestanding LLVM/Clang (<code>-target i686-none-elf -ffreestanding -nostdlib</code>).</li>
+      <li><strong>CPU Front-End (<code>backend_v3d.c</code>):</strong> Maintains 4&times;4 ModelView/Projection stacks, decomposes immediate-mode primitives into triangles/lines, selects one of 3 QPU shader records (<code>V3D_SHADER_BASIC_COLOR</code>, <code>TEXTURE_MODULATE</code>, <code>LIGHTING</code>), and streams 64-byte <code>v3d_vertex_t</code> structs into <code>s_v3d_vertex_buf[64 KiB]</code>.</li>
+      <li><strong>CLE Thread 1 — Tile Binning (<code>v3d_cl.c</code>):</strong> Programs <code>V3D_PTB_BPCA</code>/<code>V3D_PTB_BPCS</code> to the 256 KiB Primitive Tile Binning pool (<code>s_v3d_ptb_pool</code>), builds <code>s_v3d_cl_bin[64 KiB]</code> with <code>V3D42_TILE_BINNING_MODE_CFG</code> (64&times;64 tiles), <code>V3D42_START_TILE_BINNING</code>, <code>V3D42_VERTEX_ARRAY_PRIMITIVES</code> (<code>0x21</code>), and <code>V3D42_FLUSH</code>, then kicks Thread 1 by writing the end address to <code>V3D_CLE_CT1EA</code> (<code>0x00124</code>).</li>
+      <li><strong>CLE Thread 0 — Tile Rendering &amp; QPU Shading:</strong> Builds <code>s_v3d_cl_render[64 KiB]</code> targeting <code>s_render_target_phys</code> (bound via <code>v3d_set_render_target()</code>), executes per-tile sublists on the QPU array using <code>s_v3d_shader_records[]</code> and <code>s_v3d_tex_pool[256 KiB]</code> (up to 64 textures), and triggers execution via <code>V3D_CLE_CT0EA</code> (<code>0x00104</code>).</li>
     </ul>
 
-    <h2 id="virtio">5. Production Backend 2: VirtIO-GPU 3D (virgl) Cleanroom Acceleration</h2>
+    <!-- Section 5: PlayStation 2 -->
+    <h2 id="ps2">5. Target 2: Sony PlayStation 2 (EE R5900 · VU0/VU1 · DMAC GIF · GS)</h2>
     <div class="callout callout-success">
-      <div class="callout-title">Production Status: Active in POSIX, QEMU, and Sakamura T-Kernel</div>
-      Source: <code>src/gl/backend_virgl.c</code> | Credits: <strong>Gerd Hoffmann</strong> &amp; <strong>Synrc Research Center</strong>
+      <div class="callout-title">Native Backend: <code>src/desktop/graphics/eegs/</code> + <code>src/drivers/playstation2/ps2_{vu0_kernel,vu1_geom,gif_ring,gs_*}.c</code></div>
+      Silicon: Emotion Engine (294 MHz MIPS R5900 + VU0 + VU1) &rarr; DMAC Ch2 GIF &rarr; Graphics Synthesizer (4 MiB eDRAM @ 48 GB/s)
     </div>
+
+    <h3>5.1 Offload Split &amp; Hardware Interface</h3>
     <p>
-      For virtualized environments running under QEMU or POSIX host emulation, B-System provides a cleanroom implementation of the VirtIO-GPU 3D (virgl) pipeline:
+      The PS2 backend exposes two entry paths into the same Graphics Synthesizer packet pipeline:
     </p>
     <ul>
-      <li><strong>Complete gl_ops_t Dispatch</strong>: Implements all 26 vector table methods including matrix stacks, lighting, materials, and display lists.</li>
-      <li><strong>View-Space Normal Lighting</strong>: Transforms normals by the upper 3x3 modelview matrix and computes Lambertian diffuse lighting ($N \cdot L$) against directional sources.</li>
-      <li><strong>Screen-Space Winding &amp; Culling</strong>: Correctly identifies counter-clockwise (CCW) front-facing triangles in top-left origin coordinates (<code>area &lt; 0</code>), eliminating back-facing polygons without culling front-facing facets.</li>
-      <li><strong>Palette Unification</strong>: Packs true 32-bit ARGB8888 words (<code>0xFFRRGGBB</code>), matching SDL2 <code>SDL_BLENDMODE_NONE</code> streaming textures and eliminating white fog or translucency leaks.</li>
+      <li><strong>Path A — Direct EE/VU0 Geometry (Quake, XMB, Lil Cu 64):</strong> Applications call <code>eegs_geom_world_poly()</code> / <code>eegs_geom_world_tris()</code> or pixel-space retained batchers (<code>eegs_geom_grid_px()</code>, <code>eegs_geom_tex_quads_px()</code>). On PS2, <code>ps2_vu0_transform_batch()</code> offloads 4&times;4 MVP transformation to <strong>VU0 (COP2)</strong>; <code>ps2_vu1_geom.c</code> additionally provides a 16-byte-aligned <strong>VU1 microprogram</strong> (<code>VU1GeomPipe_CodeStart</code>, MVP at <code>VU1_MEM_MVP_ROW0..3</code>, light at rows 4–5) that formats <code>REGLIST</code> GIFTAGs (<code>REGS=0x5210</code>: <code>PRIM</code>, <code>RGBAQ</code>, <code>ST</code>, <code>XYZ2</code>).</li>
+      <li><strong>Path B — Immediate-Mode GL via TinyGL Front-End:</strong> Standard GL callers (<code>glgears</code>) run transform, lighting, and 6-plane clipping in <code>tinygl/vertex_stage.c</code> (using hardware-safe truncation <code>ps2_sf_fixsfsi()</code> under <code>BTRON_PS2_FP_HW</code>), then emit finished screen triangles into <code>eegs_triangle()</code> instead of software ZBuffer spans.</li>
+      <li><strong>GIF Packet Staging &amp; DMAC Channel 2 Ring (<code>backend_eegs.c</code>, <code>eegs_present.c</code>, <code>ps2_gif_ring.c</code>):</strong> <code>eegs_frame_begin()</code> records up to <code>EEGS_CHAIN_MAX=40</code> primitive chains per frame with automatic <code>PRIM</code> coalescing, texel-space <code>ST</code> (<code>eegs_geom_uv_to_st</code> prevents POT padding bleed), and dual-context alpha blending (<code>CTXT=0</code> standard alpha, <code>CTXT=1</code> destination-brighten for XMB ribbons). <code>eegs_present_send()</code> posts 128-bit quadword buffers onto the <strong>512-entry lock-free GIF ring</strong> (<code>ps2_gif_post</code>), which feeds <strong>DMAC Channel 2 (GIF PATH3)</strong> asynchronously while EE prepares the next frame; <code>ps2_gif_reap()</code> synchronizes before page flip.</li>
+      <li><strong>4 MiB eDRAM Layout (<code>ps2_gs_vram.c</code>):</strong> Managed in 8 KiB frame/Z pages (<code>GS_PAGE_FRAME=8192</code>, 9-bit <code>FBA</code>/<code>ZBA</code>) and 256 B texture/blit blocks (<code>GS_PAGE_TEX=256</code>, 14-bit <code>TBA</code>). Two 832&times;600 display pages (<code>GS_VRAM_CANVAS_FBW=13</code> &times; 64 px) alternate via hardware <code>PMODE</code> circuit flip (<code>gs_disp_flip_commit()</code>); remaining eDRAM holds the Z-buffer and 16 KiB-aligned texture planes (<code>gs_vram_take_tex</code>).</li>
+      <li><strong>GScube Multi-Node Scaling (<code>gscube_nexus.c</code>):</strong> Extends the same pipeline to <code>N=1..16</code> paired EE+GS nodes by broadcasting 16-byte-aligned <code>gscube_uniform_payload_t</code> over SIF, partitioning screen tiles per node (<code>gscube_compute_tile_partition</code>), and stitching sub-tiles via GIF <code>Local&rarr;Local</code> BITBLT packets (<code>gscube_build_composite_packet</code>).</li>
     </ul>
 
-    <!-- Section 5: Future Backends Roadmap -->
-    <h2>6. Future Roadmap: The Four Hardware 3D Backends</h2>
-    <p>
-      To expand B-System into bare-metal workstations and vintage consoles, four additional specialized hardware 3D backends are scheduled in the architecture roadmap:
-    </p>
-
-    <h3 id="venus">3. Awe Morris Intel i915 (Venus Engine)</h3>
-    <div class="callout callout-info">
-      <div class="callout-title">Target: Bare-Metal Intel Gen12+ Iris Xe / UHD Graphics (Tiger Lake, Alder Lake, Raptor Lake)</div>
-      Design Specification: <code>doc/txt/VENUS.txt</code>
+    <!-- Section 6: PicoCalc -->
+    <h2 id="picocalc">6. Target 3: PicoCalc (RP2040 / RP2350 Dual-Core + DMA + ST7365P)</h2>
+    <div class="callout callout-success">
+      <div class="callout-title">Native Backend: <code>src/desktop/graphics/picogl/</code> + <code>src/drivers/pico/{pico_core1,st7365p_spi}.c</code></div>
+      Silicon: Dual Cortex-M0+ (RP2040, 264 KiB SRAM) / Cortex-M33 (RP2350, 520 KiB SRAM) &rarr; DMA Ch0 &rarr; SPI1 @ 25 MHz &rarr; ST7365P 320&times;320 IPS
     </div>
+
+    <h3>6.1 Offload Split &amp; Hardware Interface</h3>
     <p>
-      The Venus driver provides bare-metal hardware acceleration on modern Intel PC platforms:
+      A full 320&times;320&times;16-bit framebuffer (200 KiB) plus 32-bit Z-buffer (400 KiB) cannot fit in RP2040's 264 KiB SRAM. PicoGL eliminates the full-screen framebuffer entirely by partitioning the screen into <strong>20 horizontal bands of 16 rows</strong> (<code>PICOGL_BAND_H=16</code>, <code>PICOGL_BANDS=20</code>) and overlapping three hardware engines simultaneously:
     </p>
     <ul>
-      <li><strong>Atomic Display Plane Page-Flipping</strong>: Replaces 3 MB software <code>memcpy</code> frame blitting with atomic <code>PLANE_SURF</code> register updates synchronized to hardware VBLANK, slashing CPU presentation latency from 3.2 ms to 12 microseconds.</li>
-      <li><strong>Gen12 Render &amp; Copy Engines (RCS0 / BCS0)</strong>: Executes hardware BitBlt fragment kernels for rectangular window scrolling, drag previews, and solid fills.</li>
-      <li><strong>Lock-Free Multi-Core Actor Model</strong>: UI plane on Core 0 produces requests into a single-producer queue; GPU request worker thread pinned to Core 1 handles CSB status buffers and ring submissions.</li>
+      <li><strong>Core 0 — Q12 Geometry, Band Binning &amp; Near-Half Raster:</strong> Transforms world/GL triangles using a Q12 fixed-point camera matrix, clips against <code>PICOGL_NEAR=8.0f</code>, projects to integer screen coordinates with Q10 inverse depth (<code>iz = 1024 / w</code>, larger = closer), and packs each triangle into an exact <strong>24-byte</strong> <code>picogl_tri_t</code> (static-asserted). Triangles either bin into <code>s_band[20][16]</code> (7,680 B total), capture into a front-to-back sorted list (<code>picogl_capture</code>), or post directly to Core 1.</li>
+      <li><strong>Core 1 — Interrupt-Free Span Rasterizer (<code>pico_core1.c</code>):</strong> Woken from bootrom via the RP2xxx SIO FIFO handshake (<code>0, 0, 1, VTOR, SP, pico_core1_main</code>) and immediately masks IRQs (<code>cpsid i</code>) so SysTick never preempts rasterization. Core 1 serves two offload modes:
+        <ol>
+          <li><em>SPSC Span Ring (Gears / XMB):</em> Core 0 posts 24-byte triangles into the 128-slot lock-free Nexus ring (<code>PICOGL_SPAN_SLOTS=128</code>, 3,072 B, <code>dmb sy</code> + <code>sev</code>/<code>wfe</code>); Core 1 drains and fills spans concurrently while Core 0 transforms the next strip. <code>picogl_flush_target()</code> / <code>pico_core1_reap()</code> joins before readout.</li>
+          <li><em>Split Near/Far Band Paint (Quake):</em> <code>picogl_paint_band_split()</code> sorts captured triangles front-to-back, paints the near half on Core 0 into the DMA strip with 1-bit/pixel coverage (<code>s_cov[16][10]</code>), and concurrently paints the far half on Core 1 into an isolated <code>far_be</code> strip + <code>s_cov_far[16][10]</code> (zero shared pixel or coverage writes). Core 0 merges uncovered pixels from <code>far_be</code> or sky color.</li>
+        </ol>
+        Edge slopes use a pure software integer stepper with per-band remainder resume (<code>picogl_set_edge_resume</code> / <code>picogl_set_edge_step</code>) rather than the RP2040 SIO hardware divider—avoiding both per-band re-division and the SIO divider's 8-cycle read hazard.
+      </li>
+      <li><strong>DMA Channel 0 &rarr; SPI1 &rarr; ST7365P (<code>st7365p_spi.c</code>):</strong> Streams each completed 320&times;16 big-endian RGB565 band (10 KiB) over SPI1 at 25 MHz (<code>COLMOD=0x55</code>, <code>MADCTL=0x48</code>) while Core 0 and Core 1 rasterize the next ping-pong band. While <code>DMA_CH0_CTRL_TRIG</code> busy bit is set (bit 24 on RP2040, bit 26 on RP2350), <code>st7365p_dma_wait()</code> yields CPU cycles to a registered work slice (<code>st7365p_set_wait_slice</code>) instead of spinning idle.</li>
     </ul>
 
-    <h3 id="libdragon">4. OpenGL for LibDragon (Nintendo 64)</h3>
-    <div class="callout callout-info">
-      <div class="callout-title">Target: NEC VR4300 RISC CPU with Reality Coprocessor (RCP)</div>
-      Architecture: Reality Signal Processor (RSP) Microcode &amp; Reality Display Processor (RDP)
-    </div>
-    <p>
-      Adapted from the LibDragon homebrew ecosystem, this backend brings OpenGL ES 1.1 to the Nintendo 64 architecture:
-    </p>
-    <ul>
-      <li><strong>RSP Vector Geometry Engine</strong>: Offloads vertex transformation, 4x4 matrix multiplication, clipping, and lighting calculations to the vector SIMD RSP unit running specialized geometry microcode.</li>
-      <li><strong>RDP Hardware Rasterization</strong>: Commands stream directly via DMA to the RDP 1-cycle pipeline for hardware depth testing (16-bit Z-buffer in RDRAM), Gouraud shading, and perspective-correct texture mapping.</li>
-      <li><strong>Zero-Copy Desktop Scanout</strong>: Video Interface (VI) scanout displays RDRAM framebuffers natively without CPU intervention.</li>
-    </ul>
-
-    <h3 id="ps2gl">5. OpenGL for PlayStation 2 (ps2dev / ps2gl)</h3>
-    <div class="callout callout-info">
-      <div class="callout-title">Target: Sony PlayStation 2 (Emotion Engine R5900 + Graphic Synthesizer)</div>
-      Architecture: Vector Unit 1 (VU1) Parallel Pipeline &amp; 4 MB eDRAM GS Blitter
-    </div>
-    <p>
-      Leveraging the battle-tested <code>ps2gl</code> architecture pioneered by the ps2dev community:
-    </p>
-    <ul>
-      <li><strong>VU1 Geometry Co-Processor</strong>: Vector Unit 1 executes microprograms in parallel with the 294 MHz R5900 core, transforming vertices and computing lighting at 66 million polygons/sec peak throughput.</li>
-      <li><strong>VIF1 Direct DMA Packaging</strong>: Geometry batches are packed into VIF packets and transferred via high-speed DMA directly to the Graphic Synthesizer.</li>
-      <li><strong>GS 4 MB Ultra-Wide eDRAM</strong>: Massive 48 GB/s internal memory bandwidth enables free 32-bit Z-buffering and alpha blending with zero bus stalls.</li>
-    </ul>
-
-    <h3 id="vc4">6. Broadcom VideoCore IV (Raspberry Pi)</h3>
-    <div class="callout callout-info">
-      <div class="callout-title">Target: Raspberry Pi 2, 3, and Pi 400 (BCM2836 / BCM2837 / BCM2711)</div>
-      Architecture: VideoCore IV 3D (V3D) Tile-Based Deferred Rasterizer (TBDR)
-    </div>
-    <p>
-      Direct hardware OpenGL ES 1.1 / 2.0 driver interfacing with the Broadcom VideoCore IV 3D hardware core:
-    </p>
-    <ul>
-      <li><strong>Tile-Based Deferred Rendering (TBDR)</strong>: Divides the 1024x768 screen into 64x64 pixel tiles. Primitives are binned into tile memory before rasterization, drastically reducing memory bandwidth on LPDDR2/LPDDR4 memory.</li>
-      <li><strong>Direct MMIO V3D Control</strong>: Communicates with V3D register apertures (<code>0x3F000000</code> / <code>0xFE000000</code>), programming binning memory and render control blocks without Linux kernel or proprietary firmware blobs.</li>
-      <li><strong>Hardware Cursor Overlay</strong>: Maps the BTRON mouse pointer directly to the HVS (Hardware Video Scaler) overlay plane for zero-overhead cursor motion.</li>
-    </ul>
-
-    <!-- Section 6: Credits -->
+    <!-- Section 7: Credits -->
     <h2 id="credits">7. Credits &amp; Acknowledgements</h2>
-    <p>
-      The B-System OpenGL 3D Subsystem stands upon the pioneering engineering of several luminaries in computer graphics and systems architecture:
-    </p>
     <div class="feature-box" style="border-left-color: #008080;">
       <ul>
-        <li><strong>Fabrice Bellard</strong>: Creator of TinyGL, whose clean C-based fixed-point 3D rasterization architecture demonstrated that complete 3D graphics can run on bare-metal systems without external dependencies.</li>
-        <li><strong>C-Chads Community</strong>: Modernizers of TinyGL, whose 32-bit cleanups and bug fixes formed the foundation of our bare-metal UEFI TinyGL backend.</li>
-        <li><strong>Brian Paul</strong>: Author of the original <code>glgears</code> demonstration and founder of Mesa 3D, whose work defined modern open-source 3D graphics standards.</li>
-        <li><strong>Gerd Hoffmann</strong>: Principal architect of the VirtIO-GPU and virgl 3D protocol specifications at Red Hat, enabling hypervisor-accelerated 3D graphics.</li>
-        <li><strong>Dr. Ken Sakamura</strong>: Founder of the TRON Project and architect of BTRON, whose vision of responsive, aesthetically unified workstations continues to inspire our implementation.</li>
+        <li><strong>Fabrice Bellard &amp; C-Chads Community:</strong> Creators and modernizers of TinyGL, providing the freestanding C99 fixed-function GL pipeline and ZBuffer rasterizer.</li>
+        <li><strong>Brian Paul:</strong> Author of <code>glgears</code> and founder of Mesa 3D.</li>
+        <li><strong>Gerd Hoffmann:</strong> Architect of the VirtIO-GPU and <code>virgl</code> 3D specification.</li>
+        <li><strong>Dr. Ken Sakamura:</strong> Founder of the TRON Project and BTRON architecture.</li>
+        <li><strong>Synrc Research Center:</strong> Clean-room bare-metal V3D 4.2, EE/VU/GS, GScube L6, and PicoGL dual-core band engines.</li>
       </ul>
     </div>
 
