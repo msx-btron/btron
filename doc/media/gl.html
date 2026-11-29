@@ -35,31 +35,22 @@
       <div class="nav-heading">Overview</div>
       <a href="index.html" class="nav-link">B-Media Home</a>
 
-      <div class="nav-heading">Part 1: Foundations</div>
+      <div class="nav-heading">Chapter 1: Introduction</div>
       <div class="nav-sublinks">
-        <a href="#intro" class="nav-sublink">0. Programmer's View &amp; Syntax</a>
-        <a href="#foundations" class="nav-sublink">1. Pipeline Theory (Stages 1–7)</a>
-        <a href="#practices" class="nav-sublink">2. Best Practices &amp; Limits</a>
+        <a href="#intro" class="nav-sublink">1. Programmer's View of B-GL</a>
+        <a href="#foundations" class="nav-sublink">2. Pipeline Theory (Stages 1–7)</a>
       </div>
 
-      <div class="nav-heading">Part 2: Subsystem Map</div>
+      <div class="nav-heading">Chapter 2: Codebase &amp; Backends</div>
       <div class="nav-sublinks">
-        <a href="#subfolders" class="nav-sublink">3. Subfolder &amp; Export Table</a>
-        <a href="#dispatch" class="nav-sublink">4. Dispatch &amp; EGL-lite Bridge</a>
-        <a href="#offload-matrix" class="nav-sublink">5. Target Offload Matrix</a>
+        <a href="#codebase" class="nav-sublink">3. Codebase &amp; Dispatch</a>
+        <a href="#native-targets" class="nav-sublink">4. Native Video Processors</a>
       </div>
 
-      <div class="nav-heading">Part 3: Native Targets</div>
+      <div class="nav-heading">Appendices</div>
       <div class="nav-sublinks">
-        <a href="#pi400" class="nav-sublink">6. Pi 400 (BCM2711 V3D 4.2)</a>
-        <a href="#ps2" class="nav-sublink">7. PlayStation 2 (EE/VU/GS)</a>
-        <a href="#picocalc" class="nav-sublink">8. PicoCalc (RP2xxx Core1/DMA)</a>
-      </div>
-
-      <div class="nav-heading">Part 4: Reference</div>
-      <div class="nav-sublinks">
-        <a href="#state-boundary" class="nav-sublink">9. State &amp; ES/SC Boundary</a>
-        <a href="#credits" class="nav-sublink">10. Credits</a>
+        <a href="#state-boundary" class="nav-sublink">A. Initial State &amp; ES/SC Boundary</a>
+        <a href="#credits" class="nav-sublink">B. Credits &amp; References</a>
       </div>
 
       <div class="nav-heading">B-Media Pages</div>
@@ -98,8 +89,64 @@
       to a target's retained geometry fast-path (<code>eegs_geom.h</code>, <code>picogl.h</code>).
     </div>
 
+    <!-- Detailed FreeBSD-Style Table of Contents -->
+    <nav class="book-toc" aria-label="Table of Contents">
+      <div class="book-toc-title">Table of Contents</div>
+      <div class="book-toc-grid">
+        <div>
+          <div class="book-toc-part">Chapter 1. Introduction &amp; Programming Model</div>
+          <ul>
+            <li><a href="#intro">1. A Programmer's View of B-GL</a>
+              <ul>
+                <li><a href="#intro-precision">1.1 Numerical Precision &amp; Non-Termination</a></li>
+                <li><a href="#intro-syntax">1.2 Command Syntax &amp; B-GL Type Correspondence</a></li>
+                <li><a href="#intro-begin">1.3 Begin/End Objects &amp; Vertex Specification</a></li>
+              </ul>
+            </li>
+            <li><a href="#foundations">2. Pipeline Theory: From Projective Geometry to Silicon</a>
+              <ul>
+                <li><a href="#stage-mvp">2.1 MVP Transform &amp; Lighting</a></li>
+                <li><a href="#stage-clip">2.2 Clipping &amp; Primitive Assembly</a></li>
+                <li><a href="#stage-raster">2.3 Rasterization &amp; Span Fill</a></li>
+                <li><a href="#stage-shade">2.4 Shading, Texture Mapping &amp; Alpha Blending</a></li>
+                <li><a href="#stage-depth">2.5 Depth Test, Clears &amp; Display Lists</a></li>
+                <li><a href="#stage-offload">2.6 Offload Interface (CPU and Coprocessor Coupling)</a></li>
+                <li><a href="#stage-memory">2.7 Static Memory Capacity Limitations</a></li>
+              </ul>
+            </li>
+          </ul>
+        </div>
+        <div>
+          <div class="book-toc-part">Chapter 2. Codebase &amp; Native Backends Guide</div>
+          <ul>
+            <li><a href="#codebase">3. Codebase Architecture &amp; Dispatch</a>
+              <ul>
+                <li><a href="#practices">3.1 Backend Best Practices &amp; Hard Limitations</a></li>
+                <li><a href="#subfolders">3.2 Subfolder Coverage &amp; Exported API Map</a></li>
+                <li><a href="#dispatch">3.3 Dispatch Architecture &amp; EGL-lite Surface Bridge</a></li>
+                <li><a href="#offload-matrix">3.4 Native Target Hardware Offload Matrix</a></li>
+              </ul>
+            </li>
+            <li><a href="#native-targets">4. Native Video Processor Backends</a>
+              <ul>
+                <li><a href="#pi400">4.1 Raspberry Pi 400 (BCM2711 · VideoCore VI V3D 4.2)</a></li>
+                <li><a href="#ps2">4.2 Sony PlayStation 2 (EE R5900 · VU0/VU1 · DMAC GIF · GS)</a></li>
+                <li><a href="#picocalc">4.3 PicoCalc (RP2040 / RP2350 Dual-Core + DMA + ST7365P)</a></li>
+              </ul>
+            </li>
+          </ul>
+
+          <div class="book-toc-part">Appendices</div>
+          <ul>
+            <li><a href="#state-boundary">Appendix A. Initial Context State &amp; ES/SC Profile Boundary</a></li>
+            <li><a href="#credits">Appendix B. Credits &amp; Specification References</a></li>
+          </ul>
+        </div>
+      </div>
+    </nav>
+
     <!-- Section 0: Programming Manual Intro -->
-    <h2 id="intro">0. Programming Manual: A Programmer's View of B-GL</h2>
+    <h2 id="intro">1. A Programmer's View of B-GL</h2>
     <p>
       B-GL draws <em>primitives</em> subject to a set of independently selectable modes. Each primitive is a point, line segment, triangle, or quadrilateral strip. Each mode may be changed independently — setting one mode does not alter others, though enabled modes interact across the pipeline to determine what is ultimately written to the render target. Modes are configured and primitives specified by issuing <em>commands</em> through the 33-method <code>gl_ops_t</code> dispatch table (<code>g_gl</code>) or a target's retained geometry interface (<code>eegs_geom.h</code>, <code>picogl.h</code>).
     </p>
@@ -113,7 +160,7 @@
       B-GL gives direct control over transformation matrices, lighting coefficients, texturing, depth testing, and alpha compositing — it specifies <em>how</em> geometry is rendered rather than modeling complex scene graphs. Execution follows a <strong>client–server context model</strong>: a task issues commands to a bound B-GL context (and on GScube L6, broadcasts uniforms across up to 16 paired EE+GS nodes); issuing GL commands with no active context (<code>g_gl == NULL</code>) is undefined. Framebuffer allocation, window clipping, and physical scanout belong to the BTRON Window System (<code>WND</code> + <strong>EGL-lite</strong> in <code>gles/egl_surface.c</code>); B-GL itself has no commands to configure CRT/HDMI/SPI scanout or hardware gamma.
     </p>
 
-    <h3>0.1 Numerical Precision &amp; Non-Termination</h3>
+    <h3 id="intro-precision">1.1 Numerical Precision &amp; Non-Termination</h3>
     <p>
       In accordance with the formal OpenGL 1.1 arithmetic contract, floating-point operations in B-GL maintain relative accuracy of at least 1 part in 10<sup>5</sup>, with representable magnitude &ge; 2<sup>32</sup> for positional and normal coordinates and &ge; 2<sup>10</sup> for colors and texture coordinates, satisfying <code>x · 0 = 0</code>, <code>1 · x = x</code>, <code>x + 0 = x</code>, and <code>0<sup>0</sup> = 1</code>. Any representable IEEE-754 binary32 value (including &minus;0 and subnormals) is legal input; <strong>division by zero (including degenerate normalization or <i>w<sub>c</sub></i> = 0) and non-finite inputs yield unspecified results but must never trap, hang, or terminate the RTOS task.</strong> Where bare-metal silicon uses deterministic fixed-point stages, B-GL defines their exact domains:
     </p>
@@ -148,7 +195,7 @@
       </tbody>
     </table>
 
-    <h3>0.2 Command Syntax &amp; B-GL Type Correspondence</h3>
+    <h3 id="intro-syntax">1.2 Command Syntax &amp; B-GL Type Correspondence</h3>
     <p>
       B-GL commands follow the ANSI C suffix grammar <code>rtype glName{&epsilon;234}{&epsilon;ifd}{&epsilon;v}([args,] T arg1, &hellip;, T argN [, args]);</code> where the optional digit gives arity (2, 3, or 4), the type letter selects argument width, and a trailing <code>v</code> denotes a pointer to an array of <i>N</i> values consumed on call:
     </p>
@@ -184,7 +231,7 @@
       </tbody>
     </table>
 
-    <h3>0.3 Begin/End Objects &amp; Vertex Specification</h3>
+    <h3 id="intro-begin">1.3 Begin/End Objects &amp; Vertex Specification</h3>
     <p>
       <code>glBegin(GLenum mode)</code> and <code>glEnd()</code> bracket immediate-mode primitive streams via a single mode state variable (either <em>inactive</em> or the active primitive type). Only vertex-attribute commands (<code>glVertex3f</code>, <code>glVertex2f</code>, <code>glNormal3f</code>, <code>glColor3f</code>/<code>3fv</code>/<code>4f</code>, <code>glTexCoord2f</code>/<code>2fv</code>) are valid inside a <code>glBegin</code>/<code>glEnd</code> pair; mode-changing calls inside a pair are undefined. Every vertex carries four homogeneous coordinates <code>{x, y, z, w}</code>: <code>glVertex2f(x, y)</code> implicitly sets <code>z = 0, w = 1</code>; <code>glVertex3f(x, y, z)</code> implicitly sets <code>w = 1</code>; <code>glColor3f</code>/<code>3fv</code> implicitly sets <code>a = 1.0</code>.
     </p>
@@ -229,7 +276,7 @@
     </p>
 
     <!-- Section 1: Academic Introduction -->
-    <h2 id="foundations">1. Theoretical Foundations: From Projective Geometry to Silicon</h2>
+    <h2 id="foundations">2. Pipeline Theory: From Projective Geometry to Silicon</h2>
     <p>
       Real-time 3D rasterization solves a single mathematical problem under a hard frame deadline:
       given a set of triangles defined in 3D object space <code>ℝ³</code>, determine which
@@ -248,7 +295,7 @@
       <li><strong>Static Memory Capacity:</strong> Bounded tile, vertex, texture &amp; ring pools (JPL Rule 3).</li>
     </ul>
 
-    <h3>1.1 MVP Transform &amp; Lighting</h3>
+    <h3 id="stage-mvp">2.1 MVP Transform &amp; Lighting</h3>
     <p>
       Vertices enter in homogeneous projective coordinates <code><b>v</b> = {x,y,z,1}ᵀ ∈ ℙ³</code> so that
       affine translations, rotations, scales, and perspective projection all compose into a single 4 &times; 4 matrix product:
@@ -346,7 +393,7 @@
       microcontrollers (RP2040 Cortex-M0+).
     </div>
 
-    <h3>1.2 Clipping &amp; Primitive Assembly</h3>
+    <h3 id="stage-clip">2.2 Clipping &amp; Primitive Assembly</h3>
     <p>
       Before dividing by <i>w<sub>c</sub></i> to obtain Normalized Device Coordinates (NDC), primitives must
       be clipped against the six homogeneous frustum half-spaces <code>d<sub>k</sub>(<b>v</b>) = w<sub>c</sub> &plusmn; {x<sub>c</sub>, y<sub>c</sub>, z<sub>c</sub>} &ge; 0</code>:
@@ -389,7 +436,7 @@
       hardware <code>SCISSOR</code> rectangle handles screen edges.
     </p>
 
-    <h3>1.3 Rasterization &amp; Span Fill</h3>
+    <h3 id="stage-raster">2.3 Rasterization &amp; Span Fill</h3>
     <p>
       Rasterization converts continuous 2D triangle vertices into discrete pixel coverage at pixel centers
       <code>{x+½, y+½}</code> using the oriented half-space edge function for each directed edge
@@ -415,7 +462,7 @@
       then rasterized entirely inside fast on-chip SRAM/cache and written out once linearly.</li>
     </ul>
 
-    <h3>1.4 Shading, Texture Mapping &amp; Alpha Blending</h3>
+    <h3 id="stage-shade">2.4 Shading, Texture Mapping &amp; Alpha Blending</h3>
     <p>
       Linearly interpolating attributes across screen space is exact only for orthographic projection or
       quantities divided by <i>w<sub>c</sub></i>. Under perspective projection, any vertex attribute <i>f</i>
@@ -454,7 +501,7 @@
       (<code>dst · (1 + src)</code>).
     </p>
 
-    <h3>1.5 Depth Test, Clears &amp; Display Lists</h3>
+    <h3 id="stage-depth">2.5 Depth Test, Clears &amp; Display Lists</h3>
     <p>
       <code>glClearColor(r, g, b, a)</code> sets the background color and <code>glClear(mask)</code> clears
       <code>GL_COLOR_BUFFER_BIT</code> and/or <code>GL_DEPTH_BUFFER_BIT</code>. With <code>glEnable(GL_DEPTH_TEST)</code>,
@@ -475,7 +522,7 @@
       once at startup (e.g., <code>glgears</code> meshes) and replay them on every animation frame with zero heap allocation.
     </p>
 
-    <h3>1.6 Offload Interface (CPU and Coprocessor Coupling)</h3>
+    <h3 id="stage-offload">2.6 Offload Interface (CPU and Coprocessor Coupling)</h3>
     <p>
       Offloading rasterization fails if the CPU stalls waiting for the video processor to finish every draw call. Every native B-System backend decouples producer and consumer through an explicit asynchronous transport:
     </p>
@@ -485,13 +532,15 @@
       <li><strong>Lock-Free Inter-Core Ring + Peripheral DMA (PicoCalc):</strong> Core 0 publishes 24-byte triangles into a 128-slot Nexus SPSC ring (<code>dmb sy</code> + <code>sev</code>/<code>wfe</code>) consumed by IRQ-masked Core 1, while DMA Channel 0 simultaneously bursts the previous completed band over SPI1.</li>
     </ul>
 
-    <h3>1.7 Static Memory Capacity Limitations</h3>
+    <h3 id="stage-memory">2.7 Static Memory Capacity Limitations</h3>
     <p>
       Embedded and bare-metal systems cannot tolerate heap fragmentation or unbounded dynamic growth inside a 60 Hz frame loop. Every stage therefore operates inside compile-time static pools: if a scene exceeds a backend's vertex buffer, chain table, texture pool, or band bin capacity, the excess is explicitly counted in telemetry (<code>eegs_chain_dropped</code>, <code>picogl_drop</code>, <code>ps2_gif_stats_t.refused</code>) rather than corrupting memory.
     </p>
 
-    <!-- Section 2: Best Practices & Backend Limitations -->
-    <h2 id="practices">2. Backend Best Practices &amp; Hard Limitations</h2>
+    <!-- Section 3: Codebase Architecture & Dispatch -->
+    <h2 id="codebase">3. Codebase Architecture &amp; Dispatch</h2>
+
+    <h3 id="practices">3.1 Backend Best Practices &amp; Hard Limitations</h3>
     <p>
       To write 3D applications that run at full frame rate across Pi 400, PlayStation 2, and PicoCalc without hitting silent fallbacks or pool overflows, follow these architectural rules:
     </p>
@@ -559,7 +608,7 @@
     </table>
 
     <!-- Section 3: Subfolder & Export Summary Table -->
-    <h2 id="subfolders">3. Subfolder Coverage &amp; Exported API Map</h2>
+    <h3 id="subfolders">3.2 Subfolder Coverage &amp; Exported API Map</h3>
     <p>
       The 3D subsystem lives in <code>src/desktop/graphics/</code> with public GL constants in <code>include/graphics/gl.h</code>. Each subfolder owns one distinct layer or backend:
     </p>
@@ -632,7 +681,7 @@
     </table>
 
     <!-- Section 4: Dispatch & EGL-lite Bridge -->
-    <h2 id="dispatch">4. Dispatch Architecture &amp; EGL-lite Surface Bridge</h2>
+    <h3 id="dispatch">3.3 Dispatch Architecture &amp; EGL-lite Surface Bridge</h3>
     <p>
       <code>gles/gl_dispatch.h</code> defines the <code>GL_BACKEND</code> enum (<code>GL_BACKEND_TINYGL=0</code>, <code>VIRGL=1</code>, <code>I915=2</code>, <code>EEGS=3</code>, <code>V3D=4</code>, <code>PICOGL=5</code>) and the 33-pointer <code>gl_ops_t</code> table. Calling <code>gl_init(backend, w, h, pixel_buf)</code> installs <code>g_gl</code>; <code>gl_active_backend()</code> reports what actually bound (for example, <code>GL_BACKEND_V3D</code> falls back to TinyGL if hardware V3D probing fails in QEMU).
     </p>
@@ -656,7 +705,7 @@
     </p>
 
     <!-- Section 5: Native Hardware Offload Matrix -->
-    <h2 id="offload-matrix">5. Native Target Hardware Offload Matrix</h2>
+    <h3 id="offload-matrix">3.4 Native Target Hardware Offload Matrix</h3>
     <p>
       Each production hardware target splits the 3D pipeline along its strongest silicon boundary—never forcing a bus or coprocessor to do work that stalls it:
     </p>
@@ -716,14 +765,14 @@
       </tbody>
     </table>
 
-    <!-- Section 6: Raspberry Pi 400 -->
-    <h2 id="pi400">6. Target 1: Raspberry Pi 400 (BCM2711 · VideoCore VI V3D 4.2)</h2>
+    <!-- Section 4: Native Video Processor Backends -->
+    <h2 id="native-targets">4. Native Video Processor Backends</h2>
+
+    <h3 id="pi400">4.1 Raspberry Pi 400 (BCM2711 · VideoCore VI V3D 4.2)</h3>
     <div class="callout callout-success">
       <div class="callout-title">Native Backend: <code>src/desktop/graphics/v3d/</code> + <code>src/drivers/broadcom/</code></div>
       Silicon: Broadcom BCM2711 VideoCore VI (V3D 4.2) &nbsp;·&nbsp; MMIO: <code>0xFEC00000</code> (VC Bus <code>0x7EC00000</code>) &nbsp;·&nbsp; Clock: 800 MHz via Property Mailbox Ch 8
     </div>
-
-    <h3>6.1 Offload Split &amp; Hardware Interface</h3>
     <p>
       <code>v3d_init()</code> powers on the V3D domain and sets the 800 MHz clock through the VideoCore Property Mailbox (<code>g_mmio_base + 0xB880</code>, channel 8), then probes <code>V3D_IDENT0..3</code> (<code>0x0000..0x000C</code>) to confirm V3D 4.2 technology and QPU slice count. If hardware is absent (e.g., QEMU), <code>v3d_is_available()</code> returns <code>false</code> and <code>gl_init()</code> cleanly falls back to TinyGL.
     </p>
@@ -736,14 +785,11 @@
       <li><strong>CLE Thread 0 — Tile Rendering &amp; QPU Shading:</strong> Builds <code>s_v3d_cl_render[64 KiB]</code> targeting <code>s_render_target_phys</code> (bound via <code>v3d_set_render_target()</code>), executes per-tile sublists on the QPU array using <code>s_v3d_shader_records[]</code> and <code>s_v3d_tex_pool[256 KiB]</code> (up to 64 textures), and triggers execution via <code>V3D_CLE_CT0EA</code> (<code>0x00104</code>).</li>
     </ul>
 
-    <!-- Section 7: PlayStation 2 -->
-    <h2 id="ps2">7. Target 2: Sony PlayStation 2 (EE R5900 · VU0/VU1 · DMAC GIF · GS)</h2>
+    <h3 id="ps2">4.2 Sony PlayStation 2 (EE R5900 · VU0/VU1 · DMAC GIF · GS)</h3>
     <div class="callout callout-success">
       <div class="callout-title">Native Backend: <code>src/desktop/graphics/eegs/</code> + <code>src/drivers/playstation2/</code></div>
       Silicon: Emotion Engine (294 MHz MIPS R5900 + VU0 + VU1) &rarr; DMAC Ch2 GIF &rarr; Graphics Synthesizer (4 MiB eDRAM @ 48 GB/s)
     </div>
-
-    <h3>7.1 Offload Split &amp; Hardware Interface</h3>
     <p>
       The PS2 backend exposes two entry paths into the same Graphics Synthesizer packet pipeline:
     </p>
@@ -755,14 +801,11 @@
       <li><strong>GScube Multi-Node Scaling (<code>gscube_nexus.c</code>):</strong> Extends the same pipeline to <code>N=1..16</code> paired EE+GS nodes by broadcasting 16-byte-aligned <code>gscube_uniform_payload_t</code> over SIF, partitioning screen tiles per node (<code>gscube_compute_tile_partition</code>), and stitching sub-tiles via GIF <code>Local&rarr;Local</code> BITBLT packets (<code>gscube_build_composite_packet</code>).</li>
     </ul>
 
-    <!-- Section 8: PicoCalc -->
-    <h2 id="picocalc">8. Target 3: PicoCalc (RP2040 / RP2350 Dual-Core + DMA + ST7365P)</h2>
+    <h3 id="picocalc">4.3 PicoCalc (RP2040 / RP2350 Dual-Core + DMA + ST7365P)</h3>
     <div class="callout callout-success">
       <div class="callout-title">Native Backend: <code>src/desktop/graphics/picogl/</code> + <code>src/drivers/pico/</code></div>
       Silicon: Dual Cortex-M0+ (RP2040, 264 KiB SRAM) / Cortex-M33 (RP2350, 520 KiB SRAM) &rarr; DMA Ch0 &rarr; SPI1 @ 25 MHz &rarr; ST7365P 320&times;320 IPS
     </div>
-
-    <h3>8.1 Offload Split &amp; Hardware Interface</h3>
     <p>
       A full 320&times;320&times;16-bit framebuffer (200 KiB) plus 32-bit Z-buffer (400 KiB) cannot fit in RP2040's 264 KiB SRAM. PicoGL eliminates the full-screen framebuffer entirely by partitioning the screen into <strong>20 horizontal bands of 16 rows</strong> (<code>PICOGL_BAND_H=16</code>, <code>PICOGL_BANDS=20</code>) and overlapping three hardware engines simultaneously:
     </p>
@@ -779,7 +822,7 @@
     </ul>
 
     <!-- Section 9: Initial State & ES/SC Profile Boundary -->
-    <h2 id="state-boundary">9. Initial Context State &amp; ES 1.1 / SC 1.0 Profile Boundary</h2>
+    <h2 id="state-boundary">Appendix A. Initial Context State &amp; ES 1.1 / SC 1.0 Profile Boundary</h2>
     <p>
       Upon <code>gl_init()</code> / <code>egl_create_window_surface()</code>, every B-GL context starts in a deterministic initial state aligned with OpenGL 1.1 Chapter 6 and the embedded RTOS safety-critical profile:
     </p>
@@ -825,7 +868,7 @@
     </p>
 
     <!-- Section 10: Credits -->
-    <h2 id="credits">10. Credits &amp; Acknowledgements</h2>
+    <h2 id="credits">Appendix B. Credits &amp; Specification References</h2>
     <div class="feature-box" style="border-left-color: #008080;">
       <ul>
         <li><strong>Mark Segal &amp; Kurt Akeley (Silicon Graphics, Inc., 1997):</strong> <em>The OpenGL Graphics System: A Specification (Version 1.1)</em>, published via the Khronos Registry (<code>glspec11.pdf</code>) — formal mathematical and state-machine basis for B-GL.</li>
