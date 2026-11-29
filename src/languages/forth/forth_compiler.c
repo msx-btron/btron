@@ -446,10 +446,10 @@ int forth_eval(ForthVM *vm, const char *line) {
 }
 
 /* ── FBC1 image ───────────────────────────────────────────────────
- * Big-endian. Magic FBC1, version 2, cell size, word count, entry index,
- * prelude length, and the byte gap before the first header.
- * Each word is namelen, name, body_len, body, tail_len. tail_len is the
- * zero-filled gap after the body (ALLOT and the next VARIABLE cell).
+ * Big-endian. Magic FBC1, version 3, cell size, word count, entry index,
+ * prelude length, the byte gap before the first header, and the first
+ * user-token index. Each word is namelen, name, body_len, body, tail_len.
+ * tail_len is the zero-filled gap after the body (ALLOT and the next VARIABLE cell).
  * Absolute b(lit) addresses are not relocated: a cold load must start at
  * the same here the image was compiled from. The prelude is the source
  * lines that are not definitions (INIT-PALETTE, LOAD-FILE) and is eval'd
@@ -457,8 +457,8 @@ int forth_eval(ForthVM *vm, const char *line) {
  */
 
 #define FORTH_FBC_MAX_WORDS 64
-#define FORTH_FBC_VERSION   2
-#define FORTH_FBC_HDR       16
+#define FORTH_FBC_VERSION   3
+#define FORTH_FBC_HDR       18
 
 static void fbc_put_u16(uint8_t *p, uint16_t v) {
     p[0] = (uint8_t)((v >> 8) & 0xFF);
@@ -515,6 +515,8 @@ int forth_fbc_save(const ForthVM *vm, const ForthVMMark *since,
     int emitted;
     int entry_index;
     uint32_t lead;
+    uint16_t user_base;
+    uint16_t seq;
     size_t o;
 
     if (out_len) *out_len = 0;
@@ -582,12 +584,26 @@ int forth_fbc_save(const ForthVM *vm, const ForthVMMark *since,
     emitted = 0;
     entry_index = -1;
     lead = 0;
+    user_base = 0xFFFF;
+    seq = 0;
     for (i = 0; i < n; i++) {
+        uint16_t tok = 0xFFFF;
         if (!words[i].is_user) continue;
+        if (words[i].pfa >= 2) {
+            uint8_t b0 = vm->arena[words[i].pfa - 2];
+            uint8_t b1 = vm->arena[words[i].pfa - 1];
+            if (b0 >= FORTH_TOK_PFX_USER0 && b0 <= FORTH_TOK_PFX_USER7) {
+                tok = (uint16_t)(((uint16_t)(b0 - FORTH_TOK_PFX_USER0) << 8) | b1);
+            }
+        }
         if (emitted == 0) {
             if (words[i].header < floor) return -1;
             lead = (uint32_t)(words[i].header - floor);
+            user_base = tok;
+        } else if (user_base == 0xFFFF || tok != (uint16_t)(user_base + seq)) {
+            return -1;
         }
+        seq++;
         entry_index = emitted;
         emitted++;
     }
@@ -604,6 +620,7 @@ int forth_fbc_save(const ForthVM *vm, const ForthVMMark *since,
     fbc_put_u16(dst + 8, entry_index < 0 ? 0xFFFF : (uint16_t)entry_index);
     fbc_put_u16(dst + 10, (uint16_t)boot_len);
     fbc_put_u32(dst + 12, lead);
+    fbc_put_u16(dst + 16, user_base);
     o = FORTH_FBC_HDR;
 
     for (i = 0; i < n; i++) {
@@ -652,6 +669,7 @@ typedef struct {
     uint16_t entry_index;
     uint16_t boot_len;
     uint32_t lead;
+    uint16_t user_base;
     uint16_t index;
 } FbcCur;
 
@@ -666,6 +684,7 @@ static int fbc_open(FbcCur *c, const uint8_t *src, size_t len) {
     c->entry_index = fbc_get_u16(src + 8);
     c->boot_len = fbc_get_u16(src + 10);
     c->lead = fbc_get_u32(src + 12);
+    c->user_base = fbc_get_u16(src + 16);
     c->o = FORTH_FBC_HDR;
     c->index = 0;
     if (c->nwords > FORTH_FBC_MAX_WORDS) return -1;
@@ -925,12 +944,24 @@ __attribute__((weak)) int vfs_store_file(const char *path, const char *buf, size
     (void)path; (void)buf; (void)bytes;
     return -1;
 }
-/* The desktop image links forth_verifier.c, which replaces this stub. */
-__attribute__((weak)) int forth_verify_body(const uint8_t *code, size_t len,
-                                            char *err, size_t err_len) {
-    (void)code; (void)len;
+/* Desktop links dsp_bsf.c, which replaces this stub. */
+__attribute__((weak)) int bsf_shell_compile(const char *path, char *err, size_t err_len) {
+    (void)path;
+    if (err && err_len > 0) rt_strscpy(err, "forthc: B-Sound compiler is not linked", err_len);
+    return -1;
+}
+/* Desktop links forth_verifier.c, which replaces these stubs. */
+__attribute__((weak)) int forth_verify_body_env(const uint8_t *code, size_t len,
+                                                char *err, size_t err_len,
+                                                const int16_t *user_d, uint16_t user_base,
+                                                uint16_t user_n, int32_t *out_d) {
+    (void)code; (void)len; (void)user_d; (void)user_base; (void)user_n; (void)out_d;
     if (err && err_len > 0) rt_strscpy(err, "verifier not linked", err_len);
     return -1;
+}
+__attribute__((weak)) int forth_verify_body(const uint8_t *code, size_t len,
+                                            char *err, size_t err_len) {
+    return forth_verify_body_env(code, len, err, err_len, NULL, 0, 0, NULL);
 }
 __attribute__((weak)) BOOL wnd_mgr_contains(const WND *wnd) {
     (void)wnd;
@@ -2058,27 +2089,37 @@ static void clu_forth_verify_file(const char *path) {
     int fails = 0;
     char line[120];
     char err[80];
+    int16_t eff[FORTH_FBC_MAX_WORDS];
+    int ei;
     if (forth_open_image(path, &n) != 0) return;
     if (fbc_open(&cur, s_forth_image, n) != 0) {
         forth_say("forthv: bad FBC image", COLOR_RED);
         return;
     }
+    for (ei = 0; ei < FORTH_FBC_MAX_WORDS; ei++) eff[ei] = 32767;
     while (cur.index < cur.nwords) {
         char name[32];
         const uint8_t *body = NULL;
         uint16_t blen = 0;
         uint32_t tail = 0;
+        uint16_t word_index;
+        int32_t depth = 0;
+        word_index = cur.index;
         if (fbc_next(&cur, name, sizeof(name), &body, &blen, &tail) != 0) {
             forth_say("forthv: truncated image", COLOR_RED);
             return;
         }
         words++;
         err[0] = '\0';
-        if (!body || forth_verify_body(body, blen, err, sizeof(err)) != 0) {
+        if (!body || forth_verify_body_env(body, blen, err, sizeof(err),
+                                           eff, cur.user_base, word_index, &depth) != 0) {
             fails++;
             snprintf(line, sizeof(line), "  %s  %s", name, err[0] ? err : "rejected");
             forth_say(line, COLOR_YELLOW);
         } else {
+            if (word_index < FORTH_FBC_MAX_WORDS && depth >= -32768 && depth <= 32767) {
+                eff[word_index] = (int16_t)depth;
+            }
             snprintf(line, sizeof(line), "  %s  ok", name);
             forth_say(line, COLOR_GREEN);
         }
@@ -2168,6 +2209,17 @@ void clu_cmd_forthc(const char *args, ShellOutputFn out, void *ud) {
     }
     if (s_forth_task_running) {
         forth_say("forthc: a script task is already running", COLOR_YELLOW);
+        return;
+    }
+    if (forth_has_suffix(path, ".bsf")) {
+        char errb[160];
+        errb[0] = '\0';
+        if (bsf_shell_compile(path, errb, sizeof(errb)) != 0) {
+            forth_say(errb[0] ? errb : "forthc: compile failed", COLOR_RED);
+            return;
+        }
+        snprintf(msg, sizeof(msg), "forthc: wrote %s", errb[0] ? errb : path);
+        forth_say(msg, COLOR_GREEN);
         return;
     }
     clu_forth_reset_vm();

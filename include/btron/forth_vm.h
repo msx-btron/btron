@@ -207,13 +207,17 @@ forth_cell_t default_file_read(ForthVM *vm, forth_cell_t dst_addr, forth_cell_t 
  * *is_exit is set when the opcode is EXIT (end of a colon body). */
 size_t       forth_fcode_step(const uint8_t *code, size_t len, size_t i, int *is_exit);
 int          forth_disassemble(const uint8_t *code, size_t len, char *out, size_t cap);
-/* One-pass colon-body check. Not called by forth_eval or the BSF sample loop. */
+/* One-pass colon-body check. Not called by forth_eval or the BSF sample loop.
+ * It reads only the bytecode. user_d, when set, holds the net data effect of
+ * words already verified in this same image, at tokens user_base .. user_base+user_n. */
 int          forth_verify_body(const uint8_t *code, size_t len, char *err, size_t err_len);
+int          forth_verify_body_env(const uint8_t *code, size_t len, char *err, size_t err_len,
+                                   const int16_t *user_d, uint16_t user_base, uint16_t user_n,
+                                   int32_t *out_d);
 
 /* FBC1 image of user words defined after `since`.
- * Version 2 records the dictionary gaps (VARIABLE cells, ALLOT) as lengths
- * and an optional prelude of side-effect lines to eval after a cold load.
- * `boot` may be NULL when boot_len is 0. */
+ * Version 3 records dictionary gaps, a prelude, and the first user-token index
+ * so a later check can resolve calls inside this image. `boot` may be NULL. */
 int          forth_fbc_save(const ForthVM *vm, const ForthVMMark *since,
                             uint8_t *dst, size_t cap, size_t *out_len,
                             const char *boot, size_t boot_len);

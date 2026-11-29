@@ -10,7 +10,10 @@
  */
 
 #include <btron/forth_vm.h>
+#include <btron/bsf.h>
 #include "forth_rt.h"
+
+#define FORTH_USER_UNKNOWN ((int16_t)32767)
 
 #define FORTH_VERIFY_MAX 8192
 #define FORTH_FRAME_MAX  32
@@ -133,7 +136,7 @@ static int simple_effect(uint8_t op, int *dd, int *rd) {
     switch (op) {
     case FORTH_TOK_CONST_M1: case FORTH_TOK_CONST_0: case FORTH_TOK_CONST_1:
     case FORTH_TOK_CONST_2: case FORTH_TOK_CONST_3: case FORTH_TOK_CONST_BL:
-    case FORTH_TOK_I: case FORTH_TOK_J:
+    case FORTH_TOK_I: case FORTH_TOK_J: case FORTH_TOK_BLIT:
     case FORTH_TOK_DUP: case FORTH_TOK_OVER: case FORTH_TOK_TUCK:
     case FORTH_TOK_DEPTH: case FORTH_TOK_R_FETCH: case FORTH_TOK_HERE:
         *dd = 1;
@@ -241,6 +244,55 @@ static int vendor_effect(uint8_t sub, int *dd, int *rd) {
     }
 }
 
+/* Stack effect of one prefix-0x07 sub-opcode. The bytes are already in the image. */
+static int bsf_effect(uint8_t sub, int *dd, int *rd) {
+    *dd = 0;
+    *rd = 0;
+    switch (sub) {
+    case BSF_SUB_FMUL: case BSF_SUB_FDIV: case BSF_SUB_IDIV:
+    case BSF_SUB_FMOD: case BSF_SUB_IMOD:
+    case BSF_SUB_LSHIFT32: case BSF_SUB_RSHIFT32:
+    case BSF_SUB_BIT: case BSF_SUB_DIGIT: case BSF_SUB_SAT:
+    case BSF_SUB_REVERB: case BSF_SUB_VOICES_N: case BSF_SUB_Y_OUT:
+    case BSF_SUB_VOICE_ON: case BSF_SUB_VOICE_OFF:
+        *dd = -1;
+        return 0;
+    case BSF_SUB_STAR_SLASH:
+    case BSF_SUB_CLAMP:
+    case BSF_SUB_VOICE_FREQ: case BSF_SUB_VOICE_MODE:
+    case BSF_SUB_VOICE_AMP: case BSF_SUB_VOICE_PAN: case BSF_SUB_VOICE_SAT:
+        *dd = -2;
+        return 0;
+    case BSF_SUB_VOICE_SET: case BSF_SUB_VOICE_FM:
+    case BSF_SUB_VOICE_LFO: case BSF_SUB_VOICE_AM:
+    case BSF_SUB_ECHO:
+        *dd = -3;
+        return 0;
+    case BSF_SUB_EV_SEG: case BSF_SUB_EV: case BSF_SUB_EV_MIDI:
+    case BSF_SUB_VOICE_FILTER: case BSF_SUB_VECHO:
+        *dd = -4;
+        return 0;
+    case BSF_SUB_EV_SLIDE:
+        *dd = -5;
+        return 0;
+    case BSF_SUB_F16: case BSF_SUB_TO_INT:
+    case BSF_SUB_SIN: case BSF_SUB_COS: case BSF_SUB_EXP:
+    case BSF_SUB_LOG2: case BSF_SUB_POW2: case BSF_SUB_TANH:
+    case BSF_SUB_FRAC: case BSF_SUB_FLOOR: case BSF_SUB_DIAT:
+    case BSF_SUB_HZ_TO_Y: case BSF_SUB_Y_TO_HZ: case BSF_SUB_NOTE_TO_Y:
+    case BSF_SUB_CLAMP01: case BSF_SUB_SMOOTHSTEP:
+    case BSF_SUB_EV_RESET:
+        return 0;
+    case BSF_SUB_QUIET: case BSF_SUB_PI: case BSF_SUB_2PI:
+    case BSF_SUB_EV_FETCH:
+    case BSF_SUB_X_FETCH: case BSF_SUB_PART_FETCH: case BSF_SUB_SAMPLES_FETCH:
+        *dd = 1;
+        return 0;
+    default:
+        return -1;
+    }
+}
+
 static int apply_delta(int32_t *d, int32_t *r, int dd, int rd, char *err, size_t err_len) {
     *d += dd;
     *r += rd;
@@ -248,7 +300,9 @@ static int apply_delta(int32_t *d, int32_t *r, int dd, int rd, char *err, size_t
     return 0;
 }
 
-int forth_verify_body(const uint8_t *code, size_t len, char *err, size_t err_len) {
+int forth_verify_body_env(const uint8_t *code, size_t len, char *err, size_t err_len,
+                          const int16_t *user_d, uint16_t user_base, uint16_t user_n,
+                          int32_t *out_d) {
     Fr fr[FORTH_FRAME_MAX];
     Endof ends[FORTH_ENDOF_MAX];
     int fp = -1;
@@ -332,8 +386,28 @@ int forth_verify_body(const uint8_t *code, size_t len, char *err, size_t err_len
         }
         if (op == FORTH_TOK_EXECUTE) return fail(err, err_len, "execute");
         if (op == FORTH_TOK_QDUP) return fail(err, err_len, "qdup");
-        if (op == FORTH_TOK_PFX_BSF) return fail(err, err_len, "bsf token");
+        if (op == FORTH_TOK_PFX_BSF) {
+            int dd = 0;
+            int rd = 0;
+            if (pc + 1 >= len) return fail(err, err_len, "truncated");
+            if (bsf_effect(code[pc + 1], &dd, &rd) != 0) return fail(err, err_len, "bsf token");
+            if (apply_delta(&d, &r, dd, rd, err, err_len) != 0) return -1;
+            pc = next;
+            continue;
+        }
         if (op >= FORTH_TOK_PFX_USER0 && op <= FORTH_TOK_PFX_USER7) {
+            uint16_t idx;
+            uint16_t rel;
+            if (pc + 1 >= len) return fail(err, err_len, "truncated");
+            idx = (uint16_t)(((uint16_t)(op - FORTH_TOK_PFX_USER0) << 8) | code[pc + 1]);
+            if (user_d && user_base != 0xFFFF && idx >= user_base) {
+                rel = (uint16_t)(idx - user_base);
+                if (rel < user_n && user_d[rel] != FORTH_USER_UNKNOWN) {
+                    if (apply_delta(&d, &r, user_d[rel], 0, err, err_len) != 0) return -1;
+                    pc = next;
+                    continue;
+                }
+            }
             return fail(err, err_len, "user token");
         }
         if (op >= FORTH_TOK_PFX_EXT1 && op <= FORTH_TOK_PFX_EXT5) {
@@ -496,5 +570,10 @@ int forth_verify_body(const uint8_t *code, size_t len, char *err, size_t err_len
     for (i = 0; i < (size_t)nend; i++) {
         if (!ends[i].used) return fail(err, err_len, "endof target");
     }
+    if (out_d) *out_d = exit_d;
     return 0;
+}
+
+int forth_verify_body(const uint8_t *code, size_t len, char *err, size_t err_len) {
+    return forth_verify_body_env(code, len, err, err_len, NULL, 0, 0, NULL);
 }

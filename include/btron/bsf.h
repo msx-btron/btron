@@ -28,6 +28,67 @@ extern "C" {
 #define BSF_CSTACK_MAX       64
 #define BSF_MAX_STEPS        32768    /* Hard JPL P10 execution bound per quantum */
 
+/* Prefix 0x07 sub-opcodes. The verifier reads these from an .fbc body. */
+typedef enum {
+    BSF_SUB_FMUL = 0x01,
+    BSF_SUB_FDIV,
+    BSF_SUB_IDIV,
+    BSF_SUB_STAR_SLASH,
+    BSF_SUB_FMOD,
+    BSF_SUB_IMOD,
+    BSF_SUB_CLAMP,
+    BSF_SUB_CLAMP01,
+    BSF_SUB_SMOOTHSTEP,
+    BSF_SUB_LSHIFT32,
+    BSF_SUB_RSHIFT32,
+    BSF_SUB_F16,
+    BSF_SUB_TO_INT,
+    BSF_SUB_QUIET,
+    BSF_SUB_PI,
+    BSF_SUB_2PI,
+    BSF_SUB_SIN,
+    BSF_SUB_COS,
+    BSF_SUB_EXP,
+    BSF_SUB_LOG2,
+    BSF_SUB_POW2,
+    BSF_SUB_TANH,
+    BSF_SUB_FRAC,
+    BSF_SUB_FLOOR,
+    BSF_SUB_BIT,
+    BSF_SUB_DIGIT,
+    BSF_SUB_DIAT,
+    BSF_SUB_HZ_TO_Y,
+    BSF_SUB_Y_TO_HZ,
+    BSF_SUB_NOTE_TO_Y,
+    BSF_SUB_SAT,
+    BSF_SUB_EV_SEG,
+    BSF_SUB_EV_RESET,
+    BSF_SUB_EV,
+    BSF_SUB_EV_SLIDE,
+    BSF_SUB_EV_MIDI,
+    BSF_SUB_EV_FETCH,
+    BSF_SUB_VOICE_SET,
+    BSF_SUB_VOICE_FREQ,
+    BSF_SUB_VOICE_MODE,
+    BSF_SUB_VOICE_AMP,
+    BSF_SUB_VOICE_PAN,
+    BSF_SUB_VOICE_ON,
+    BSF_SUB_VOICE_OFF,
+    BSF_SUB_VOICE_FILTER,
+    BSF_SUB_VOICE_FM,
+    BSF_SUB_VOICE_SAT,
+    BSF_SUB_VOICE_LFO,
+    BSF_SUB_VOICE_AM,
+    BSF_SUB_REVERB,
+    BSF_SUB_ECHO,
+    BSF_SUB_VECHO,
+    BSF_SUB_VOICES_N,
+    BSF_SUB_Y_OUT,
+    BSF_SUB_X_FETCH,
+    BSF_SUB_PART_FETCH,
+    BSF_SUB_SAMPLES_FETCH
+} BsfSubToken;
+
 /* 15 Pro DSP Primitive Modes (1:1 with Music.html legend & ch03-waveforms-dsp) */
 typedef enum {
     BSF_MODE_SINE = 0,
@@ -146,6 +207,8 @@ typedef struct {
 
 int  bsf_init(uint32_t sample_rate);
 void bsf_close(void);
+/* Compile one .bsf on the B-Sound VM and write its sibling .fbc. */
+int  bsf_shell_compile(const char *path, char *err, size_t err_len);
 
 /* Load base libraries (14 primitives + 16 shims) and scan 26 tracks */
 int  bsf_load_base_libraries(void);

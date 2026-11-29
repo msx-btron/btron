@@ -419,66 +419,8 @@ static void bsf_dsp_y_out(fix16_t y) {
     }
 }
 
-/* ── BSF Q16.16 & DSP Vocabulary over Unified IEEE 1275 ForthVM ─── */
-enum BsfSubToken {
-    BSF_SUB_FMUL = 0x01,
-    BSF_SUB_FDIV,
-    BSF_SUB_IDIV,
-    BSF_SUB_STAR_SLASH,
-    BSF_SUB_FMOD,
-    BSF_SUB_IMOD,
-    BSF_SUB_CLAMP,
-    BSF_SUB_CLAMP01,
-    BSF_SUB_SMOOTHSTEP,
-    BSF_SUB_LSHIFT32,
-    BSF_SUB_RSHIFT32,
-    BSF_SUB_F16,
-    BSF_SUB_TO_INT,
-    BSF_SUB_QUIET,
-    BSF_SUB_PI,
-    BSF_SUB_2PI,
-    BSF_SUB_SIN,
-    BSF_SUB_COS,
-    BSF_SUB_EXP,
-    BSF_SUB_LOG2,
-    BSF_SUB_POW2,
-    BSF_SUB_TANH,
-    BSF_SUB_FRAC,
-    BSF_SUB_FLOOR,
-    BSF_SUB_BIT,
-    BSF_SUB_DIGIT,
-    BSF_SUB_DIAT,
-    BSF_SUB_HZ_TO_Y,
-    BSF_SUB_Y_TO_HZ,
-    BSF_SUB_NOTE_TO_Y,
-    BSF_SUB_SAT,
-    BSF_SUB_EV_SEG,
-    BSF_SUB_EV_RESET,
-    BSF_SUB_EV,
-    BSF_SUB_EV_SLIDE,
-    BSF_SUB_EV_MIDI,
-    BSF_SUB_EV_FETCH,
-    BSF_SUB_VOICE_SET,
-    BSF_SUB_VOICE_FREQ,
-    BSF_SUB_VOICE_MODE,
-    BSF_SUB_VOICE_AMP,
-    BSF_SUB_VOICE_PAN,
-    BSF_SUB_VOICE_ON,
-    BSF_SUB_VOICE_OFF,
-    BSF_SUB_VOICE_FILTER,
-    BSF_SUB_VOICE_FM,
-    BSF_SUB_VOICE_SAT,
-    BSF_SUB_VOICE_LFO,
-    BSF_SUB_VOICE_AM,
-    BSF_SUB_REVERB,
-    BSF_SUB_ECHO,
-    BSF_SUB_VECHO,
-    BSF_SUB_VOICES_N,
-    BSF_SUB_Y_OUT,
-    BSF_SUB_X_FETCH,
-    BSF_SUB_PART_FETCH,
-    BSF_SUB_SAMPLES_FETCH
-};
+/* Shell cwd. The volume object provides the real one; host tests keep this empty. */
+__attribute__((weak)) char g_cwd_path[128];
 
 #define BSF_ARENA_BYTES 32768u
 #define BSF_USER_XT_MAX 512u
@@ -1102,6 +1044,99 @@ int bsf_load_base_libraries(void) {
 
     bsf_vm_save_watermark();
     s_base_loaded = true;
+    return 0;
+}
+
+/* Join a shell-relative name onto the volume cwd. Absolute paths stay as given.
+ * Host tests leave g_cwd_path empty, so asset-relative names are unchanged. */
+static void bsf_qualify_source(const char *path, char *dst, size_t cap) {
+    size_t cwd_n;
+    if (!dst || cap == 0) return;
+    dst[0] = '\0';
+    if (!path) return;
+    if (path[0] == '/' || g_cwd_path[0] == '\0') {
+        snprintf(dst, cap, "%s", path);
+        return;
+    }
+    cwd_n = strlen(g_cwd_path);
+    if (cwd_n > 0 && g_cwd_path[cwd_n - 1] == '/') snprintf(dst, cap, "%s%s", g_cwd_path, path);
+    else snprintf(dst, cap, "%s/%s", g_cwd_path, path);
+}
+
+static void bsf_copy_shell_err(char *err, size_t err_len, const char *fallback) {
+    if (!err || err_len == 0) return;
+    if (s_err_pos > 0) {
+        s_err_line[s_err_pos] = '\0';
+        bsf_dsp_set_error(s_err_line);
+        s_err_pos = 0;
+    }
+    if (s_telem.last_error[0] != '\0') snprintf(err, err_len, "%s", s_telem.last_error);
+    else snprintf(err, err_len, "%s", fallback ? fallback : "forthc: compile failed");
+}
+
+/* Compile one .bsf on the B-Sound VM (libraries already registered) and
+ * write the sibling .fbc. On success, err receives that .fbc path. */
+int bsf_shell_compile(const char *path, char *err, size_t err_len) {
+    char full[256];
+    char sib[256];
+    size_t len = 0;
+    size_t nlen;
+    const char *dot;
+    ForthVMMark mark;
+
+    if (err && err_len > 0) err[0] = '\0';
+    if (!path || path[0] == '\0') {
+        if (err && err_len > 0) snprintf(err, err_len, "forthc: usage: forthc /SYS/mars.fth");
+        return -1;
+    }
+    bsf_qualify_source(path, full, sizeof(full));
+    if (!s_base_loaded && bsf_load_base_libraries() != 0) {
+        bsf_copy_shell_err(err, err_len, "forthc: B-Sound libraries did not load");
+        return -1;
+    }
+    if (bsf_read_text_file(full, s_file_buf, sizeof(s_file_buf), &len) != 0) {
+        if (err && err_len > 0) snprintf(err, err_len, "forthc: cannot open '%s'", path);
+        return -1;
+    }
+
+    audio_nexus_vm_lock();
+    bsf_vm_restore_watermark();
+    s_telem.last_error[0] = '\0';
+    s_err_pos = 0;
+    forth_vm_mark(&s_bsf_vm, &mark);
+    s_bsf_vm.last_error = 0;
+    if (forth_eval(&s_bsf_vm, s_file_buf) != 0 || s_bsf_vm.state) {
+        if (s_bsf_vm.state) {
+            bsf_dsp_set_error("Unterminated colon definition (missing ;)");
+            s_bsf_vm.state = false;
+        }
+        forth_vm_rewind(&s_bsf_vm, &mark);
+        audio_nexus_vm_unlock();
+        bsf_copy_shell_err(err, err_len, "forthc: compile failed");
+        return -1;
+    }
+    if (forth_fbc_shadow(&s_bsf_vm, &mark, full, s_fbc_image, sizeof(s_fbc_image), NULL, 0) != 0) {
+        forth_vm_rewind(&s_bsf_vm, &mark);
+        audio_nexus_vm_unlock();
+        if (err && err_len > 0) snprintf(err, err_len, "forthc: FBC image was not written");
+        return -1;
+    }
+    forth_vm_rewind(&s_bsf_vm, &mark);
+    audio_nexus_vm_unlock();
+
+    nlen = strlen(full);
+    if (nlen < 5 || nlen >= sizeof(sib)) {
+        if (err && err_len > 0) snprintf(err, err_len, "%s", full);
+        return 0;
+    }
+    memcpy(sib, full, nlen + 1);
+    dot = strrchr(sib, '.');
+    if (!dot || strchr(dot, '/')) {
+        if (err && err_len > 0) snprintf(err, err_len, "%s", full);
+        return 0;
+    }
+    memcpy((char *)dot, ".fbc", 5);
+    if (err && err_len > 0) snprintf(err, err_len, "%s", sib);
     return 0;
 }
 

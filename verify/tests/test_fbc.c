@@ -5,6 +5,7 @@
  */
 
 #include <btron/forth_vm.h>
+#include <btron/bsf.h>
 #include <btron/core.h>
 #include <stdio.h>
 #include <string.h>
@@ -95,7 +96,7 @@ int main(void) {
     expect(strstr(listing, "dup") != NULL && strstr(listing, "exit") != NULL,
            "listing names dup and exit");
     expect(forth_fbc_save(&vm, &mark, image, sizeof image, &image_len, NULL, 0) == 0, "save");
-    expect(image_len > 16 && image[0] == 'F' && image[3] == '1' && image[4] == 2, "magic v2");
+    expect(image_len >= 18 && image[0] == 'F' && image[3] == '1' && image[4] == 3, "magic v3");
 
     init_vm(&fresh, &buf_b);
     entry[0] = '\0';
@@ -162,6 +163,69 @@ int main(void) {
            "DSQUARE still runs");
 
     expect(forth_verify_body(trunc, sizeof trunc, err, sizeof err) != 0, "truncated blit");
+    expect(strstr(err, "truncated") != NULL, "truncated blit reports truncated");
+
+    /* Effects come from the bytecode alone. No .fth or .bsf is opened. */
+    {
+        const uint8_t phrase[] = {
+            FORTH_TOK_PFX_BSF, (uint8_t)BSF_SUB_EV_RESET,
+            FORTH_TOK_DUP,
+            FORTH_TOK_BLIT, 0x00, 0x00, 0x00, 0x00,
+            FORTH_TOK_BLIT, 0x00, 0x00, 0x00, 60,
+            FORTH_TOK_BLIT, 0x00, 0x00, 0x00, 0x01,
+            FORTH_TOK_PFX_BSF, (uint8_t)BSF_SUB_EV_MIDI,
+            FORTH_TOK_DROP,
+            FORTH_TOK_PFX_BSF, (uint8_t)BSF_SUB_EV_FETCH,
+            FORTH_TOK_EXIT
+        };
+        const uint8_t bad_sub[] = {
+            FORTH_TOK_PFX_BSF, 0x80, FORTH_TOK_EXIT
+        };
+        const uint8_t blit_exit[] = {
+            FORTH_TOK_BLIT, 0x00, 0x00, 0x00, 0x07, FORTH_TOK_EXIT
+        };
+        const uint8_t clamp_w[] = {
+            FORTH_TOK_BLIT, 0x00, 0x00, 0x00, 0x01,
+            FORTH_TOK_BLIT, 0x00, 0x00, 0x00, 0x02,
+            FORTH_TOK_BLIT, 0x00, 0x00, 0x00, 0x03,
+            FORTH_TOK_PFX_BSF, (uint8_t)BSF_SUB_CLAMP,
+            FORTH_TOK_DROP,
+            FORTH_TOK_EXIT
+        };
+        const uint8_t call_n[] = {
+            FORTH_TOK_PFX_USER0, 0x05,
+            FORTH_TOK_FETCH,
+            FORTH_TOK_EXIT
+        };
+        int16_t known[1];
+        int32_t depth;
+        known[0] = 1;
+        expect(forth_verify_body(phrase, sizeof phrase, err, sizeof err) == 0,
+               "bsf phrase verifies from bytecode");
+        expect(forth_verify_body(bad_sub, sizeof bad_sub, err, sizeof err) != 0,
+               "unknown bsf sub is rejected");
+        expect(strstr(err, "bsf token") != NULL, "unknown bsf sub reports bsf token");
+        depth = -99;
+        expect(forth_verify_body_env(blit_exit, sizeof blit_exit, err, sizeof err,
+                                     NULL, 0, 0, &depth) == 0, "blit exit verifies");
+        expect(depth == 1, "blit exit depth is 1");
+        depth = -99;
+        expect(forth_verify_body_env(clamp_w, sizeof clamp_w, err, sizeof err,
+                                     NULL, 0, 0, &depth) == 0, "clamp phrase verifies");
+        expect(depth == 0, "clamp pops three and pushes one");
+        expect(forth_verify_body(call_n, sizeof call_n, err, sizeof err) != 0,
+               "user token without a map is rejected");
+        expect(strstr(err, "user token") != NULL, "unmapped user token reports user token");
+        depth = -99;
+        expect(forth_verify_body_env(call_n, sizeof call_n, err, sizeof err,
+                                     known, 5, 1, &depth) == 0,
+               "user token inside the image verifies");
+        expect(depth == 1, "in-image call keeps the callee depth");
+        expect(forth_verify_body_env(call_n, sizeof call_n, err, sizeof err,
+                                     known, 5, 0, &depth) != 0,
+               "forward user token is rejected");
+        expect(strstr(err, "user token") != NULL, "forward user token reports user token");
+    }
 
     /* VARIABLE cells live in the lead gap. A cold load must hit the same address. */
     {
@@ -172,7 +236,7 @@ int main(void) {
         ForthVMMark vmark;
         char boot[32];
         const char *prelude = "99\n";
-        uint8_t oldv[16];
+        uint8_t oldv[18];
 
         init_vm(&src, &buf_var_a);
         init_vm(&dst, &buf_var_b);
@@ -193,16 +257,38 @@ int main(void) {
         xt = forth_find_xt(&dst, "GET");
         expect(xt >= 0 && forth_exec_xt(&dst, xt) == 0, "exec GET");
         expect(dst.dsp == 0 && dst.dstack[0] == 7, "loaded N is 7");
+        expect(image_len >= 18 && image[4] == 3, "variable image is v3");
+        expect(((unsigned)image[16] << 8 | image[17]) != 0xFFFF, "user base is recorded");
+
+        /* forthv reads this image only. GET calls N, which is in the same image. */
+        {
+            static ShellCap vcap;
+            const char *vp = "/tmp/btron-fth-var.fbc";
+            FILE *vf = fopen(vp, "wb");
+            expect(vf != NULL, "write variable image");
+            if (vf) {
+                expect(fwrite(image, 1, image_len, vf) == image_len, "variable image bytes");
+                fclose(vf);
+            }
+            vcap.n = 0;
+            clu_cmd_forthv(vp, shell_out, &vcap);
+            if (!shell_has(&vcap, "0 rejected")) shell_dump(&vcap);
+            expect(shell_has(&vcap, "N  ok"), "forthv accepts N from the image");
+            expect(shell_has(&vcap, "SET  ok"), "forthv accepts SET from the image");
+            expect(shell_has(&vcap, "GET  ok"), "forthv resolves GET inside the image");
+            expect(shell_has(&vcap, "0 rejected"), "variable image has no rejects");
+            remove(vp);
+        }
 
         memset(oldv, 0, sizeof oldv);
         oldv[0] = 'F';
         oldv[1] = 'B';
         oldv[2] = 'C';
         oldv[3] = '1';
-        oldv[4] = 1;
+        oldv[4] = 2;
         oldv[5] = (uint8_t)FORTH_CELL_SIZE;
         expect(forth_fbc_load(&dst, oldv, sizeof oldv, entry, sizeof entry) != 0,
-               "version 1 image is refused");
+               "version 2 image is refused");
     }
 
     /* Shell: forthc writes the .fbc, forth runs it, source is refused. */
@@ -233,7 +319,7 @@ int main(void) {
             nr = fread(mag, 1, sizeof mag, img);
             fclose(img);
         }
-        expect(nr >= 5 && mag[0] == 'F' && mag[3] == '1' && mag[4] == 2, "shell image is v2");
+        expect(nr >= 5 && mag[0] == 'F' && mag[3] == '1' && mag[4] == 3, "shell image is v3");
 
         cap.n = 0;
         clu_cmd_forthv(img_path, shell_out, &cap);
@@ -255,6 +341,18 @@ int main(void) {
         clu_cmd_forth(src_path, shell_out, &cap);
         if (!shell_has(&cap, "forthc")) shell_dump(&cap);
         expect(shell_has(&cap, "forthc"), "forth refuses source");
+
+        cap.n = 0;
+        clu_cmd_forthv(src_path, shell_out, &cap);
+        if (!shell_has(&cap, "usage")) shell_dump(&cap);
+        expect(shell_has(&cap, "usage"), "forthv refuses .fth");
+        expect(!shell_has(&cap, "ANSWER"), "forthv does not read the .fth");
+
+        cap.n = 0;
+        clu_cmd_forthv("/tmp/btron-fth-cmd.bsf", shell_out, &cap);
+        if (!shell_has(&cap, "usage")) shell_dump(&cap);
+        expect(shell_has(&cap, "usage"), "forthv refuses .bsf");
+        expect(!shell_has(&cap, "cannot open"), "forthv does not open a .bsf");
 
         cap.n = 0;
         clu_cmd_forth("", shell_out, &cap);
