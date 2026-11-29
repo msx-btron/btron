@@ -15,6 +15,7 @@
 #include <stdlib.h>
 
 extern int vfs_read_file(const char *path, char *buf, size_t cap, size_t *out_len);
+extern int vfs_read_blob(const char *path, void *buf, size_t cap, size_t *out_len);
 
 #if BTRON_HOSTED
 #include <time.h>
@@ -132,6 +133,7 @@ static void voice_update_svf(BsfVoice *v) {
 #define BSF_TARGET_QUEUE_BYTES 4096u  /* ~23.2 ms low-latency B-Audio watermark */
 static int16_t        s_pump_pcm[BSF_PUMP_FRAMES * 2];
 static char           s_file_buf[24576];
+static uint8_t        s_fbc_image[65536];
 
 /* ── Canonical Base Libraries (14 Primitives + 16 Shims) ─────────── */
 static const BsfLibItem k_prims[BSF_MAX_PRIMS] = {
@@ -504,10 +506,13 @@ static void bsf_vm_emit_err(char c) {
     }
 }
 
+static int bsf_try_load_fbc(const char *src_path);
+
 static int bsf_vm_include_cb(ForthVM *vm, const char *path) {
     (void)vm;
     static char s_inc_buf[16384];
     size_t len = 0;
+    if (bsf_try_load_fbc(path) == 0) return 0;
     if (bsf_read_text_file(path, s_inc_buf, sizeof(s_inc_buf) - 1, &len) != 0) {
         char err[128];
         snprintf(err, sizeof(err), "INCLUDE failed: %s", path);
@@ -846,7 +851,6 @@ static int bsf_vm_run_track_eval(fix16_t x_pos, int32_t part_idx) {
 
 int bsf_compile_source(const char *src, const char *origin) {
     ForthVMMark mark;
-    static uint8_t s_fbc_image[65536];
     if (!src) return -1;
     forth_vm_mark(&s_bsf_vm, &mark);
     s_bsf_vm.last_error = 0;
@@ -858,44 +862,82 @@ int bsf_compile_source(const char *src, const char *origin) {
     }
     /* Cache failure must not stop playback. The sample loop does not call this. */
     if (origin) {
-        (void)forth_fbc_shadow(&s_bsf_vm, &mark, origin, s_fbc_image, sizeof(s_fbc_image));
+        (void)forth_fbc_shadow(&s_bsf_vm, &mark, origin, s_fbc_image, sizeof(s_fbc_image), NULL, 0);
     }
     return 0;
 }
 
-int bsf_read_text_file(const char *path, char *buf, size_t cap, size_t *out_len) {
-    if (!path || !buf || cap < 2) return -1;
+static int bsf_read_bytes(const char *path, void *buf, size_t cap, size_t *out_len) {
     size_t n = 0;
-
-    if (vfs_read_file(path, buf, cap - 1, &n) == 0 && n > 0) {
-        buf[n] = '\0';
+    if (!path || !buf || cap == 0) return -1;
+    if (vfs_read_blob(path, buf, cap, &n) == 0 && n > 0) {
         if (out_len) *out_len = n;
         return 0;
     }
-
 #if BTRON_HOSTED || defined(__STDC_HOSTED__)
-    const char *rel = path;
-    if (strncmp(path, "/SYS/", 5) == 0) rel = path + 5;
-    else if (path[0] == '/') rel = path + 1;
-
-    char candidates[4][256];
-    snprintf(candidates[0], sizeof(candidates[0]), "%s", path);
-    snprintf(candidates[1], sizeof(candidates[1]), "assets/%s", rel);
-    snprintf(candidates[2], sizeof(candidates[2]), "btron/assets/%s", rel);
-    snprintf(candidates[3], sizeof(candidates[3]), "../btron/assets/%s", rel);
-
-    for (int i = 0; i < 4; i++) {
-        FILE *f = fopen(candidates[i], "rb");
-        if (f) {
-            size_t rd = fread(buf, 1, cap - 1, f);
+    {
+        const char *rel = path;
+        char candidates[4][256];
+        int i;
+        if (strncmp(path, "/SYS/", 5) == 0) rel = path + 5;
+        else if (path[0] == '/') rel = path + 1;
+        snprintf(candidates[0], sizeof(candidates[0]), "%s", path);
+        snprintf(candidates[1], sizeof(candidates[1]), "assets/%s", rel);
+        snprintf(candidates[2], sizeof(candidates[2]), "btron/assets/%s", rel);
+        snprintf(candidates[3], sizeof(candidates[3]), "../btron/assets/%s", rel);
+        for (i = 0; i < 4; i++) {
+            FILE *f = fopen(candidates[i], "rb");
+            long sz;
+            size_t rd;
+            if (!f) continue;
+            if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return -1; }
+            sz = ftell(f);
+            if (sz <= 0 || (size_t)sz > cap) { fclose(f); continue; }
+            if (fseek(f, 0, SEEK_SET) != 0) { fclose(f); return -1; }
+            rd = fread(buf, 1, (size_t)sz, f);
             fclose(f);
-            buf[rd] = '\0';
+            if (rd != (size_t)sz) continue;
             if (out_len) *out_len = rd;
             return 0;
         }
     }
 #endif
     return -1;
+}
+
+int bsf_read_text_file(const char *path, char *buf, size_t cap, size_t *out_len) {
+    size_t n = 0;
+    if (!path || !buf || cap < 2) return -1;
+    if (bsf_read_bytes(path, buf, cap - 1, &n) != 0) return -1;
+    buf[n] = '\0';
+    if (out_len) *out_len = n;
+    return 0;
+}
+
+/* Sibling /SYS/synth/.../name.bsf → name.fbc. 0 when the image loads. */
+static int bsf_try_load_fbc(const char *src_path) {
+    char sib[256];
+    size_t nlen;
+    size_t n = 0;
+    char entry[32];
+    const char *dot;
+    ForthVMMark mark;
+    if (!src_path) return -1;
+    nlen = strlen(src_path);
+    if (nlen < 5 || nlen >= sizeof(sib)) return -1;
+    memcpy(sib, src_path, nlen + 1);
+    dot = strrchr(sib, '.');
+    if (!dot || strchr(dot, '/')) return -1;
+    if ((size_t)(dot - sib) + 4 >= sizeof(sib)) return -1;
+    memcpy((char *)dot, ".fbc", 5);
+    if (bsf_read_bytes(sib, s_fbc_image, sizeof(s_fbc_image), &n) != 0) return -1;
+    /* A truncated image must not leave user words that shift later tokens. */
+    forth_vm_mark(&s_bsf_vm, &mark);
+    if (forth_fbc_load(&s_bsf_vm, s_fbc_image, n, entry, sizeof(entry)) != 0) {
+        forth_vm_rewind(&s_bsf_vm, &mark);
+        return -1;
+    }
+    return 0;
 }
 
 /* ── Voice Reset & Default Initialization ────────────────────────── */
@@ -1028,9 +1070,10 @@ int bsf_load_base_libraries(void) {
     bsf_vm_reset_all();
     s_telem.last_error[0] = '\0';
 
-    /* 1. Compile all 14 Base Primitives (/SYS/synth/primitives/) */
+    /* 1. Primitives. A sibling .fbc is loaded as bytecode; source is compiled only when it is absent. */
     for (int i = 0; i < BSF_MAX_PRIMS; i++) {
         size_t len = 0;
+        if (bsf_try_load_fbc(k_prims[i].filepath) == 0) continue;
         if (bsf_read_text_file(k_prims[i].filepath, s_file_buf, sizeof(s_file_buf), &len) != 0) {
             char err[128];
             snprintf(err, sizeof(err), "Missing primitive: %s", k_prims[i].filepath);
@@ -1042,9 +1085,10 @@ int bsf_load_base_libraries(void) {
         }
     }
 
-    /* 2. Compile all 16 Canonical Shims (/SYS/synth/shims/) */
+    /* 2. Shims, same order as the catalogue so user tokens match the cached images. */
     for (int i = 0; i < BSF_MAX_SHIMS; i++) {
         size_t len = 0;
+        if (bsf_try_load_fbc(k_shims[i].filepath) == 0) continue;
         if (bsf_read_text_file(k_shims[i].filepath, s_file_buf, sizeof(s_file_buf), &len) != 0) {
             char err[128];
             snprintf(err, sizeof(err), "Missing shim: %s", k_shims[i].filepath);
@@ -1114,17 +1158,33 @@ int bsf_select_track(int track_idx, int part_idx) {
     if (part_idx >= tr->part_count) part_idx = tr->part_count - 1;
 
     size_t len = 0;
-    if (bsf_read_text_file(tr->filepath, s_file_buf, sizeof(s_file_buf), &len) != 0) {
-        bsf_dsp_set_error("Cannot open BSF track file");
-        return -1;
-    }
+    int have_text = bsf_read_text_file(tr->filepath, s_file_buf, sizeof(s_file_buf), &len) == 0;
 
     audio_nexus_vm_lock();
-    /* Refresh metadata in case the file was edited in t_editor */
-    parse_track_metadata(s_file_buf, tr->filepath, &s_tracks[track_idx], tr->id);
+    /* Refresh metadata when the source is still on the volume. A lone .fbc keeps the catalogue row. */
+    if (have_text) parse_track_metadata(s_file_buf, tr->filepath, &s_tracks[track_idx], tr->id);
 
     bsf_vm_restore_watermark();
     s_telem.last_error[0] = '\0';
+    if (bsf_try_load_fbc(tr->filepath) == 0 && bsf_vm_resolve_track_entry() == 0) {
+        reset_voices();
+        virtio_sound_flush();
+        s_reverb_mix = s_tracks[track_idx].reverb_mix;
+        s_telem.track_idx = track_idx;
+        s_telem.part_idx = part_idx;
+        s_telem.part_count = s_tracks[track_idx].part_count;
+        s_telem.x_pos = fix16_from_int(-8);
+        s_telem.voice_count = 0;
+        audio_nexus_vm_unlock();
+        return 0;
+    }
+    bsf_vm_restore_watermark();
+    s_telem.last_error[0] = '\0';
+    if (!have_text) {
+        bsf_dsp_set_error("Cannot open BSF track file");
+        audio_nexus_vm_unlock();
+        return -1;
+    }
     if (bsf_compile_source(s_file_buf, tr->filepath) != 0) {
         audio_nexus_vm_unlock();
         return -1;

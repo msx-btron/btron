@@ -209,6 +209,7 @@ CLU_APPS_SRCS = src/apps/clu/fs.c \
                 src/languages/forth/forth_devtree.c \
                 src/languages/forth/forth_compiler.c \
                 src/languages/forth/forth_disassembler.c \
+                src/languages/forth/forth_verifier.c \
                 src/rt/common/scalar/mem.c \
                 src/rt/common/scalar/string.c \
                 src/rt/common/scalar/stdio.c

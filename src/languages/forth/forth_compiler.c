@@ -19,8 +19,9 @@
 
 /* ── Source front end ─────────────────────────────────────────────
  * Text is parsed here and lowered to IEEE 1275 FCode in the arena.
- * forth_vm32.c executes only those bytes. /SYS/mars.fth and .bsf
- * programs still enter through forth_eval.
+ * forth_vm32.c executes only those bytes. Inside BTRON, forthc writes
+ * the sibling .fbc and forth runs that image. A bare forth stays in
+ * the interpreter. The cassette player loads a sibling .fbc first.
  */
 
 static int forth_parse_internal(ForthVM *vm, const char *line) {
@@ -445,14 +446,19 @@ int forth_eval(ForthVM *vm, const char *line) {
 }
 
 /* ── FBC1 image ───────────────────────────────────────────────────
- * Big-endian. Magic FBC1, version, cell size, word count, entry index.
- * Each word is namelen, name, body_len, body. Absolute addresses inside
- * literals are not relocated. forth /SYS/mars.fth and assets/synth still
- * enter through forth_eval. After a successful compile, forth_fbc_shadow
- * writes the sibling .fbc onto the volume.
+ * Big-endian. Magic FBC1, version 2, cell size, word count, entry index,
+ * prelude length, and the byte gap before the first header.
+ * Each word is namelen, name, body_len, body, tail_len. tail_len is the
+ * zero-filled gap after the body (ALLOT and the next VARIABLE cell).
+ * Absolute b(lit) addresses are not relocated: a cold load must start at
+ * the same here the image was compiled from. The prelude is the source
+ * lines that are not definitions (INIT-PALETTE, LOAD-FILE) and is eval'd
+ * after the words are placed. forthc writes the image. forth runs it.
  */
 
 #define FORTH_FBC_MAX_WORDS 64
+#define FORTH_FBC_VERSION   2
+#define FORTH_FBC_HDR       16
 
 static void fbc_put_u16(uint8_t *p, uint16_t v) {
     p[0] = (uint8_t)((v >> 8) & 0xFF);
@@ -461,6 +467,18 @@ static void fbc_put_u16(uint8_t *p, uint16_t v) {
 
 static uint16_t fbc_get_u16(const uint8_t *p) {
     return (uint16_t)(((uint16_t)p[0] << 8) | (uint16_t)p[1]);
+}
+
+static void fbc_put_u32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)((v >> 24) & 0xFF);
+    p[1] = (uint8_t)((v >> 16) & 0xFF);
+    p[2] = (uint8_t)((v >> 8) & 0xFF);
+    p[3] = (uint8_t)(v & 0xFF);
+}
+
+static uint32_t fbc_get_u32(const uint8_t *p) {
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+           ((uint32_t)p[2] << 8) | (uint32_t)p[3];
 }
 
 static size_t fbc_body_len(const uint8_t *code, size_t limit) {
@@ -480,13 +498,15 @@ static size_t fbc_body_len(const uint8_t *code, size_t limit) {
 typedef struct {
     forth_cell_t header;
     forth_cell_t pfa;
+    uint32_t tail;
     uint8_t name[32];
     uint8_t namelen;
     uint8_t is_user;
 } FbcWord;
 
 int forth_fbc_save(const ForthVM *vm, const ForthVMMark *since,
-                   uint8_t *dst, size_t cap, size_t *out_len) {
+                   uint8_t *dst, size_t cap, size_t *out_len,
+                   const char *boot, size_t boot_len) {
     FbcWord words[FORTH_FBC_MAX_WORDS];
     forth_cell_t cur;
     forth_cell_t floor;
@@ -494,6 +514,7 @@ int forth_fbc_save(const ForthVM *vm, const ForthVMMark *since,
     int i;
     int emitted;
     int entry_index;
+    uint32_t lead;
     size_t o;
 
     if (out_len) *out_len = 0;
@@ -520,6 +541,7 @@ int forth_fbc_save(const ForthVM *vm, const ForthVMMark *since,
         w->namelen = wlen;
         w->is_user = 0;
         w->pfa = 0;
+        w->tail = 0;
         if (wlen > 0 && wlen <= 31) {
             rt_memcpy_scalar(w->name, &vm->arena[p], wlen);
             w->name[wlen] = '\0';
@@ -559,22 +581,30 @@ int forth_fbc_save(const ForthVM *vm, const ForthVMMark *since,
 
     emitted = 0;
     entry_index = -1;
+    lead = 0;
     for (i = 0; i < n; i++) {
         if (!words[i].is_user) continue;
+        if (emitted == 0) {
+            if (words[i].header < floor) return -1;
+            lead = (uint32_t)(words[i].header - floor);
+        }
         entry_index = emitted;
         emitted++;
     }
-    if (cap < 12) return -1;
+    if (boot_len > 0 && !boot) return -1;
+    if (boot_len > 65535) return -1;
+    if (cap < FORTH_FBC_HDR) return -1;
     dst[0] = 'F';
     dst[1] = 'B';
     dst[2] = 'C';
     dst[3] = '1';
-    dst[4] = 1;
+    dst[4] = FORTH_FBC_VERSION;
     dst[5] = (uint8_t)FORTH_CELL_SIZE;
     fbc_put_u16(dst + 6, (uint16_t)emitted);
     fbc_put_u16(dst + 8, entry_index < 0 ? 0xFFFF : (uint16_t)entry_index);
-    fbc_put_u16(dst + 10, 0);
-    o = 12;
+    fbc_put_u16(dst + 10, (uint16_t)boot_len);
+    fbc_put_u32(dst + 12, lead);
+    o = FORTH_FBC_HDR;
 
     for (i = 0; i < n; i++) {
         forth_cell_t end;
@@ -583,7 +613,8 @@ int forth_fbc_save(const ForthVM *vm, const ForthVMMark *since,
         if (!words[i].is_user) continue;
         end = vm->here;
         for (j = 0; j < n; j++) {
-            if (words[j].header > words[i].pfa && words[j].header < end) {
+            if (words[j].is_user && words[j].header > words[i].pfa &&
+                words[j].header < end) {
                 end = words[j].header;
             }
         }
@@ -591,7 +622,9 @@ int forth_fbc_save(const ForthVM *vm, const ForthVMMark *since,
         if ((uint32_t)end > vm->arena_cap) return -1;
         blen = fbc_body_len(&vm->arena[words[i].pfa], (size_t)(end - words[i].pfa));
         if (blen == 0 || blen > 65535) return -1;
-        if (o + 1u + words[i].namelen + 2u + blen > cap) return -1;
+        if ((forth_cell_t)blen > end - words[i].pfa) return -1;
+        words[i].tail = (uint32_t)(end - words[i].pfa - (forth_cell_t)blen);
+        if (o + 1u + words[i].namelen + 2u + blen + 4u > cap) return -1;
         dst[o++] = words[i].namelen;
         rt_memcpy_scalar(dst + o, words[i].name, words[i].namelen);
         o += words[i].namelen;
@@ -599,53 +632,149 @@ int forth_fbc_save(const ForthVM *vm, const ForthVMMark *since,
         o += 2;
         rt_memcpy_scalar(dst + o, &vm->arena[words[i].pfa], blen);
         o += blen;
+        fbc_put_u32(dst + o, words[i].tail);
+        o += 4;
+    }
+    if (boot_len > 0) {
+        if (o + boot_len > cap) return -1;
+        rt_memcpy_scalar(dst + o, boot, boot_len);
+        o += boot_len;
     }
     if (out_len) *out_len = o;
     return 0;
 }
 
-int forth_fbc_load(ForthVM *vm, const uint8_t *src, size_t len,
-                   char *entry, size_t entry_cap) {
+typedef struct {
+    const uint8_t *src;
+    size_t len;
+    size_t o;
     uint16_t nwords;
     uint16_t entry_index;
-    size_t o;
-    uint16_t i;
+    uint16_t boot_len;
+    uint32_t lead;
+    uint16_t index;
+} FbcCur;
+
+static int fbc_open(FbcCur *c, const uint8_t *src, size_t len) {
+    if (!c || !src || len < FORTH_FBC_HDR) return -1;
+    if (src[0] != 'F' || src[1] != 'B' || src[2] != 'C' || src[3] != '1') return -1;
+    if (src[4] != FORTH_FBC_VERSION) return -1;
+    if (src[5] != (uint8_t)FORTH_CELL_SIZE) return -1;
+    c->src = src;
+    c->len = len;
+    c->nwords = fbc_get_u16(src + 6);
+    c->entry_index = fbc_get_u16(src + 8);
+    c->boot_len = fbc_get_u16(src + 10);
+    c->lead = fbc_get_u32(src + 12);
+    c->o = FORTH_FBC_HDR;
+    c->index = 0;
+    if (c->nwords > FORTH_FBC_MAX_WORDS) return -1;
+    return 0;
+}
+
+/* Next colon word. tail is the zero-filled gap after the body, not stored bytes. */
+static int fbc_next(FbcCur *c, char *name, size_t name_cap,
+                    const uint8_t **body, uint16_t *blen, uint32_t *tail) {
+    uint8_t namelen;
+    uint16_t n;
+    if (!c || c->index >= c->nwords) return -1;
+    if (c->o >= c->len) return -1;
+    namelen = c->src[c->o++];
+    if (namelen < 1 || namelen > 31) return -1;
+    if (c->o + namelen + 2 > c->len) return -1;
+    if (name && name_cap > 0) {
+        size_t copy = namelen;
+        if (copy >= name_cap) copy = name_cap - 1;
+        rt_memcpy_scalar(name, c->src + c->o, copy);
+        name[copy] = '\0';
+    }
+    c->o += namelen;
+    n = fbc_get_u16(c->src + c->o);
+    c->o += 2;
+    if (n == 0 || c->o + n + 4 > c->len) return -1;
+    if (body) *body = c->src + c->o;
+    if (blen) *blen = n;
+    c->o += n;
+    if (tail) *tail = fbc_get_u32(c->src + c->o);
+    c->o += 4;
+    c->index++;
+    return 0;
+}
+
+static int fbc_finish(FbcCur *c, const uint8_t **boot) {
+    if (!c || c->index != c->nwords) return -1;
+    if (c->o + c->boot_len != c->len) return -1;
+    if (boot) *boot = (c->boot_len > 0) ? c->src + c->o : NULL;
+    return 0;
+}
+
+static void fbc_clear_gap(ForthVM *vm, forth_cell_t at, uint32_t n) {
+    if (!vm || n == 0) return;
+    if ((uint32_t)at > vm->arena_cap || n > vm->arena_cap - (uint32_t)at) return;
+    rt_memset_scalar(&vm->arena[at], 0, n);
+    if (vm->ram && vm->ram != vm->arena &&
+        (uint32_t)at <= vm->ram_cap && n <= vm->ram_cap - (uint32_t)at) {
+        rt_memset_scalar(&vm->ram[at], 0, n);
+    }
+}
+
+int forth_fbc_load(ForthVM *vm, const uint8_t *src, size_t len,
+                   char *entry, size_t entry_cap) {
+    FbcCur cur;
+    const uint8_t *boot;
 
     if (entry && entry_cap > 0) entry[0] = '\0';
-    if (!vm || !src || len < 12) return -1;
-    if (src[0] != 'F' || src[1] != 'B' || src[2] != 'C' || src[3] != '1') return -1;
-    if (src[4] != 1) return -1;
-    if (src[5] != (uint8_t)FORTH_CELL_SIZE) return -1;
-    nwords = fbc_get_u16(src + 6);
-    entry_index = fbc_get_u16(src + 8);
-    if (nwords > FORTH_FBC_MAX_WORDS) return -1;
-    o = 12;
-    for (i = 0; i < nwords; i++) {
-        uint8_t namelen;
-        uint16_t blen;
+    if (!vm || !vm->arena) return -1;
+    if (fbc_open(&cur, src, len) != 0) return -1;
+    if ((uint32_t)vm->here > vm->arena_cap ||
+        cur.lead > vm->arena_cap - (uint32_t)vm->here) return -1;
+    fbc_clear_gap(vm, vm->here, cur.lead);
+    vm->here += (forth_cell_t)cur.lead;
+
+    while (cur.index < cur.nwords) {
         char name[32];
-        if (o >= len) return -1;
-        namelen = src[o++];
-        if (namelen < 1 || namelen > 31) return -1;
-        if (o + namelen + 2 > len) return -1;
-        rt_memcpy_scalar(name, src + o, namelen);
-        name[namelen] = '\0';
-        o += namelen;
-        blen = fbc_get_u16(src + o);
-        o += 2;
-        if (blen == 0 || o + blen > len) return -1;
+        const uint8_t *body;
+        uint16_t blen;
+        uint32_t tail;
+        uint16_t word_index;
+        forth_cell_t pfa;
+
+        word_index = cur.index;
+        if (fbc_next(&cur, name, sizeof name, &body, &blen, &tail) != 0) return -1;
         vm->last_error = 0;
         dict_create_user(vm, name, 0);
         if (vm->last_error != 0) return -1;
-        if ((uint32_t)vm->here + blen > vm->arena_cap) return -1;
-        rt_memcpy_scalar(&vm->arena[vm->here], src + o, blen);
-        vm->here += (forth_cell_t)blen;
-        o += blen;
-        if (entry && entry_cap > 0 && i == entry_index) {
+        pfa = vm->here;
+        if ((uint32_t)pfa > vm->arena_cap ||
+            (uint32_t)blen > vm->arena_cap - (uint32_t)pfa) return -1;
+        if (tail > vm->arena_cap - ((uint32_t)pfa + blen)) return -1;
+        rt_memcpy_scalar(&vm->arena[pfa], body, blen);
+        fbc_clear_gap(vm, pfa + (forth_cell_t)blen, tail);
+        vm->here = pfa + (forth_cell_t)blen + (forth_cell_t)tail;
+        if (entry && entry_cap > 0 && word_index == cur.entry_index) {
             rt_strscpy(entry, name, entry_cap);
         }
     }
-    if (o != len) return -1;
+    if (fbc_finish(&cur, &boot) != 0) return -1;
+    (void)boot;
+    return 0;
+}
+
+int forth_fbc_prelude(const uint8_t *src, size_t len, char *dst, size_t cap) {
+    FbcCur cur;
+    const uint8_t *boot = NULL;
+    char name[32];
+
+    if (!dst || cap == 0) return -1;
+    dst[0] = '\0';
+    if (fbc_open(&cur, src, len) != 0) return -1;
+    while (cur.index < cur.nwords) {
+        if (fbc_next(&cur, name, sizeof name, NULL, NULL, NULL) != 0) return -1;
+    }
+    if (fbc_finish(&cur, &boot) != 0) return -1;
+    if ((size_t)cur.boot_len + 1 > cap) return -1;
+    if (cur.boot_len > 0 && boot) rt_memcpy_scalar(dst, boot, cur.boot_len);
+    dst[cur.boot_len] = '\0';
     return 0;
 }
 
@@ -699,6 +828,10 @@ static int forth_fbc_host_mirror(const char *sib, const uint8_t *img, size_t n) 
     int i;
     if (!sib || !img || n == 0) return 0;
     if (sib[0] != '/' && forth_fbc_host_write(sib, img, n)) return 1;
+    /* A host path such as /tmp/demo.fbc is the file itself. /SYS stays on the volume map. */
+    if (sib[0] == '/' && strncmp(sib, "/SYS/", 5) != 0 &&
+        strncmp(sib, "/sys/", 5) != 0 &&
+        forth_fbc_host_write(sib, img, n)) return 1;
     rel = sib;
     if (strncmp(sib, "/SYS/", 5) == 0) rel = sib + 5;
     else if (sib[0] == '/') rel = sib + 1;
@@ -723,17 +856,20 @@ static int forth_fbc_host_mirror(const char *sib, const uint8_t *img, size_t n) 
 }
 
 int forth_fbc_shadow(ForthVM *vm, const ForthVMMark *since, const char *path,
-                     uint8_t *image, size_t image_cap) {
+                     uint8_t *image, size_t image_cap,
+                     const char *boot, size_t boot_len) {
     int ext;
     char sib[256];
     size_t n = 0;
     int stored;
     int mirrored;
-    if (!vm || !since || !path || !image || image_cap < 12) return -1;
+    if (!vm || !since || !path || !image || image_cap < FORTH_FBC_HDR) return -1;
     ext = forth_src_ext_len(path);
     if (ext == 0) return 0;
     if (forth_fbc_sibling(path, ext, sib, sizeof(sib)) != 0) return -1;
-    if (forth_fbc_save(vm, since, image, image_cap, &n) != 0 || n == 0) return -1;
+    if (forth_fbc_save(vm, since, image, image_cap, &n, boot, boot_len) != 0 || n == 0) {
+        return -1;
+    }
     stored = vfs_store_file(sib, (const char *)image, n);
     mirrored = forth_fbc_host_mirror(sib, image, n);
     return (stored == 0 || mirrored != 0) ? 0 : -1;
@@ -787,6 +923,13 @@ __attribute__((weak)) int vfs_read_blob(const char *path, void *buf, size_t cap,
 }
 __attribute__((weak)) int vfs_store_file(const char *path, const char *buf, size_t bytes) {
     (void)path; (void)buf; (void)bytes;
+    return -1;
+}
+/* The desktop image links forth_verifier.c, which replaces this stub. */
+__attribute__((weak)) int forth_verify_body(const uint8_t *code, size_t len,
+                                            char *err, size_t err_len) {
+    (void)code; (void)len;
+    if (err && err_len > 0) rt_strscpy(err, "verifier not linked", err_len);
     return -1;
 }
 __attribute__((weak)) BOOL wnd_mgr_contains(const WND *wnd) {
@@ -870,12 +1013,15 @@ static WND *s_forth_active_wnd = NULL;
 static ID s_forth_tskid = 0;
 static char s_forth_script_path[256];
 static volatile bool s_forth_task_running = false;
+static int s_forth_job_fbc = 0;
+static int clu_forth_run_fbc(ForthVM *vm, const char *path);
 
 static void forth_worker_task(VW exinf) {
     (void)exinf;
     s_forth_task_running = true;
     clu_forth_reset_vm();
-    clu_forth_include_file(&s_forth_vm, s_forth_script_path);
+    if (s_forth_job_fbc) clu_forth_run_fbc(&s_forth_vm, s_forth_script_path);
+    else clu_forth_include_file(&s_forth_vm, s_forth_script_path);
     clu_forth_flush();
     s_forth_task_running = false;
     s_forth_tskid = 0;
@@ -1189,44 +1335,108 @@ static void clu_forth_wnd_size(ForthVM *vm, forth_cell_t wnd_val, forth_cell_t *
     if (out_h) *out_h = (s_forth_bb_h > 0) ? s_forth_bb_h : 240;
 }
 
+static char s_forth_text[65536];
+static uint8_t s_forth_image[65536];
+static char s_forth_boot[4096];
+static char s_forth_list[8192];
+
+/* Read a volume file, then the hosted asset it was packed from.
+ * /SYS/mars.fth and /SYS/mars.fbc map to assets/forth/. synth/ stays under assets/synth/.
+ * Returns -1 when the file is missing or larger than cap. */
+static int forth_host_read(const char *path, void *buf, size_t cap, size_t *out_n) {
+#if BTRON_HOSTED
+    const char *rel;
+    char mapped[256];
+    char cand[6][300];
+    int nc;
+    int i;
+    if (out_n) *out_n = 0;
+    if (!path || !buf || cap == 0) return -1;
+    nc = 0;
+    snprintf(cand[nc], sizeof(cand[0]), "%s", path);
+    nc++;
+    rel = path;
+    if (strncmp(path, "/SYS/", 5) == 0 || strncmp(path, "/sys/", 5) == 0) rel = path + 5;
+    else if (path[0] == '/') rel = path + 1;
+    if (strncmp(rel, "synth/", 6) != 0 && strchr(rel, '/') == NULL) {
+        snprintf(mapped, sizeof(mapped), "forth/%s", rel);
+        rel = mapped;
+    }
+    snprintf(cand[nc], sizeof(cand[0]), "assets/%s", rel);
+    nc++;
+    snprintf(cand[nc], sizeof(cand[0]), "btron/assets/%s", rel);
+    nc++;
+    snprintf(cand[nc], sizeof(cand[0]), "../btron/assets/%s", rel);
+    nc++;
+    snprintf(cand[nc], sizeof(cand[0]), "../assets/%s", rel);
+    nc++;
+    for (i = 0; i < nc; i++) {
+        FILE *f = fopen(cand[i], "rb");
+        long sz;
+        size_t n;
+        if (!f) continue;
+        if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return -1; }
+        sz = ftell(f);
+        if (sz < 0 || (size_t)sz > cap) { fclose(f); return -1; }
+        if (sz == 0) { fclose(f); continue; }
+        if (fseek(f, 0, SEEK_SET) != 0) { fclose(f); return -1; }
+        n = fread(buf, 1, (size_t)sz, f);
+        fclose(f);
+        if (n != (size_t)sz) return -1;
+        if (out_n) *out_n = n;
+        return 0;
+    }
+    return -1;
+#else
+    (void)path; (void)buf; (void)cap; (void)out_n;
+    return -1;
+#endif
+}
+
+static int forth_read_bytes(const char *path, void *buf, size_t cap, size_t *out_n) {
+    size_t n = 0;
+    char sys_path[256];
+    if (out_n) *out_n = 0;
+    if (!path || !buf || cap == 0) return -1;
+    if (vfs_read_blob(path, buf, cap, &n) == 0 && n > 0) {
+        if (n == cap) return -1;
+        if (out_n) *out_n = n;
+        return 0;
+    }
+    if (path[0] != '/') {
+        snprintf(sys_path, sizeof(sys_path), "/SYS/%s", path);
+        if (vfs_read_blob(sys_path, buf, cap, &n) == 0 && n > 0 && n < cap) {
+            if (out_n) *out_n = n;
+            return 0;
+        }
+    }
+    return forth_host_read(path, buf, cap, out_n);
+}
+
 static int clu_forth_include_file(ForthVM *vm, const char *path) {
     if (!vm || !path || !*path) return -1;
 
-    static char s_inc_buf[65536];
-    static uint8_t s_fbc_image[65536];
     size_t got_bytes = 0;
     int read_ok = 0;
     char used[256];
     used[0] = '\0';
 
     /* 1. Try VFS directly or with /SYS/ prefix */
-    if (vfs_read_file(path, s_inc_buf, sizeof(s_inc_buf) - 1, &got_bytes) == 0 && got_bytes > 0) {
+    if (vfs_read_file(path, s_forth_text, sizeof(s_forth_text) - 1, &got_bytes) == 0 && got_bytes > 0) {
         read_ok = 1;
         snprintf(used, sizeof(used), "%s", path);
     } else {
         char sys_path[256];
         snprintf(sys_path, sizeof(sys_path), "/SYS/%s", path);
-        if (vfs_read_file(sys_path, s_inc_buf, sizeof(s_inc_buf) - 1, &got_bytes) == 0 && got_bytes > 0) {
+        if (vfs_read_file(sys_path, s_forth_text, sizeof(s_forth_text) - 1, &got_bytes) == 0 && got_bytes > 0) {
             read_ok = 1;
             snprintf(used, sizeof(used), "%s", sys_path);
         }
     }
 
-    /* 2. Try host fopen if VFS was not available or did not find file */
-    if (!read_ok) {
-#if BTRON_HOSTED
-        FILE *f = fopen(path, "rb");
-        if (!f) {
-            char asset_path[128];
-            snprintf(asset_path, sizeof(asset_path), "assets/forth/%s", path);
-            f = fopen(asset_path, "rb");
-        }
-        if (f) {
-            got_bytes = fread(s_inc_buf, 1, sizeof(s_inc_buf) - 1, f);
-            fclose(f);
-            if (got_bytes > 0) read_ok = 1;
-        }
-#endif
+    /* 2. Hosted asset mirror: /SYS/mars.fth is assets/forth/mars.fth. */
+    if (!read_ok && forth_host_read(path, s_forth_text, sizeof(s_forth_text) - 1, &got_bytes) == 0) {
+        read_ok = 1;
     }
 
     if (!read_ok) {
@@ -1236,7 +1446,7 @@ static int clu_forth_include_file(ForthVM *vm, const char *path) {
         return -1;
     }
 
-    s_inc_buf[got_bytes] = '\0';
+    s_forth_text[got_bytes] = '\0';
     if (used[0] == '\0') {
         if (path[0] == '/') snprintf(used, sizeof(used), "%s", path);
         else snprintf(used, sizeof(used), "/SYS/%s", path);
@@ -1246,7 +1456,7 @@ static int clu_forth_include_file(ForthVM *vm, const char *path) {
     ForthVMMark mark;
     forth_vm_mark(vm, &mark);
     vm->last_error = 0;
-    char *cur = s_inc_buf;
+    char *cur = s_forth_text;
     while (*cur && !vm->halted) {
         char *line_start = cur;
         while (*cur && *cur != '\r' && *cur != '\n') cur++;
@@ -1260,7 +1470,7 @@ static int clu_forth_include_file(ForthVM *vm, const char *path) {
     }
     clu_forth_flush();
     if (vm->last_error == 0 && !vm->state) {
-        if (forth_fbc_shadow(vm, &mark, used, s_fbc_image, sizeof(s_fbc_image)) != 0 && s_clu_out) {
+        if (forth_fbc_shadow(vm, &mark, used, s_forth_image, sizeof(s_forth_image), NULL, 0) != 0 && s_clu_out) {
             s_clu_out("forth: FBC cache was not written", COLOR_YELLOW, s_clu_ud);
         }
     }
@@ -1470,63 +1680,545 @@ static void clu_forth_init_vm(void) {
     }
 }
 
-/* ── CLU Shell Command Entry Point ──────────────────────────────── */
-void clu_cmd_forth(const char *args, ShellOutputFn out, void *ud) {
-    s_clu_out = out;
-    s_clu_ud = ud;
+/* ── Shell: forthc compiles, forth runs a raw .fbc ──────────────── */
 
-    clu_forth_init_vm();
+static void forth_say(const char *msg, COLOR col) {
+    if (s_clu_out) s_clu_out(msg, col, s_clu_ud);
+#if BTRON_HOSTED
+    else if (msg) fprintf(stderr, "%s\n", msg);
+#else
+    (void)msg; (void)col;
+#endif
+}
 
-    if (args && *args) {
-        /* Skip leading spaces */
-        while (*args == ' ' || *args == '\t') args++;
-        if (*args) {
-            size_t alen = strlen(args);
-            if ((alen > 4 && strcmp(args + alen - 4, ".fth") == 0) ||
-                (alen > 6 && strcmp(args + alen - 6, ".fcode") == 0)) {
-                if (s_forth_task_running) {
-                    out("forth: a script task is already running", COLOR_YELLOW, ud);
-                    return;
-                }
+static const char *forth_skip_ws(const char *s) {
+    while (*s == ' ' || *s == '\t' || *s == '\r') s++;
+    return s;
+}
 
-                strncpy(s_forth_script_path, args, sizeof(s_forth_script_path) - 1);
-                s_forth_script_path[sizeof(s_forth_script_path) - 1] = '\0';
-                s_forth_vm.halted = false;
+static int forth_starts_word(const char *s, const char *w) {
+    size_t n = strlen(w);
+    if (forth_strncasecmp(s, w, n) != 0) return 0;
+    return s[n] == '\0' || s[n] == ' ' || s[n] == '\t' || s[n] == '\r';
+}
 
-                T_CTSK ctsk;
-                memset(&ctsk, 0, sizeof(ctsk));
-                ctsk.exinf = 0;
-                ctsk.tskatr = TA_HLNG;
-                ctsk.task = forth_worker_task;
-                ctsk.itskpri = 10;
-                ctsk.stksz = 32768;
-                ctsk.name = "forth_task";
-                s_forth_tskid = cre_tsk(&ctsk);
-                if (s_forth_tskid > 0) {
-                    sta_tsk(s_forth_tskid, 0);
-                    char msg[280];
-                    snprintf(msg, sizeof(msg), "Forth worker task started [task %d]: %s", (int)s_forth_tskid, args);
-                    out(msg, COLOR_GREEN, ud);
-                } else {
-                    /* Fallback to synchronous execution if task creation is unavailable */
-                    clu_forth_include_file(&s_forth_vm, args);
-                    clu_forth_flush();
-                }
-            } else {
-                forth_eval(&s_forth_vm, args);
-                clu_forth_flush();
-            }
-            return;
+static int forth_line_defines(const char *s, int *in_colon) {
+    const char *second;
+    s = forth_skip_ws(s);
+    if (*in_colon) {
+        if (strchr(s, ';') != NULL) *in_colon = 0;
+        return 1;
+    }
+    if (s[0] == ':') {
+        if (strchr(s, ';') == NULL) *in_colon = 1;
+        return 1;
+    }
+    if (forth_starts_word(s, "variable") || forth_starts_word(s, "constant") ||
+        forth_starts_word(s, "create")) return 1;
+    second = s;
+    while (*second && *second != ' ' && *second != '\t' && *second != '\r') second++;
+    second = forth_skip_ws(second);
+    if (forth_starts_word(second, "variable") || forth_starts_word(second, "constant") ||
+        forth_starts_word(second, "create")) return 1;
+    return 0;
+}
+
+/* A one-word line is a program launch (MARS, MANDELBROT). */
+static int forth_line_is_launch(const char *s) {
+    const char *e;
+    s = forth_skip_ws(s);
+    if (*s == '\0' || *s == '\\' || *s == '(' || *s == ':') return 0;
+    e = s;
+    while (*e && *e != ' ' && *e != '\t' && *e != '\r' && *e != '\\') e++;
+    if (e == s) return 0;
+    e = forth_skip_ws(e);
+    if (*e == '\\') return 1;
+    return *e == '\0';
+}
+
+static int forth_span_is_launch(const char *s, size_t n) {
+    char tmp[160];
+    size_t c = n;
+    if (c >= sizeof(tmp)) c = sizeof(tmp) - 1;
+    memcpy(tmp, s, c);
+    tmp[c] = '\0';
+    while (c > 0 && (tmp[c - 1] == '\r' || tmp[c - 1] == ' ' || tmp[c - 1] == '\t')) {
+        tmp[--c] = '\0';
+    }
+    return forth_line_is_launch(tmp);
+}
+
+static int forth_boot_add(size_t *used, const char *line) {
+    size_t n = strlen(line);
+    if (*used + n + 2 > sizeof(s_forth_boot)) return -1;
+    memcpy(s_forth_boot + *used, line, n);
+    *used += n;
+    s_forth_boot[(*used)++] = '\n';
+    s_forth_boot[*used] = '\0';
+    return 0;
+}
+
+static void forth_copy_arg(const char *args, char *dst, size_t cap) {
+    const char *s;
+    size_t n;
+    if (!dst || cap == 0) return;
+    s = args ? forth_skip_ws(args) : "";
+    n = strlen(s);
+    if (n >= cap) n = cap - 1;
+    memcpy(dst, s, n);
+    dst[n] = '\0';
+    while (n > 0 && (dst[n - 1] == ' ' || dst[n - 1] == '\t' ||
+                     dst[n - 1] == '\r' || dst[n - 1] == '\n')) {
+        dst[--n] = '\0';
+    }
+}
+
+static int forth_has_suffix(const char *s, const char *suf) {
+    size_t n;
+    size_t m;
+    if (!s || !suf) return 0;
+    n = strlen(s);
+    m = strlen(suf);
+    if (n <= m) return 0;
+    return strcmp(s + n - m, suf) == 0;
+}
+
+static int forth_is_source_path(const char *s) {
+    return forth_has_suffix(s, ".fth") || forth_has_suffix(s, ".fcode") ||
+           forth_has_suffix(s, ".bsf") || forth_has_suffix(s, ".brf") ||
+           forth_has_suffix(s, ".bmf") || forth_has_suffix(s, ".ps");
+}
+
+static size_t s_forth_shadow_n;
+
+/* Remember the image size for the shell line. Shadow itself stays 0/-1. */
+static int forth_shadow_sized(ForthVM *vm, const ForthVMMark *mark, const char *path,
+                              const char *boot, size_t boot_len) {
+    int ext;
+    char sib[256];
+    size_t n = 0;
+    int stored;
+    int mirrored;
+    s_forth_shadow_n = 0;
+    ext = forth_src_ext_len(path);
+    if (ext == 0) return 0;
+    if (forth_fbc_sibling(path, ext, sib, sizeof(sib)) != 0) return -1;
+    if (forth_fbc_save(vm, mark, s_forth_image, sizeof(s_forth_image), &n, boot, boot_len) != 0 ||
+        n == 0) return -1;
+    s_forth_shadow_n = n;
+    stored = vfs_store_file(sib, (const char *)s_forth_image, n);
+    mirrored = forth_fbc_host_mirror(sib, s_forth_image, n);
+    return (stored == 0 || mirrored != 0) ? 0 : -1;
+}
+
+static int clu_forth_compile_file(ForthVM *vm, const char *path) {
+    size_t got = 0;
+    size_t off;
+    size_t launch_at;
+    size_t boot_n;
+    int saw_launch;
+    int in_colon;
+    int read_ok = 0;
+    char used[256];
+    ForthVMMark mark;
+
+    used[0] = '\0';
+    if (vfs_read_file(path, s_forth_text, sizeof(s_forth_text) - 1, &got) == 0 && got > 0) {
+        read_ok = 1;
+        snprintf(used, sizeof(used), "%s", path);
+    } else if (path[0] != '/') {
+        char sys_path[256];
+        snprintf(sys_path, sizeof(sys_path), "/SYS/%s", path);
+        if (vfs_read_file(sys_path, s_forth_text, sizeof(s_forth_text) - 1, &got) == 0 && got > 0) {
+            read_ok = 1;
+            snprintf(used, sizeof(used), "%s", sys_path);
         }
     }
+    if (!read_ok && forth_host_read(path, s_forth_text, sizeof(s_forth_text) - 1, &got) == 0) {
+        read_ok = 1;
+    }
+    if (!read_ok) {
+        char msg[160];
+        snprintf(msg, sizeof(msg), "forthc: cannot open '%s'", path);
+        forth_say(msg, COLOR_RED);
+        return -1;
+    }
+    s_forth_text[got] = '\0';
+    if (used[0] == '\0') {
+        if (path[0] == '/') snprintf(used, sizeof(used), "%s", path);
+        else snprintf(used, sizeof(used), "/SYS/%s", path);
+    }
 
-    out("T-FW OpenFirmware / ANS Forth Engine (B-System CLU)", COLOR_CYAN, ud);
-    char status[80];
-    snprintf(status, sizeof(status), "IEEE 1275 Device-Tree (%d-bit Cells, %d KB Arena)",
-             (int)(FORTH_CELL_SIZE * 8), (int)(FORTH_ARENA_MAX / 1024));
-    out(status, COLOR_LTGRAY, ud);
-    out("Type WORDS or DEV-TREE for info.", COLOR_YELLOW, ud);
-    out("Type 'bye' or 'exit' to return to shell.", COLOR_LTGRAY, ud);
+    launch_at = (size_t)-1;
+    saw_launch = 0;
+    off = 0;
+    while (s_forth_text[off] != '\0') {
+        size_t start = off;
+        while (s_forth_text[off] != '\0' && s_forth_text[off] != '\n' && s_forth_text[off] != '\r') off++;
+        if (forth_span_is_launch(s_forth_text + start, off - start)) {
+            launch_at = start;
+            saw_launch = 1;
+        }
+        if (s_forth_text[off] == '\r') off++;
+        if (s_forth_text[off] == '\n') off++;
+    }
+    (void)saw_launch;
+
+    forth_vm_mark(vm, &mark);
+    vm->last_error = 0;
+    vm->halted = false;
+    in_colon = 0;
+    boot_n = 0;
+    s_forth_boot[0] = '\0';
+    off = 0;
+    while (s_forth_text[off] != '\0' && !vm->halted) {
+        size_t start = off;
+        char saved;
+        const char *body;
+        int defines;
+        while (s_forth_text[off] != '\0' && s_forth_text[off] != '\n' && s_forth_text[off] != '\r') off++;
+        saved = s_forth_text[off];
+        s_forth_text[off] = '\0';
+        body = forth_skip_ws(s_forth_text + start);
+        if (start != launch_at && body[0] != '\0') {
+            char line[512];
+            size_t ln = strlen(body);
+            if (ln >= sizeof(line)) ln = sizeof(line) - 1;
+            memcpy(line, body, ln);
+            line[ln] = '\0';
+            defines = forth_line_defines(line, &in_colon);
+            if (!defines && line[0] != '\\' && line[0] != '(') {
+                if (forth_boot_add(&boot_n, line) != 0) {
+                    forth_say("forthc: prelude does not fit", COLOR_RED);
+                    s_forth_text[off] = saved;
+                    return -1;
+                }
+            }
+            forth_eval(vm, s_forth_text + start);
+            if (vm->last_error != 0) {
+                s_forth_text[off] = saved;
+                forth_say("forthc: compile failed", COLOR_RED);
+                return -1;
+            }
+        }
+        s_forth_text[off] = saved;
+        if (s_forth_text[off] == '\r') off++;
+        if (s_forth_text[off] == '\n') off++;
+    }
+    clu_forth_flush();
+    if (vm->state) {
+        forth_say("forthc: unterminated colon definition", COLOR_RED);
+        return -1;
+    }
+    if (forth_shadow_sized(vm, &mark, used, s_forth_boot, boot_n) != 0) {
+        forth_say("forthc: FBC image was not written", COLOR_YELLOW);
+        return -1;
+    }
+    return 0;
+}
+
+static int fbc_entry_name(const uint8_t *src, size_t len, char *dst, size_t cap) {
+    FbcCur cur;
+    char name[32];
+    const uint8_t *body = NULL;
+    uint16_t blen = 0;
+    uint32_t tail = 0;
+    if (!dst || cap == 0) return -1;
+    dst[0] = '\0';
+    if (fbc_open(&cur, src, len) != 0) return -1;
+    while (cur.index < cur.nwords) {
+        uint16_t idx = cur.index;
+        if (fbc_next(&cur, name, sizeof(name), &body, &blen, &tail) != 0) return -1;
+        if (idx == cur.entry_index) rt_strscpy(dst, name, cap);
+    }
+    return fbc_finish(&cur, NULL);
+}
+
+static void forth_say_lines(const char *text, COLOR col) {
+    char line[192];
+    size_t n;
+    if (!text) return;
+    while (*text) {
+        const char *nl = strchr(text, '\n');
+        n = nl ? (size_t)(nl - text) : strlen(text);
+        if (n >= sizeof(line)) n = sizeof(line) - 1;
+        memcpy(line, text, n);
+        line[n] = '\0';
+        if (n > 0 && line[n - 1] == '\r') line[n - 1] = '\0';
+        if (line[0] != '\0') forth_say(line, col);
+        if (!nl) break;
+        text = nl + 1;
+    }
+}
+
+static int clu_forth_run_fbc(ForthVM *vm, const char *path) {
+    size_t n = 0;
+    char entry[32];
+    char msg[160];
+    forth_cell_t xt;
+    char *p;
+
+    if (forth_read_bytes(path, s_forth_image, sizeof(s_forth_image), &n) != 0) {
+        snprintf(msg, sizeof(msg), "forth: cannot open '%s'", path);
+        forth_say(msg, COLOR_RED);
+        return -1;
+    }
+    clu_forth_reset_vm();
+    vm = &s_forth_vm;
+    if (forth_fbc_load(vm, s_forth_image, n, entry, sizeof(entry)) != 0) {
+        forth_say("forth: bad FBC image", COLOR_RED);
+        return -1;
+    }
+    if (forth_fbc_prelude(s_forth_image, n, s_forth_boot, sizeof(s_forth_boot)) != 0) {
+        forth_say("forth: bad FBC prelude", COLOR_RED);
+        return -1;
+    }
+    p = s_forth_boot;
+    vm->last_error = 0;
+    while (*p && !vm->halted) {
+        char *start = p;
+        while (*p && *p != '\n' && *p != '\r') p++;
+        if (*p == '\r' || *p == '\n') {
+            *p++ = '\0';
+            if (*p == '\n') p++;
+        }
+        if (start[0] != '\0') forth_eval(vm, start);
+        if (vm->last_error != 0) {
+            forth_say("forth: prelude failed", COLOR_RED);
+            clu_forth_flush();
+            return -1;
+        }
+    }
+    if (entry[0] == '\0') {
+        forth_say("forth: image has no entry word", COLOR_YELLOW);
+        clu_forth_flush();
+        return 0;
+    }
+    xt = forth_find_xt(vm, entry);
+    if (xt < 0) {
+        snprintf(msg, sizeof(msg), "forth: entry %s is missing", entry);
+        forth_say(msg, COLOR_RED);
+        return -1;
+    }
+    forth_vm_reset_stacks(vm);
+    if (forth_exec_xt(vm, xt) != 0) {
+        clu_forth_flush();
+        return -1;
+    }
+    clu_forth_flush();
+    return 0;
+}
+
+static int forth_open_image(const char *path, size_t *out_n) {
+    size_t n = 0;
+    char msg[160];
+    if (forth_read_bytes(path, s_forth_image, sizeof(s_forth_image), &n) != 0) {
+        snprintf(msg, sizeof(msg), "forth: cannot open '%s'", path);
+        forth_say(msg, COLOR_RED);
+        return -1;
+    }
+    if (out_n) *out_n = n;
+    return 0;
+}
+
+static void clu_forth_dis_file(const char *path) {
+    FbcCur cur;
+    size_t n = 0;
+    char head[80];
+    if (forth_open_image(path, &n) != 0) return;
+    if (fbc_open(&cur, s_forth_image, n) != 0) {
+        forth_say("forthdis: bad FBC image", COLOR_RED);
+        return;
+    }
+    while (cur.index < cur.nwords) {
+        char name[32];
+        const uint8_t *body = NULL;
+        uint16_t blen = 0;
+        uint32_t tail = 0;
+        if (fbc_next(&cur, name, sizeof(name), &body, &blen, &tail) != 0) {
+            forth_say("forthdis: truncated image", COLOR_RED);
+            return;
+        }
+        snprintf(head, sizeof(head), "%s", name);
+        forth_say(head, COLOR_CYAN);
+        if (!body || forth_disassemble(body, blen, s_forth_list, sizeof(s_forth_list)) != 0) {
+            forth_say("forthdis: listing does not fit", COLOR_YELLOW);
+        } else {
+            forth_say_lines(s_forth_list, COLOR_LTGRAY);
+        }
+        (void)tail;
+    }
+    if (fbc_finish(&cur, NULL) != 0) forth_say("forthdis: truncated image", COLOR_RED);
+}
+
+static void clu_forth_verify_file(const char *path) {
+    FbcCur cur;
+    size_t n = 0;
+    int words = 0;
+    int fails = 0;
+    char line[120];
+    char err[80];
+    if (forth_open_image(path, &n) != 0) return;
+    if (fbc_open(&cur, s_forth_image, n) != 0) {
+        forth_say("forthv: bad FBC image", COLOR_RED);
+        return;
+    }
+    while (cur.index < cur.nwords) {
+        char name[32];
+        const uint8_t *body = NULL;
+        uint16_t blen = 0;
+        uint32_t tail = 0;
+        if (fbc_next(&cur, name, sizeof(name), &body, &blen, &tail) != 0) {
+            forth_say("forthv: truncated image", COLOR_RED);
+            return;
+        }
+        words++;
+        err[0] = '\0';
+        if (!body || forth_verify_body(body, blen, err, sizeof(err)) != 0) {
+            fails++;
+            snprintf(line, sizeof(line), "  %s  %s", name, err[0] ? err : "rejected");
+            forth_say(line, COLOR_YELLOW);
+        } else {
+            snprintf(line, sizeof(line), "  %s  ok", name);
+            forth_say(line, COLOR_GREEN);
+        }
+        (void)tail;
+    }
+    if (fbc_finish(&cur, NULL) != 0) {
+        forth_say("forthv: truncated image", COLOR_RED);
+        return;
+    }
+    snprintf(line, sizeof(line), "forthv: %d words, %d rejected", words, fails);
+    forth_say(line, fails ? COLOR_YELLOW : COLOR_GREEN);
+}
+
+static void forth_start_image(const char *path) {
+    char msg[280];
+    T_CTSK ctsk;
+    if (s_forth_task_running) {
+        forth_say("forth: a script task is already running", COLOR_YELLOW);
+        return;
+    }
+    strncpy(s_forth_script_path, path, sizeof(s_forth_script_path) - 1);
+    s_forth_script_path[sizeof(s_forth_script_path) - 1] = '\0';
+    s_forth_job_fbc = 1;
+    s_forth_vm.halted = false;
+    memset(&ctsk, 0, sizeof(ctsk));
+    ctsk.exinf = 0;
+    ctsk.tskatr = TA_HLNG;
+    ctsk.task = forth_worker_task;
+    ctsk.itskpri = 10;
+    ctsk.stksz = 32768;
+    ctsk.name = "forth_task";
+    s_forth_tskid = cre_tsk(&ctsk);
+    if (s_forth_tskid > 0) {
+        sta_tsk(s_forth_tskid, 0);
+        snprintf(msg, sizeof(msg), "Forth image started [task %d]: %s", (int)s_forth_tskid, path);
+        forth_say(msg, COLOR_GREEN);
+    } else {
+        (void)clu_forth_run_fbc(&s_forth_vm, path);
+    }
+}
+
+/* ── CLU Shell Command Entry Point ──────────────────────────────── */
+void clu_cmd_forth(const char *args, ShellOutputFn out, void *ud) {
+    char path[256];
+    char msg[320];
+    s_clu_out = out;
+    s_clu_ud = ud;
+    clu_forth_init_vm();
+    forth_copy_arg(args, path, sizeof(path));
+
+    if (path[0] == '\0') {
+        out("T-FW OpenFirmware / ANS Forth Engine (B-System CLU)", COLOR_CYAN, ud);
+        snprintf(msg, sizeof(msg), "IEEE 1275 Device-Tree (%d-bit Cells, %d KB Arena)",
+                 (int)(FORTH_CELL_SIZE * 8), (int)(FORTH_ARENA_MAX / 1024));
+        out(msg, COLOR_LTGRAY, ud);
+        out("Type WORDS or DEV-TREE for info.", COLOR_YELLOW, ud);
+        out("Type 'bye' or 'exit' to return to shell.", COLOR_LTGRAY, ud);
+        return;
+    }
+    if (forth_has_suffix(path, ".fbc")) {
+        forth_start_image(path);
+        return;
+    }
+    if (forth_is_source_path(path)) {
+        snprintf(msg, sizeof(msg),
+                 "forth: '%s' is source. Compile it with forthc, then run the .fbc.", path);
+        forth_say(msg, COLOR_YELLOW);
+        return;
+    }
+    forth_eval(&s_forth_vm, path);
+    clu_forth_flush();
+}
+
+void clu_cmd_forthc(const char *args, ShellOutputFn out, void *ud) {
+    char path[256];
+    char sib[256];
+    char msg[320];
+    char entry[32];
+    int ext;
+    s_clu_out = out;
+    s_clu_ud = ud;
+    clu_forth_init_vm();
+    forth_copy_arg(args, path, sizeof(path));
+    if (!forth_is_source_path(path)) {
+        forth_say("forthc: usage: forthc /SYS/mars.fth", COLOR_YELLOW);
+        return;
+    }
+    if (s_forth_task_running) {
+        forth_say("forthc: a script task is already running", COLOR_YELLOW);
+        return;
+    }
+    clu_forth_reset_vm();
+    if (clu_forth_compile_file(&s_forth_vm, path) != 0) return;
+    sib[0] = '\0';
+    if (path[0] != '/') {
+        char sys_path[256];
+        snprintf(sys_path, sizeof(sys_path), "/SYS/%s", path);
+        ext = forth_src_ext_len(sys_path);
+        if (ext <= 0 || forth_fbc_sibling(sys_path, ext, sib, sizeof(sib)) != 0) sib[0] = '\0';
+    } else {
+        ext = forth_src_ext_len(path);
+        if (ext <= 0 || forth_fbc_sibling(path, ext, sib, sizeof(sib)) != 0) sib[0] = '\0';
+    }
+    entry[0] = '\0';
+    if (s_forth_shadow_n > 0) {
+        (void)fbc_entry_name(s_forth_image, s_forth_shadow_n, entry, sizeof(entry));
+    }
+    if (sib[0] == '\0') snprintf(sib, sizeof(sib), "%s", path);
+    if (entry[0] != '\0') {
+        snprintf(msg, sizeof(msg), "forthc: wrote %s (%u bytes, entry %s)",
+                 sib, (unsigned)s_forth_shadow_n, entry);
+    } else {
+        snprintf(msg, sizeof(msg), "forthc: wrote %s (%u bytes)",
+                 sib, (unsigned)s_forth_shadow_n);
+    }
+    forth_say(msg, COLOR_GREEN);
+}
+
+void clu_cmd_forthdis(const char *args, ShellOutputFn out, void *ud) {
+    char path[256];
+    s_clu_out = out;
+    s_clu_ud = ud;
+    forth_copy_arg(args, path, sizeof(path));
+    if (!forth_has_suffix(path, ".fbc")) {
+        forth_say("forthdis: usage: forthdis /SYS/mars.fbc", COLOR_YELLOW);
+        return;
+    }
+    clu_forth_dis_file(path);
+}
+
+void clu_cmd_forthv(const char *args, ShellOutputFn out, void *ud) {
+    char path[256];
+    s_clu_out = out;
+    s_clu_ud = ud;
+    forth_copy_arg(args, path, sizeof(path));
+    if (!forth_has_suffix(path, ".fbc")) {
+        forth_say("forthv: usage: forthv /SYS/mars.fbc", COLOR_YELLOW);
+        return;
+    }
+    clu_forth_verify_file(path);
 }
 
 int clu_forth_is_halted(void) {
@@ -1575,6 +2267,9 @@ int main(int argc, char **argv) {
         /* Run script or single expression */
         if (strcmp(argv[1], "-e") == 0 && argc > 2) {
             return forth_eval(&s_forth_vm, argv[2]);
+        }
+        if (forth_has_suffix(argv[1], ".fbc")) {
+            return clu_forth_run_fbc(&s_forth_vm, argv[1]) == 0 ? 0 : 1;
         }
         FILE *f = fopen(argv[1], "r");
         if (!f) {

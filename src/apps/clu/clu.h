@@ -74,6 +74,9 @@ void clu_sps      (const char *args, ShellOutputFn out, void *ud);
 
 /* ── ANS Forth & OpenFirmware System (T-FW / CLU) ─────────────────── */
 void clu_forth          (const char *args, ShellOutputFn out, void *ud);
+void clu_forthc         (const char *args, ShellOutputFn out, void *ud);
+void clu_forthdis       (const char *args, ShellOutputFn out, void *ud);
+void clu_forthv         (const char *args, ShellOutputFn out, void *ud);
 int  clu_forth_is_halted(void);
 void clu_forth_reset_halt(void);
 

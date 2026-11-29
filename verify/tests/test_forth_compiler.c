@@ -145,7 +145,7 @@ static void compile_fth(ForthVM *vm, ForthVMDefaultBuffers *bufs, const char *ho
     if (vm->state) return;
 
     snprintf(msg, sizeof msg, "shadow %s", host_path);
-    expect(forth_fbc_shadow(vm, &mark, host_path, image, sizeof image) == 0, msg);
+    expect(forth_fbc_shadow(vm, &mark, host_path, image, sizeof image, NULL, 0) == 0, msg);
     sibling_fbc(host_path, sib, sizeof sib);
     bytes = 0;
     snprintf(msg, sizeof msg, "left %s", sib);

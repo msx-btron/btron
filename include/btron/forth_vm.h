@@ -210,14 +210,21 @@ int          forth_disassemble(const uint8_t *code, size_t len, char *out, size_
 /* One-pass colon-body check. Not called by forth_eval or the BSF sample loop. */
 int          forth_verify_body(const uint8_t *code, size_t len, char *err, size_t err_len);
 
-/* FBC1 image of user words defined after `since`. */
+/* FBC1 image of user words defined after `since`.
+ * Version 2 records the dictionary gaps (VARIABLE cells, ALLOT) as lengths
+ * and an optional prelude of side-effect lines to eval after a cold load.
+ * `boot` may be NULL when boot_len is 0. */
 int          forth_fbc_save(const ForthVM *vm, const ForthVMMark *since,
-                            uint8_t *dst, size_t cap, size_t *out_len);
+                            uint8_t *dst, size_t cap, size_t *out_len,
+                            const char *boot, size_t boot_len);
 int          forth_fbc_load(ForthVM *vm, const uint8_t *src, size_t len,
                             char *entry, size_t entry_cap);
+/* Copy the prelude text. An empty prelude writes a NUL and returns 0. */
+int          forth_fbc_prelude(const uint8_t *src, size_t len, char *dst, size_t cap);
 /* Store that image as a sibling .fbc. `image` is caller storage. 0 on success. */
 int          forth_fbc_shadow(ForthVM *vm, const ForthVMMark *since, const char *path,
-                              uint8_t *image, size_t image_cap);
+                              uint8_t *image, size_t image_cap,
+                              const char *boot, size_t boot_len);
 forth_cell_t forth_find_xt(ForthVM *vm, const char *name);
 int         forth_exec_xt(ForthVM *vm, forth_cell_t xt);
 void        forth_abort(ForthVM *vm, const char *msg);

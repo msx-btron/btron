@@ -5,8 +5,44 @@
  */
 
 #include <btron/forth_vm.h>
+#include <btron/core.h>
 #include <stdio.h>
 #include <string.h>
+
+void clu_cmd_forth(const char *args, ShellOutputFn out, void *ud);
+void clu_cmd_forthc(const char *args, ShellOutputFn out, void *ud);
+void clu_cmd_forthdis(const char *args, ShellOutputFn out, void *ud);
+void clu_cmd_forthv(const char *args, ShellOutputFn out, void *ud);
+
+#define SHELL_LINES 48
+#define SHELL_LINE  192
+
+typedef struct {
+    char lines[SHELL_LINES][SHELL_LINE];
+    int n;
+} ShellCap;
+
+static void shell_out(const char *line, COLOR col, void *ud) {
+    ShellCap *cap = (ShellCap *)ud;
+    (void)col;
+    if (!cap || !line || cap->n >= SHELL_LINES) return;
+    snprintf(cap->lines[cap->n], SHELL_LINE, "%s", line);
+    cap->n++;
+}
+
+static int shell_has(const ShellCap *cap, const char *frag) {
+    int i;
+    if (!cap || !frag) return 0;
+    for (i = 0; i < cap->n; i++) {
+        if (strstr(cap->lines[i], frag) != NULL) return 1;
+    }
+    return 0;
+}
+
+static void shell_dump(const ShellCap *cap) {
+    int i;
+    for (i = 0; i < cap->n; i++) fprintf(stderr, "  shell: %s\n", cap->lines[i]);
+}
 
 static int g_fail;
 
@@ -58,8 +94,8 @@ int main(void) {
                              listing, sizeof listing) == 0, "disassemble");
     expect(strstr(listing, "dup") != NULL && strstr(listing, "exit") != NULL,
            "listing names dup and exit");
-    expect(forth_fbc_save(&vm, &mark, image, sizeof image, &image_len) == 0, "save");
-    expect(image_len > 12 && image[0] == 'F' && image[3] == '1', "magic");
+    expect(forth_fbc_save(&vm, &mark, image, sizeof image, &image_len, NULL, 0) == 0, "save");
+    expect(image_len > 16 && image[0] == 'F' && image[3] == '1' && image[4] == 2, "magic v2");
 
     init_vm(&fresh, &buf_b);
     entry[0] = '\0';
@@ -126,6 +162,107 @@ int main(void) {
            "DSQUARE still runs");
 
     expect(forth_verify_body(trunc, sizeof trunc, err, sizeof err) != 0, "truncated blit");
+
+    /* VARIABLE cells live in the lead gap. A cold load must hit the same address. */
+    {
+        static ForthVMDefaultBuffers buf_var_a;
+        static ForthVMDefaultBuffers buf_var_b;
+        ForthVM src;
+        ForthVM dst;
+        ForthVMMark vmark;
+        char boot[32];
+        const char *prelude = "99\n";
+        uint8_t oldv[16];
+
+        init_vm(&src, &buf_var_a);
+        init_vm(&dst, &buf_var_b);
+        forth_vm_mark(&src, &vmark);
+        define_ok(&src, "VARIABLE N");
+        define_ok(&src, ": SET 7 N ! ;");
+        define_ok(&src, ": GET N @ ;");
+        image_len = 0;
+        expect(forth_fbc_save(&src, &vmark, image, sizeof image, &image_len,
+                              prelude, strlen(prelude)) == 0, "save variable image");
+        expect(forth_fbc_prelude(image, image_len, boot, sizeof boot) == 0, "read prelude");
+        expect(strcmp(boot, prelude) == 0, "prelude is 99");
+        entry[0] = '\0';
+        expect(forth_fbc_load(&dst, image, image_len, entry, sizeof entry) == 0, "load variables");
+        expect(strcmp(entry, "GET") == 0, "newest word is GET");
+        xt = forth_find_xt(&dst, "SET");
+        expect(xt >= 0 && forth_exec_xt(&dst, xt) == 0, "exec SET");
+        xt = forth_find_xt(&dst, "GET");
+        expect(xt >= 0 && forth_exec_xt(&dst, xt) == 0, "exec GET");
+        expect(dst.dsp == 0 && dst.dstack[0] == 7, "loaded N is 7");
+
+        memset(oldv, 0, sizeof oldv);
+        oldv[0] = 'F';
+        oldv[1] = 'B';
+        oldv[2] = 'C';
+        oldv[3] = '1';
+        oldv[4] = 1;
+        oldv[5] = (uint8_t)FORTH_CELL_SIZE;
+        expect(forth_fbc_load(&dst, oldv, sizeof oldv, entry, sizeof entry) != 0,
+               "version 1 image is refused");
+    }
+
+    /* Shell: forthc writes the .fbc, forth runs it, source is refused. */
+    {
+        static ShellCap cap;
+        const char *src_path = "/tmp/btron-fth-cmd.fth";
+        const char *img_path = "/tmp/btron-fth-cmd.fbc";
+        FILE *sf;
+        FILE *img;
+        unsigned char mag[8];
+        size_t nr;
+
+        sf = fopen(src_path, "w");
+        expect(sf != NULL, "write shell source");
+        if (sf) {
+            fputs(": ANSWER 6 . ;\n", sf);
+            fclose(sf);
+        }
+        cap.n = 0;
+        clu_cmd_forthc(src_path, shell_out, &cap);
+        if (!shell_has(&cap, "wrote")) shell_dump(&cap);
+        expect(shell_has(&cap, "wrote"), "forthc wrote the image");
+        expect(shell_has(&cap, "ANSWER"), "forthc names the entry");
+        img = fopen(img_path, "rb");
+        expect(img != NULL, "sibling .fbc exists");
+        nr = 0;
+        if (img) {
+            nr = fread(mag, 1, sizeof mag, img);
+            fclose(img);
+        }
+        expect(nr >= 5 && mag[0] == 'F' && mag[3] == '1' && mag[4] == 2, "shell image is v2");
+
+        cap.n = 0;
+        clu_cmd_forthv(img_path, shell_out, &cap);
+        if (!shell_has(&cap, "0 rejected")) shell_dump(&cap);
+        expect(shell_has(&cap, "ANSWER") && shell_has(&cap, "ok"), "forthv accepts ANSWER");
+        expect(shell_has(&cap, "0 rejected"), "forthv rejects nothing");
+
+        cap.n = 0;
+        clu_cmd_forthdis(img_path, shell_out, &cap);
+        if (!shell_has(&cap, "exit")) shell_dump(&cap);
+        expect(shell_has(&cap, "ANSWER") && shell_has(&cap, "exit"), "forthdis lists ANSWER");
+
+        cap.n = 0;
+        clu_cmd_forth(img_path, shell_out, &cap);
+        if (!shell_has(&cap, "6 ")) shell_dump(&cap);
+        expect(shell_has(&cap, "6 "), "forth runs the image");
+
+        cap.n = 0;
+        clu_cmd_forth(src_path, shell_out, &cap);
+        if (!shell_has(&cap, "forthc")) shell_dump(&cap);
+        expect(shell_has(&cap, "forthc"), "forth refuses source");
+
+        cap.n = 0;
+        clu_cmd_forth("", shell_out, &cap);
+        expect(shell_has(&cap, "Forth"), "bare forth is the interpreter");
+
+        remove(src_path);
+        remove(img_path);
+    }
 
     if (g_fail) {
         fprintf(stderr, "%d FBC checks failed\n", g_fail);

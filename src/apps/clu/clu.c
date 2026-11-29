@@ -132,6 +132,21 @@ void clu_forth(const char *args, ShellOutputFn out, void *ud)
     clu_cmd_forth(args, out, ud);
 }
 
+void clu_forthc(const char *args, ShellOutputFn out, void *ud)
+{
+    clu_cmd_forthc(args, out, ud);
+}
+
+void clu_forthdis(const char *args, ShellOutputFn out, void *ud)
+{
+    clu_cmd_forthdis(args, out, ud);
+}
+
+void clu_forthv(const char *args, ShellOutputFn out, void *ud)
+{
+    clu_cmd_forthv(args, out, ud);
+}
+
 /* ── 3D Gaming & Applications ───────────────────────────────────── */
 
 __attribute__((weak)) WND *open_quake_window(int x, int y, int width, int height)

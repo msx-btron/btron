@@ -459,6 +459,21 @@ void shell_execute_cmd(const char *cmd_line, ShellOutputFn out_fn, void *user_da
         clu_forth(arg, out_fn, user_data);
         return;
     }
+    if (strcmp(cmd, "forthc") == 0 || strcmp(cmd, "bin/forthc") == 0 ||
+        strcmp(cmd, "./forthc") == 0) {
+        clu_forthc(arg, out_fn, user_data);
+        return;
+    }
+    if (strcmp(cmd, "forthdis") == 0 || strcmp(cmd, "bin/forthdis") == 0 ||
+        strcmp(cmd, "./forthdis") == 0) {
+        clu_forthdis(arg, out_fn, user_data);
+        return;
+    }
+    if (strcmp(cmd, "forthv") == 0 || strcmp(cmd, "bin/forthv") == 0 ||
+        strcmp(cmd, "./forthv") == 0) {
+        clu_forthv(arg, out_fn, user_data);
+        return;
+    }
     if (strcmp(cmd, "quake") == 0 || strcmp(cmd, "bin/quake") == 0 ||
         strcmp(cmd, "./quake") == 0 || strcmp(cmd, "./bin/quake") == 0 ||
         strcmp(cmd, "/SYS/quake") == 0) {
@@ -681,6 +696,10 @@ void shell_execute_cmd(const char *cmd_line, ShellOutputFn out_fn, void *user_da
         out_fn("  tv-view, view <file>- View file with Terminal Vision", COLOR_LTGRAY, user_data);
         out_fn("  quake               - Launch Quake 3D (OpenGL ES 1.1)", COLOR_YELLOW, user_data);
         out_fn("  mars                - Launch MARS 1993 Voxel Landscape (NASA JPL C99)", COLOR_YELLOW, user_data);
+        out_fn("  forth               - Forth interpreter, or run a raw .fbc", COLOR_YELLOW, user_data);
+        out_fn("  forthc <file>       - Compile .fth/.bsf source to a sibling .fbc", COLOR_YELLOW, user_data);
+        out_fn("  forthdis <file.fbc> - List an FBC image", COLOR_YELLOW, user_data);
+        out_fn("  forthv <file.fbc>   - Verify an FBC image", COLOR_YELLOW, user_data);
         out_fn("  xmb                 - Launch 横断メディアメニュー (XMB)", COLOR_YELLOW, user_data);
         out_fn("  glgears, gears      - Launch GLGears 3D (OpenGL ES 1.1)", COLOR_YELLOW, user_data);
         out_fn("  cu, lilcu, lilcu64  - Launch Lil Cu 64 Demoscene (Hopf field)", COLOR_YELLOW, user_data);
