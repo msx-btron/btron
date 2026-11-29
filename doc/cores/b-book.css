@@ -755,74 +755,6 @@ pre code {
   color: var(--accent-teal);
 }
 
-/* ── Mobile Refinements: Stacked Tables & Compact Matrices ──────────────── */
-@media (max-width: 720px) {
-  .book-toc {
-    padding: 14px 16px;
-  }
-  .book-toc-grid {
-    grid-template-columns: 1fr;
-    gap: 10px;
-  }
-  .math-row {
-    gap: 12px 16px;
-  }
-  .math-eq {
-    flex-wrap: wrap;
-    max-width: 100%;
-    overflow-x: auto;
-    font-size: 13px;
-  }
-  .math-mat td {
-    padding: 2px 5px;
-    font-size: 12px;
-  }
-  .api-table,
-  .api-table tbody,
-  .api-table tr,
-  .api-table td {
-    display: block;
-    width: 100%;
-    box-sizing: border-box;
-  }
-  .api-table thead {
-    display: none;
-  }
-  .api-table tr {
-    border-bottom: 2px solid var(--border-light);
-    background: var(--bg-card);
-  }
-  .api-table tr:last-child {
-    border-bottom: none;
-  }
-  .api-table td {
-    padding: 7px 12px;
-    border-bottom: 1px dashed var(--border-light);
-    white-space: normal;
-    overflow-wrap: anywhere;
-    font-size: 13px;
-  }
-  .api-table td:last-child {
-    border-bottom: none;
-  }
-  .api-table td:first-child {
-    background: #eef2f7;
-    color: #0f172a;
-    font-weight: 700;
-    white-space: normal;
-    border-bottom: 1px solid var(--border-light);
-    padding: 8px 12px;
-  }
-  .api-table td[data-label]::before {
-    content: attr(data-label) " — ";
-    font-weight: 700;
-    color: #475569;
-  }
-}
-
-
-
-
 /* ── Responsive Mobile Rules ────────────────────────────────────────────── */
 @media (max-width: 860px) {
   body {
@@ -853,7 +785,9 @@ pre code {
     border-bottom: 1px solid #1e293b;
   }
   .book-content {
-    padding: 24px 20px;
+    width: 100%;
+    min-width: 0;
+    padding: 24px 16px;
   }
 }
 /* Match the root-site header geometry and navigation behavior. */
@@ -972,32 +906,83 @@ pre code {
   }
 }
 
-/* Keep the chapter index readable on narrow screens without horizontal scrolling. */
-@media (max-width: 640px) {
-  .api-table {
-    width: 100%;
+/* ── Mobile Refinements: Stacked Tables & Compact Matrices ──────────────── */
+@media (max-width: 720px) {
+  .book-toc {
+    padding: 14px 16px;
+  }
+  .book-toc-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .math-row {
+    gap: 12px 16px;
+  }
+  .math-eq {
+    flex-wrap: wrap;
     max-width: 100%;
-    table-layout: fixed;
+    overflow-x: auto;
+    font-size: 13px;
+  }
+  .math-mat td {
+    padding: 2px 5px;
     font-size: 12px;
   }
-
-  .api-table th,
+  .api-table,
+  .api-table tbody,
+  .api-table tr,
   .api-table td {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    text-align: left;
+  }
+  .api-table {
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 13px;
+  }
+  .api-table thead {
+    display: none;
+  }
+  .api-table tr {
+    border-bottom: 2px solid var(--border-light);
+    background: var(--bg-card);
+  }
+  .api-table tr:last-child {
+    border-bottom: none;
+  }
+  .api-table td,
+  .api-table tr:last-child td {
     min-width: 0;
-    padding: 7px 6px;
+    padding: 8px 12px;
+    border-bottom: 1px dashed var(--border-light);
+    white-space: normal;
     overflow-wrap: anywhere;
     word-break: break-word;
-    white-space: normal;
-    vertical-align: top;
+    font-size: 13px;
   }
-
+  .api-table td:first-child,
+  .api-table tr:last-child td:first-child {
+    background: #eef2f7;
+    color: #0f172a;
+    font-weight: 700;
+    white-space: normal;
+    border-bottom: 1px solid var(--border-light);
+    padding: 8px 12px;
+  }
+  .api-table td:last-child,
+  .api-table tr:last-child td:last-child {
+    border-bottom: none;
+  }
+  .api-table td[data-label]::before {
+    content: attr(data-label) " — ";
+    font-weight: 700;
+    color: #475569;
+  }
   .api-table code {
     overflow-wrap: anywhere;
     word-break: break-word;
-  }
-
-  .book-content > .api-table:first-of-type th:nth-child(3),
-  .book-content > .api-table:first-of-type td:nth-child(3) {
-    display: none;
   }
 }
