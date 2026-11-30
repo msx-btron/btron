@@ -350,19 +350,18 @@ static int sft_cmap_fmt4(const SFT_Font *font, uint32_t cp, SFT_Glyph *outGlyph)
 
     lo = 0u;
     hi = (uint16_t)(segCount - 1u);
-    for (step = 0u; step < 16u; step++) {
+    /* First segment whose endCode is >= cp. A 16-step halve covers 65536 segments. */
+    for (step = 0u; step < 16u && lo < hi; step++) {
         uint16_t mid = (uint16_t)((lo + hi) >> 1);
         uint16_t endCode = sft_u16(font->memory, endOff + ((uint32_t)mid * 2u));
         if ((uint16_t)cp <= endCode) {
-            if (mid == lo) { break; }
             hi = mid;
         } else {
-            if (lo == hi) { break; }
             lo = (uint16_t)(mid + 1u);
         }
     }
     {
-        uint32_t idx2 = (uint32_t)hi * 2u;
+        uint32_t idx2 = (uint32_t)lo * 2u;
         uint16_t endCode   = sft_u16(font->memory, endOff + idx2);
         uint16_t startCode = sft_u16(font->memory, startOff + idx2);
         if ((uint16_t)cp < startCode || (uint16_t)cp > endCode) {

@@ -15,8 +15,6 @@
 extern void cab_app_init(void);
 /* clock.c */
 extern void clk_app_init(void);
-/* microscript.c */
-extern void ms_app_init(void);
 /* Native B-System Document Editor */
 extern WND* open_t_editor_window(void);
 
@@ -31,9 +29,8 @@ WND* open_chokanji_doc_window(void) {
     return open_t_editor_window();
 }
 
-/* ── Launcher: マイクロスクリプト ──────────────────────────── */
+/* The MicroScript window is gone. The menu symbol stays so callers still link. */
 WND* open_chokanji_microscript_window(void) {
-    ms_app_init();
     return NULL;
 }
 

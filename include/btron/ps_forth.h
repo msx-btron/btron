@@ -2,8 +2,9 @@
  * B-System BTRON3 — ps_forth.h
  * PostScript front end for the Forth FCode VM (B-Review / .brf).
  *
- * Language folders: forth, mathematica, microscript, postscript, sh.
- * Extensions: .fth general Forth, .bsf B-Sound, .brf B-Review PDF, .bmf M-Math.
+ * Language folders: forth, mathematica, fontscript, postscript, sh.
+ * Extensions: .fth general Forth, .bsf B-Sound, .brf and .ps FontScript, .bmf Math.
+ * The name on the FontScript title is P-Script.
  * This front end accepts a slightly PostScript-compatible page (.ps or .brf),
  * lowers it to Forth, and the colon compiler emits IEEE 1275 FCode.
  * Typesetting and the few stack words PostScript spells differently from
@@ -59,8 +60,10 @@ typedef struct PsForthSink {
     void (*closepath)(void *ud);
     void (*stroke)(void *ud, float r, float g, float b, float width);
     void (*fill)(void *ud, float r, float g, float b, int eofill);
-    void (*show)(void *ud, const char *str, int len, float x, float y, float size, const char *font);
+    void (*show)(void *ud, const char *str, int len, float x, float y, float size,
+                 const char *font, float r, float g, float b);
     void (*showpage)(void *ud, int page);
+    void (*newpath)(void *ud);
 } PsForthSink;
 
 #define PS_FORTH_POOL    (48 * 1024)

@@ -1,7 +1,7 @@
 /*
  * B-TRON Retro OS — chokanji.h
  * Authentic BTRON3 / Cho-Kanji Application Suite API.
- * Single-header declarations for Cabinet, Document Editor, MicroScript, and PMC Style.
+ * Single-header declarations for Cabinet, Document Editor, and PMC Style.
  */
 
 #ifndef _BTRON_CHOKANJI_H_
@@ -29,15 +29,6 @@ void cab_app_init(void);
 void cab_paint(WND *wnd, GDEV *dev);
 void cab_handle_click(H x, H y, bool is_double_click);
 void cab_sort(CabSortMode mode);
-
-/* ── MicroScript (マイクロスクリプト) ── */
-void ms_app_init(void);
-void ms_paint(WND *wnd, GDEV *dev);
-void ms_handle_click(H x, H y);
-void ms_go_card(int card_idx);
-void ms_eval_script(const char *script);
-void ms_set_var(const char *name, int val, const char *str);
-int  ms_get_var(const char *name);
 
 /* ── Clock (時計) ── */
 void clk_app_init(void);

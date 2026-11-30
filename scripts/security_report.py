@@ -348,15 +348,7 @@ MODULE_CONFIGS = [
         "skip_clang": False,
         "slice": "slice-23",
     },
-    {
-        "folder": "src/languages/microscript",
-        "name": "BTRON Chokanji MicroScript",
-        "includes": ["-Iinclude", "-Iinclude/rt", "-Isrc/languages/microscript", "-Isrc/languages/microscript"],
-        "excludes": [],
-        "clang_core_only": False,
-        "skip_clang": False,
-        "slice": "slice-23",
-    },
+    
 ]
 
 # ── Color & Formatter ────────────────────────────────────────────────────────

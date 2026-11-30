@@ -187,6 +187,7 @@ static void ps_dispatch(ForthVM *vm, uint8_t sub) {
     case PS_SUB_NEWPATH:
         ps->npath = 0;
         ps->have_pt = 0;
+        if (ps->sink.newpath) ps->sink.newpath(ps->sink.user_data);
         break;
     case PS_SUB_STROKE:
         if (ps->sink.stroke) {
@@ -300,7 +301,8 @@ static void ps_dispatch(ForthVM *vm, uint8_t sub) {
             size = ps->fonts[ps->cur_font - 1].size;
         }
         if (ps->sink.show) {
-            ps->sink.show(ps->sink.user_data, text, len, ps->cx, ps->cy, size, font);
+            ps->sink.show(ps->sink.user_data, text, len, ps->cx, ps->cy, size, font,
+                          ps->r, ps->g, ps->b);
         }
         if (ps->have_pt) ps->cx += (float)len * size * 0.5f;
         break;
