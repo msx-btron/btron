@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Synth — 音響視覚化 | B-System</title>
+  <meta name="description" content="Synth は一つの窓です。BSF Synth Visualizer は HARMONIC FAN から開き、BSF の @PART を上下で移動し、左右で二十六トラックを渡ります。Space が再生です。双子のページは Notebook です。">
+  <link rel="stylesheet" href="../index.css">
+  <link rel="stylesheet" href="../settings/settings.css">
+  <link rel="stylesheet" href="apps.css">
+</head>
+<body>
+  <nav class="sticky" aria-label="Site navigation">
+    <div class="nav-container">
+        <button class="nav-toggle" aria-label="Toggle navigation" onclick="document.querySelector('.nav-links').classList.toggle('open'); this.classList.toggle('open');">
+          <span class="hamburger"></span>
+        </button>
+        <ul class="nav-links">
+<li><a href="../index.html">System</a></li>
+<li><a href="index.html" class="active">Applications</a></li>
+<li><a href="../devices/index.html">Devices</a></li>
+<li><a href="../doc/index.html">Books</a></li>
+<li><a href="https://depot.btron.pro/">Downloads</a></li>
+</ul>
+    </div>
+  </nav>
+
+  <nav class="setting-nav">
+    <a href="../index.html">B-System</a>
+    <span class="sep">/</span>
+    <a href="index.html">Applications</a>
+    <span class="sep">/</span>
+    <span class="current">Synth</span>
+  </nav>
+
+  <div class="setting-hero">
+    <div class="setting-hero-icon"><img src="../assets/svg/1F3BB.svg" alt="" width="64" height="64"></div>
+    <h1>Synth（音響視覚化）</h1>
+    <div class="setting-hero-badge">一つの窓 · 開くと HARMONIC FAN · 部品は BSF の @PART</div>
+    <div class="subtitle">絵は BSF Synth Visualizer です。上下は BSF の部品、左右はトラック、Space は再生です。<br>
+      <span style="font-size:0.9em; opacity:0.85;">"One window. The visualizer opens on Harmonic Fan. Up and Down read the BSF part list. Space plays. This page is the twin of Notebook."</span>
+    </div>
+    <div class="lang-tag">Synth · assets/synth · src/media/dsp/dsp_window.c</div>
+  </div>
+
+  <div class="setting-content">
+    <a href="index.html" class="back-link">← アプリケーション一覧 (Applications Index)</a>
+
+    <div class="tagline-card">
+      <strong>Synth</strong> — <code>src/media/dsp/dsp_window.c</code> の HAL 9000 窓です。C99、NASA/JPL Power of Ten、窓の中にヒープはありません。位置は (460, 60)、大きさは 760×520 で、Notebook の Math Visualizer と同じ枠です。メニュー 21、上帯 38、下帯 88、地は <code>#050609</code>、紙は <code>#E6E1D6</code>、琥珀は <code>#E8A454</code>、青緑は <code>#7FD4CC</code> です。開いた絵は 01/26 HARMONIC FAN です。標本化は 44100 Hz、演算は Q16.16 です。隣の数学帳は <a href="Math.html">Math</a>、双子の仕様は <a href="Notebook.html">Notebook</a> です。
+    </div>
+    <div class="section">
+      <h2>例 (Examples)</h2>
+      <div class="lang-ja">
+        四枚だけ載せます。倍音の扇、十八の練習曲の最初、鐘のキャロル、Carla Bley の 440 です。残りのトラックは左右で同じ窓に出ます。
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Synth_01_4.png" alt="Harmonic fan, ten partials">
+        <p>01/26 HARMONIC FAN、部品 4/4、H(1)..H(10)。十本の扇です。</p>
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Synth_16_1.png" alt="Analytical etudes">
+        <p>16/26 ANALYTICAL ETUDES、部品 1/18、Broken Radio I。入れ子の正弦です。</p>
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Synth_21_1.png" alt="Carol of the Bells">
+        <p>21/26 CAROL OF THE BELLS、部品 1/8。導入の鐘とハイハットです。</p>
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Synth_26_1.png" alt="Carla Bley 440">
+        <p>26/26 CARLA BLEY — 440、部品 1/6。A=440 の交差する両手です。</p>
+      </div>
+    </div>
+
+
+
+    <div class="section">
+      <h2>窓 (Windows)</h2>
+      <div class="lang-ja">
+        窓は一つです。題は <code>HAL 9000 — BSF Synth Visualizer</code> です。キャンバスは音高の曲線を GDEV にソフトで描きます。File は Audio Console (C)、Edit Track .bsf (E)、Reload &amp; Rerun (R)、Close です。Primitives は十五の基本波形、Shims は十六の B-Sound シムで、選ぶとその <code>.bsf</code> を T-Editor が開きます。Transport は Play / Pause、Stop、Prev Track、Next Track、Prev Part、Next Part、Auto-Advance、Mute です。Options は About Synth です。
+      </div>
+      <div class="lang-ja">
+        上の四つの pill は左から PLAY、DECK、EDIT、RUN です。Notebook の HOLD、CHAT、HLR、EVAL と同じ矩形です。PLAY は Space と同じで、再生中は文字が AUDIO ON になり、目が点きます。DECK は Audio Console です。EDIT は今のトラックのファイルを開きます。RUN は読み直して描き直します。
+      </div>
+      <div class="lang-ja">
+        同じ描画は、Orchestra の SMF が鳴っているときと、C99 のスコアが選ばれているときにも使います。そのときの上帯は <code>ORCH / SMF</code> または <code>C99 SCORE</code> です。このページのフレームは BSF で、上帯は <code>BSF SYNTH</code> です。About の文は <code>15 Primitives · 16 Shims · 26 BSF Tracks (Q16.16)</code> です。
+      </div>
+      <table class="market-table">
+        <thead>
+          <tr><th>pill</th><th>開いたとき</th><th>押したあと</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>PLAY</td><td>PLAY。目は暗い赤</td><td>再生と停止。再生中は AUDIO ON</td></tr>
+          <tr><td>DECK</td><td>青緑</td><td>Audio Console を開く</td></tr>
+          <tr><td>EDIT</td><td>琥珀</td><td>今の <code>.bsf</code> を T-Editor で開く</td></tr>
+          <tr><td>RUN</td><td>紙色</td><td>トラックを読み直して描き直す</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="section">
+      <h2>移動 (Navigation)</h2>
+      <div class="lang-ja">
+        矢印はトラックと部品を動かします。Space は文字ではなく再生です。Notebook の下欄と違い、この窓に式の入力欄はありません。キャンバスをドラッグすると、その X をスクラブします。
+      </div>
+      <table class="market-table">
+        <thead>
+          <tr><th>操作</th><th>窓</th><th>結果</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Left / Right</td><td>この窓</td><td>前のトラック / 次のトラック。部品は 1 に戻る。目録は二十六トラックを環にします。</td></tr>
+          <tr><td>Up / Down</td><td>この窓</td><td>同じトラックの前の部品 / 次の部品。名前は BSF の <code>\ @PART</code>。末尾の次は 1、先頭の前は末尾です。</td></tr>
+          <tr><td>Space、PLAY</td><td>この窓</td><td>再生と停止。再生中の pill は AUDIO ON、目が点きます。</td></tr>
+          <tr><td>Drag</td><td>キャンバス</td><td>X をスクラブする。</td></tr>
+          <tr><td>E、EDIT</td><td>この窓</td><td>今の <code>.bsf</code> を T-Editor で開く。部品の数と名前はファイルの中で直します。</td></tr>
+          <tr><td>R、RUN、Reload</td><td>この窓</td><td>トラックを読み直して描き直す。</td></tr>
+          <tr><td>C、DECK</td><td>この窓</td><td>Audio Console を開く。</td></tr>
+          <tr><td>A、M</td><td>この窓</td><td>Auto-Advance と Mute です。開いたときは [AUTO] です。A で [LOOP] と [AUTO] が替わります。</td></tr>
+        </tbody>
+      </table>
+      <p class="lang-fig">左右は目録のコピーから読みます。ファイル上の部品構成を画面へ入れる操作は、R と RUN です。</p>
+    </div>
+
+    <div class="section">
+      <h2>部品と式 (One Part)</h2>
+      <div class="lang-ja">
+        窓が見せるのは、今の部品の音高です。部品の数と名前は BSF にあります。pill も矢印も、部品の数と名前を書き換えません。構成を変えるときは EDIT でファイルを開き、R で読み直します。Notebook の下欄が今の部品の式を確定する位置は、この窓では下帯の式の表示です。式は <code>\ @FORMULA</code> で、入力欄ではありません。
+      </div>
+      <div class="lang-ja">
+        一トラックの部品は 20 までです。組み込みの二十六トラックは、試料二十、作品六です。部品の合計は百三十二です。第十六トラック ANALYTICAL ETUDES が十八部品で、いちばん長いです。
+      </div>
+      <table class="market-table">
+        <thead>
+          <tr><th>頭</th><th>形</th><th>種類</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>\ @PARTS</code></td><td>部品の数</td><td>上下の長さ</td></tr>
+          <tr><td><code>\ @PART k name</code></td><td>1 始まりの名前</td><td>上帯と、下へ送ったときの題</td></tr>
+          <tr><td><code>\ @FORMULA</code></td><td>一行の式</td><td>下帯の三行目。編集はファイル</td></tr>
+        </tbody>
+      </table>
+      <p class="lang-fig">ホストでは <code>/SYS/synth/...</code> を、先頭の <code>/SYS/</code> を外して <code>assets/</code> から読みます。テキストが読めないトラックは目録に入りません。左右が渡るのは、読めたトラックだけです。</p>
+    </div>
+
+    <div class="section">
+      <h2>手順 (Protocol)</h2>
+      <div class="lang-ja">
+        起動は <code>bsf_init</code> が二十六パスを読み、トラック 0、部品 0 を選びます。描き直しは、トラックか部品が変わったとき、RUN のとき、再生中のフレームです。Notebook の Eval が絵を渡す経路は、この窓にはありません。音は BSF のエンジンが Q16.16 で作り、窓はその音高を格子へ落とします。
+      </div>
+      <div class="lang-ja">
+        基本波形は十五、シムは十六です。メニューの名前を選ぶと、そのファイルを T-Editor が開きます。トラックの本体は B-Sound Forth で、<code>TRACK-EVAL</code> が部品番号から声部を決めます。窓は Forth を下欄で書き換えません。
+      </div>
+      <div class="lang-ascii">Sine Oscillator
+Triangle Oscillator
+Band-Limited Saw
+Pulse / Square
+2-Op FM Synth
+Amplitude Mod
+Stochastic Noise
+WaveShaper Sat
+Resonant Low-Pass
+High-Pass Edge
+Formant Band-Pass
+Pitch / Ribbon LFO
+Acoustic Piano
+Schroeder Reverb
+Stereo Ping-Pong Echo</div>
+      <div class="lang-ascii">Pulse Squash
+Frog Croak
+Pulse Bell
+Waddle Bass
+Float Chord
+Dance Cascade
+Crystalline Ding
+Retro Kick
+Dual Snare
+Metallic Hi-Hat
+Jazz Guitar
+Grand Piano
+Pedal Sub-Bass
+Industrial Kick
+Industrial Bass
+Cyber Lead</div>
+      <p class="lang-fig">上の塊が Primitives(P)、下の塊が Shims(S) です。モード名は SINE、TRI、SAW、PLS、FM、AM、NSE、SAT、LPF、HPF、BPF、LFO、PNO、RVB、ECH で、下帯の DSP 行に出ます。</p>
+    </div>
+
+    <div class="section">
+      <h2>BSF の頭 (Part Header)</h2>
+      <div class="lang-ja">
+        トラックのファイルは、Notebook の BMF と同じ印を、Forth の注釈 <code>\</code> のうしろに書きます。翻訳器は注釈を飛ばすので、音の機械はこの頭を実行しません。上下の移動は、この名前の列を読みます。
+      </div>
+      <div class="lang-ascii">\ @ID 01
+\ @TITLE HARMONIC FAN
+\ @SUBTITLE 10.09.28 · F(Y) = 261.63 * 2^Y HZ
+\ @CATEGORY MATH-SYNTH
+\ @PARTS 4
+\ @PART 1 H(1)..H(2)
+\ @PART 2 H(1)..H(4)
+\ @PART 3 H(1)..H(7)
+\ @PART 4 H(1)..H(10)
+\ @SPEED 1.6
+\ @FORMULA H(n) = s*log2(n) - 2 if x &lt; 7.6, s = F(clamp((x+7)/6,0,1)) - F(clamp((x-3.5)/4,0,1))</div>
+      <p class="lang-fig"><code>@PART</code> の番号は 1 始まりです。<code>@ID</code> は目録の番号です。手で直す場所は <code>assets/synth/samples/*.bsf</code> と <code>assets/synth/compositions/*.bsf</code> で、直したあとに R です。BMF の <code>(* @PART *)</code> と、この <code>\ @PART</code> は同じ役です。</p>
+    </div>
+
+    <div class="section">
+      <h2>目録 (Twenty-six Tracks)</h2>
+      <div class="lang-ja">
+        二十六トラック、百三十二部品です。01 から 20 は <code>assets/synth/samples/</code>、21 から 26 は <code>assets/synth/compositions/</code> です。基本波形は <code>assets/synth/primitives/</code>、シムは <code>assets/synth/shims/</code> で、目録の左右には入りません。
+      </div>
+      <table class="market-table">
+        <thead>
+          <tr><th>ID</th><th>ファイル</th><th>トラック</th><th>部品</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>1</td><td><code>01_harmonic_fan.bsf</code></td><td>HARMONIC FAN。開いたときのトラック</td><td>4</td></tr>
+          <tr><td>2</td><td><code>02_burgundy_groove.bsf</code></td><td>BURGUNDY GROOVE</td><td>6</td></tr>
+          <tr><td>3</td><td><code>03_motor_chord.bsf</code></td><td>MOTOR CHORD</td><td>4</td></tr>
+          <tr><td>4</td><td><code>04_sub_swell.bsf</code></td><td>SUB SWELL</td><td>3</td></tr>
+          <tr><td>5</td><td><code>05_lime_breakbeat.bsf</code></td><td>LIME BREAKBEAT</td><td>4</td></tr>
+          <tr><td>6</td><td><code>06_cobalt_euclid.bsf</code></td><td>COBALT EUCLID</td><td>4</td></tr>
+          <tr><td>7</td><td><code>07_crimson_acid.bsf</code></td><td>CRIMSON ACID</td><td>4</td></tr>
+          <tr><td>8</td><td><code>08_mint_swing.bsf</code></td><td>MINT SWING</td><td>4</td></tr>
+          <tr><td>9</td><td><code>09_emerald_acid.bsf</code></td><td>EMERALD ACID</td><td>4</td></tr>
+          <tr><td>10</td><td><code>10_violet_drift.bsf</code></td><td>VIOLET DRIFT</td><td>3</td></tr>
+          <tr><td>11</td><td><code>11_bronze_pulse.bsf</code></td><td>BRONZE PULSE</td><td>3</td></tr>
+          <tr><td>12</td><td><code>12_obsidian_canon.bsf</code></td><td>OBSIDIAN CANON</td><td>3</td></tr>
+          <tr><td>13</td><td><code>13_sage_funk.bsf</code></td><td>SAGE FUNK</td><td>2</td></tr>
+          <tr><td>14</td><td><code>14_sapphire_arp.bsf</code></td><td>SAPPHIRE ARP</td><td>2</td></tr>
+          <tr><td>15</td><td><code>15_neon_pluck.bsf</code></td><td>NEON PLUCK</td><td>2</td></tr>
+          <tr><td>16</td><td><code>16_analytical_etudes.bsf</code></td><td>ANALYTICAL ETUDES</td><td>18</td></tr>
+          <tr><td>17</td><td><code>17_bsound_kinematic.bsf</code></td><td>B-SOUND: KINEMATIC SHIMS</td><td>4</td></tr>
+          <tr><td>18</td><td><code>18_bsound_percussion.bsf</code></td><td>B-SOUND: PERCUSSION DSP</td><td>4</td></tr>
+          <tr><td>19</td><td><code>19_bsound_orchestra.bsf</code></td><td>B-SOUND: ACOUSTIC &amp; ORCHESTRA</td><td>4</td></tr>
+          <tr><td>20</td><td><code>20_bsound_industrial.bsf</code></td><td>B-SOUND: INDUSTRIAL &amp; SWARM</td><td>4</td></tr>
+          <tr><td>21</td><td><code>21_carol_of_bells.bsf</code></td><td>TRACK 1: CAROL OF THE BELLS</td><td>8</td></tr>
+          <tr><td>22</td><td><code>22_green_caterpillar.bsf</code></td><td>TRACK 2: GREEN CATERPILLAR</td><td>8</td></tr>
+          <tr><td>23</td><td><code>23_house_of_rising_sun.bsf</code></td><td>TRACK 3: HOUSE OF RISING SUN</td><td>8</td></tr>
+          <tr><td>24</td><td><code>24_tron_init.bsf</code></td><td>TRACK 4: TRON INIT</td><td>10</td></tr>
+          <tr><td>25</td><td><code>25_electro_glide.bsf</code></td><td>TRACK 5: ELECTRO GLIDE IN BLUE</td><td>6</td></tr>
+          <tr><td>26</td><td><code>26_carla_bley_440.bsf</code></td><td>TRACK 6: CARLA BLEY — 440</td><td>6</td></tr>
+        </tbody>
+      </table>
+      <p class="lang-fig">第 1 トラックの部品は、H(1)..H(2)、H(1)..H(4)、H(1)..H(7)、H(1)..H(10) です。上下がその列を渡ります。</p>
+    </div>
+
+    <div class="related-apps">
+      <a href="Notebook.html">Notebook</a>
+      <a href="Math.html">Math</a>
+      <a href="Orchestra.html">Orchestra</a>
+      <a href="Forth.html">Forth</a>
+    </div>
+  </div>
+
+  <footer class="app-footer">
+    <div class="app-footer-top">
+      <a href="../index.html">← B-System</a>
+      <span class="site-name">Applications</span>
+    </div>
+    <div class="app-footer-grid">
+      <div class="app-footer-col">
+        <h4>System</h4>
+        <ul>
+            <li><a href="Workbench.html">Workbench</a></li>
+            <li><a href="Terminal.html">Terminal</a></li>
+            <li><a href="Commander.html">Commander</a></li>
+            <li><a href="Commands.html">Commands</a></li>
+            <li><a href="Calculator.html">Calculator</a></li>
+            <li><a href="Clock.html">Clock</a></li>
+            <li><a href="Mail.html">Mail</a></li>
+            <li><a href="Preferences.html">Preferences</a></li>
+            <li><a href="Boot.html">Boot</a></li>
+            <li><a href="Volumes.html">Volumes</a></li>
+        </ul>
+      </div>
+      <div class="app-footer-col">
+        <h4>TAD</h4>
+        <ul>
+            <li><a href="Cabinet.html">Cabinet</a></li>
+            <li><a href="Editor.html">Editor</a></li>
+            <li><a href="Clarity.html">Clarity</a></li>
+            <li><a href="Browser.html">Browser</a></li>
+            <li><a href="Notebook.html">Notebook</a></li>
+            <li><a href="Review.html">Review</a></li>
+            <li><a href="Chat.html">Chat</a></li>
+        </ul>
+      </div>
+      <div class="app-footer-col">
+        <h4>Media</h4>
+        <ul>
+            <li><a href="Cassette.html">Cassette</a></li>
+            <li><a href="Paint.html">Paint</a></li>
+            <li><a href="Orchestra.html">Orchestra</a></li>
+            <li><a href="Synth.html" class="active">Synth</a></li>
+            <li><a href="MSX.html">MSX</a></li>
+            <li><a href="XMB.html">XMB</a></li>
+            <li><a href="SDK.html">SDK</a></li>
+            <li><a href="Matrix.html">Matrix</a></li>
+            <li><a href="Quake.html">Quake</a></li>
+        </ul>
+      </div>
+      <div class="app-footer-col">
+        <h4>Languages</h4>
+        <ul>
+            <li><a href="Forth.html">Forth</a></li>
+            <li><a href="MicroScript.html">MicroScript</a></li>
+            <li><a href="Shell.html">Shell</a></li>
+            <li><a href="Math.html">Math</a></li>
+            <li><a href="Alonzo.html">Alonzo</a></li>
+        </ul>
+      </div>
+      <div class="app-footer-col">
+        <h4>Settings</h4>
+        <ul>
+            <li><a href="../settings/Appearance.html">Appearance</a></li>
+            <li><a href="../settings/Desktop.html">Desktop</a></li>
+            <li><a href="../settings/Input.html">Input</a></li>
+            <li><a href="../settings/Language.html">Language</a></li>
+            <li><a href="../settings/Sound.html">Sound</a></li>
+            <li><a href="../settings/Network.html">Network</a></li>
+            <li><a href="../settings/Display.html">Display</a></li>
+            <li><a href="../settings/Media.html">Media</a></li>
+            <li><a href="../settings/System.html">System</a></li>
+            <li><a href="../settings/Security.html">Security</a></li>
+            <li><a href="../settings/Terminal.html">Terminal</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="app-footer-bottom">B-System &nbsp;·&nbsp; Synrc VE OS.1 &nbsp;·&nbsp; Technical Specification</div>
+  </footer>
+</body>
+</html>
