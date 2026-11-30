@@ -38,7 +38,7 @@
     <h1>A-Forth</h1>
     <div class="setting-hero-badge">FBC1 第7版 · IEEE 1275 FCode · 一つの仮想機械 · 16 / 32 / 64 ビットセル</div>
     <div class="subtitle">スタック言語、デバイスツリー、BTRON の窓、DSP ファームウェア、組版の前置端が、同じバイト列に着地する。<br>
-      <span style="font-size:0.9em; opacity:0.85;">"One FCode machine. P-Script, B-Sound, and the window words are prefixes on that machine. Mathematica is an M-expression front end, not a second interpreter."</span>
+      <span style="font-size:0.9em; opacity:0.85;">"One FCode machine. P-Script, B-Sound, and the window words are prefixes on that machine. Math is an M-expression front end, not a second interpreter. The name on its title is M-Math."</span>
     </div>
     <div class="lang-tag">Language Manual · オペコード全表 · 同梱ソース四本</div>
   </div>
@@ -47,7 +47,7 @@
     <a href="index.html" class="back-link">← アプリケーション一覧 (Applications Index)</a>
 
     <div class="tagline-card">
-      <strong>Forth</strong> — B-System の低水準言語であり、起動ファームウェアのデバイスツリー言語でもあります。ソースはコロン定義です。コンパイラ <code>forthc</code> はそれを FBC1 第7版のイメージに収め、評価器は IEEE 1275 の1バイト FCode を実行します。P-Script と B-Sound は接頭辞 <code>0x07</code> の副オペコードです。BTRON の窓は接頭辞 <code>0x06</code> です。デバイスツリーは接頭辞 <code>0x02</code> です。Mathematica は独自のオペコード帯を持たず、M 式をこの同じ語に下げます。<br>
+      <strong>Forth</strong> — B-System の低水準言語であり、起動ファームウェアのデバイスツリー言語でもあります。ソースはコロン定義です。コンパイラ <code>forthc</code> はそれを FBC1 第7版のイメージに収め、評価器は IEEE 1275 の1バイト FCode を実行します。P-Script と B-Sound は接頭辞 <code>0x07</code> の副オペコードです。BTRON の窓は接頭辞 <code>0x06</code> です。デバイスツリーは接頭辞 <code>0x02</code> です。Math は独自のオペコード帯を持たず、M 式をこの同じ語に下げます。表題の名前は M-Math です。<br>
       <span style="display:block; margin-top:0.45rem; font-size:0.88rem; color:#6b4f7e;">
         "The page that used to be Firmware listed only the device-tree words. Those words are still here, in the ext2 table. The rest of this page is the machine they sit on."
       </span>
@@ -67,7 +67,7 @@
         <a href="#btron">9. BTRON の窓</a>
         <a href="#bsf">10. B-Sound</a>
         <a href="#ps">11. P-Script</a>
-        <a href="#mx">12. Mathematica の着地</a>
+        <a href="#mx">12. Math の着地</a>
         <a href="#samples">13. 同梱プログラム</a>
         <a href="#sources">14. ソース</a>
       </nav>
@@ -95,8 +95,8 @@
           <p>拡張子 <code>.ps</code> と <code>.brf</code>。同じ接頭辞 <code>0x07</code> の <code>0x80</code> から <code>0x9B</code>。組版の前置端です。<code>src/languages/postsctipt/ps_forth.c</code>。</p>
         </div>
         <div class="lang-card">
-          <h3>Mathematica</h3>
-          <p>拡張子 <code>.bmf</code> はヘッダが予約しています。M 式は既存の FCode に下がります。コンパイラのディレクトリは、この木にはまだありません。<a href="Mathematica.html">Mathematica</a>。</p>
+          <h3>Math</h3>
+          <p>拡張子 <code>.bmf</code> はヘッダが予約しています。M 式は既存の FCode に下がります。コンパイラのディレクトリは、この木にはまだありません。<a href="Math.html">Math</a>。</p>
         </div>
       </div>
       <div class="lang-en">
@@ -429,9 +429,9 @@ F4 b(lit).8     F5 b(lit).16    FF end1</div>
     </div>
 
     <div class="section" id="mx">
-      <h2>12. Mathematica はオペコードを持たない</h2>
+      <h2>12. Math はオペコードを持たない</h2>
       <div class="lang-ja">
-        M 式の前置端は、この機械に新しい接頭辞を足しません。<code>Plus</code> は <code>+</code>（<code>0x1E</code>）に、<code>WndOpen</code> は <code>wnd-open</code>（<code>06 20</code>）に下がります。実数リテラルが B-Sound を通るときは <code>f16</code> です。指定された畳み込みは一つだけです。<code>Power[x, 0]</code> が 1 になるのは、指数が純粋な整数のときだけです。<code>src/languages/mathematica/</code> は、この木にありません。綴りと教育コースは <a href="Mathematica.html">Mathematica</a> と <a href="../edu/Math.html">Math</a> に分けて書いてあります。
+        M 式の前置端は、この機械に新しい接頭辞を足しません。<code>Plus</code> は <code>+</code>（<code>0x1E</code>）に、<code>WndOpen</code> は <code>wnd-open</code>（<code>06 20</code>）に下がります。実数リテラルが B-Sound を通るときは <code>f16</code> です。指定された畳み込みは一つだけです。<code>Power[x, 0]</code> が 1 になるのは、指数が純粋な整数のときだけです。<code>src/languages/mathematica/</code> は、この木にありません。綴りは <a href="Math.html">Math</a> に、三課は <code>assets/math/</code> にあります。Notebook がそれを走らせます。
       </div>
     </div>
 
@@ -527,7 +527,7 @@ F4 b(lit).8     F5 b(lit).16    FF end1</div>
       <div class="related-apps">
         <a href="Shell.html">Shell</a>
         <a href="MicroScript.html">MicroScript</a>
-        <a href="Mathematica.html">Mathematica</a>
+        <a href="Math.html">Math</a>
         <a href="Alonzo.html">Alonzo</a>
         <a href="Boot.html">Boot</a>
         <a href="Orchestra.html">Orchestra</a>
@@ -587,7 +587,7 @@ F4 b(lit).8     F5 b(lit).16    FF end1</div>
             <li><a href="Forth.html" class="active">Forth</a></li>
             <li><a href="MicroScript.html">MicroScript</a></li>
             <li><a href="Shell.html">Shell</a></li>
-            <li><a href="Mathematica.html">Mathematica</a></li>
+            <li><a href="Math.html">Math</a></li>
             <li><a href="Alonzo.html">Alonzo</a></li>
         </ul>
       </div>

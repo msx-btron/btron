@@ -1,6 +1,6 @@
 /*
  * Complex sampler for the Notebook base library.
- * Heads match the Mathematica names in assets/math/lib.
+ * Heads match the M-Math names in assets/math/lib.
  * Zeta is the alternating (eta) series used by edu/math-engine.js.
  * Gamma is the Lanczos approximation from the same file.
  */

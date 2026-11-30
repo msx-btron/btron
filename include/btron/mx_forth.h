@@ -1,9 +1,9 @@
 /*
  * B-System BTRON3 — mx_forth.h
- * Mathematica front end. M-expressions lower to Forth source.
+ * M-Math front end. M-expressions lower to Forth source.
  * forth_eval compiles that source to IEEE 1275 FCode. There is no second VM.
  *
- * Phase 1 covers the three lessons in edu/Math.html, plus a surface sketch
+ * Phase 1 covers the three lessons in assets/math, plus a surface sketch
  * whose GL words are spelled here and are not opcodes yet.
  *
  * The Notebook application is two windows. The Math Visualizer draws the

@@ -3,7 +3,7 @@
  * PostScript front end for the Forth FCode VM (B-Review / .brf).
  *
  * Language folders: forth, mathematica, microscript, postscript, sh.
- * Extensions: .fth general Forth, .bsf B-Sound, .brf B-Review PDF, .bmf Mathematica.
+ * Extensions: .fth general Forth, .bsf B-Sound, .brf B-Review PDF, .bmf M-Math.
  * This front end accepts a slightly PostScript-compatible page (.ps or .brf),
  * lowers it to Forth, and the colon compiler emits IEEE 1275 FCode.
  * Typesetting and the few stack words PostScript spells differently from
