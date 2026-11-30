@@ -1,6 +1,7 @@
 /* B-System Binary Editor session. Fixed storage, CLU terminal and VFS only. */
 #include "native.h"
 #include "../vfs.h"
+#include <btron/forth_vm.h>
 #include <fs/vol_api.h>
 #include <stdio.h>
 #include <string.h>
@@ -12,7 +13,12 @@ enum { BE_STYLE_DEFAULT = 0, BE_STYLE_HEADER = 20, BE_STYLE_TEXT = 21,
        BE_STYLE_MENU_FOCUS = 30, BE_STYLE_LOGO = 31,
        BE_STYLE_LOGO_ICON = 26, BE_STYLE_ARCH_MENU = 32,
        BE_STYLE_ARCH_TITLE = 33, BE_STYLE_FIND = 34, BE_STYLE_FIND_TITLE = 35,
-       BE_STYLE_FIND_FIELD = 36, BE_STYLE_RULE = 37 };
+       BE_STYLE_FIND_FIELD = 36, BE_STYLE_RULE = 37,
+       /* 40..42 belong to the function bar, which rewrites them every frame. */
+       BE_STYLE_FBC_HEADER = 45, BE_STYLE_FBC_ATOM = 46,
+       BE_STYLE_FBC_IMPORT = 47, BE_STYLE_FBC_EXPORT = 48,
+       BE_STYLE_FBC_ENTRY = 49, BE_STYLE_FBC_BODY = 50,
+       BE_STYLE_FBC_CODE = 51 };
 #if defined(BTRON_PS2_TARGET)
 #define BE_NATIVE_CONTEXTS 1
 #else
@@ -50,6 +56,15 @@ static void be_setup_styles(void)
     term_style(BE_STYLE_FIND_TITLE, "1;30;43");
     term_style(BE_STYLE_FIND_FIELD, "30;47");
     term_style(BE_STYLE_RULE, "97;104");
+    /* Quiet truecolor. Light text, close luminance, one background per section.
+       Entry and body share a blue. Code is warm gray. Each string is 30 chars. */
+    term_style(BE_STYLE_FBC_HEADER, "38;2;231;238;248;48;2;36;48;68");
+    term_style(BE_STYLE_FBC_ATOM, "38;2;214;236;230;48;2;24;52;50");
+    term_style(BE_STYLE_FBC_IMPORT, "38;2;232;220;236;48;2;48;36;58");
+    term_style(BE_STYLE_FBC_EXPORT, "38;2;226;234;244;48;2;32;46;66");
+    term_style(BE_STYLE_FBC_ENTRY, "38;2;244;248;252;48;2;26;44;74");
+    term_style(BE_STYLE_FBC_BODY, "38;2;196;214;234;48;2;26;44;74");
+    term_style(BE_STYLE_FBC_CODE, "38;2;236;228;210;48;2;58;48;36");
     term_style(BE_STYLE_LOGO, "48;2;255;105;180;1;37");
     term_style(BE_STYLE_LOGO_ICON, "1;33;44");
 }
@@ -300,14 +315,52 @@ static void be_draw_menu(BeNativeContext *ctx)
     scr_box(top, left, width, height, BE_STYLE_ARCH_TITLE);
 }
 
+static int be_fbc_row_style(int region)
+{
+    switch (region) {
+    case FORTH_FBC_RGN_HEADER: return BE_STYLE_FBC_HEADER;
+    case FORTH_FBC_RGN_ATOM: return BE_STYLE_FBC_ATOM;
+    case FORTH_FBC_RGN_IMPORT: return BE_STYLE_FBC_IMPORT;
+    case FORTH_FBC_RGN_EXPORT: return BE_STYLE_FBC_EXPORT;
+    case FORTH_FBC_RGN_ENTRY: return BE_STYLE_FBC_ENTRY;
+    case FORTH_FBC_RGN_BODY: return BE_STYLE_FBC_BODY;
+    case FORTH_FBC_RGN_CODE: return BE_STYLE_FBC_CODE;
+    default: return BE_STYLE_TEXT;
+    }
+}
+
+/* Address is 16 digits, a colon, and one space. Hex is 16 bytes.
+ * One space sits before the bar. A narrow screen shows fewer bytes. */
+enum { BE_ASM_ADDR = 18, BE_ASM_HEX = 16, BE_ASM_GAP = 1 };
+
+static int be_asm_bar(const BeNativeContext *ctx, int *hex_bytes)
+{
+    int bytes = BE_ASM_HEX;
+    int bar = BE_ASM_ADDR + bytes * 2 + BE_ASM_GAP;
+    if (ctx->cols > 0 && bar >= ctx->cols) {
+        int room = ctx->cols - BE_ASM_ADDR - BE_ASM_GAP - 1;
+        if (room < 2) room = 2;
+        bytes = room / 2;
+        if (bytes < 1) bytes = 1;
+        if (bytes > BE_ASM_HEX) bytes = BE_ASM_HEX;
+        bar = BE_ASM_ADDR + bytes * 2 + BE_ASM_GAP;
+        if (bar >= ctx->cols) bar = ctx->cols - 1;
+    }
+    if (hex_bytes) *hex_bytes = bytes;
+    return bar;
+}
+
 static void be_draw_asm(BeNativeContext *ctx)
 {
     char instruction[256];
     char line[TERM_MAXC + 1];
     size_t offset = ctx->top;
     int visible = ctx->rows - 3;
-    int divider = ctx->cols > 66 ? 50 : ctx->cols - 16;
+    int forth_rows = ctx->arch == BE_ARCH_BFORTH;
+    int hex_max = BE_ASM_HEX;
+    int divider = be_asm_bar(ctx, &hex_max);
     int row;
+    if (hex_max < 1) hex_max = 1;
     ctx->asm_line_count = 0;
     ctx->asm_cursor_row = -1;
     for (row = 0; row < visible && row < TERM_MAXR && offset < ctx->length; row++) {
@@ -318,35 +371,47 @@ static void be_draw_asm(BeNativeContext *ctx)
         int row_style = BE_STYLE_TEXT;
         instruction[0] = '\0';
         if (be_native_disasm_decode(ctx, offset, instruction, sizeof(instruction), &length) != 0 ||
-            length == 0u || length > ctx->length - offset || length > 65535u) length = 1u;
+            length == 0u || offset >= ctx->length || length > ctx->length - offset)
+            length = 1u;
+        if (length > 65535u) length = 65535u;
         ctx->asm_offsets[row] = offset;
         ctx->asm_lengths[row] = (uint16_t)length;
         ctx->asm_line_count++;
+        if (forth_rows) {
+            row_style = be_fbc_row_style(forth_fbc_region(ctx->bytes, ctx->length, offset));
+        }
         if (ctx->cursor >= offset && ctx->cursor < offset + length) {
             row_style = BE_STYLE_SELECT;
             ctx->asm_cursor_row = row;
         }
+        if (forth_rows) scr_fill(row + 1, 0, ctx->cols, ' ', row_style);
         count = snprintf(line, sizeof(line), "%016lX: ", (unsigned long)offset);
         if (count < 0) count = 0;
         used = (size_t)count < sizeof(line) ? (size_t)count : sizeof(line) - 1u;
-        for (at = 0u; at < length && at < 15u && used + 2u < (size_t)divider; at++) {
-            count = snprintf(&line[used], sizeof(line) - used, "%02X", ctx->bytes[offset + at]);
-            if (count < 0 || (size_t)count >= sizeof(line) - used) break;
-            used += 2u;
+        {
+            int hex_end = divider - BE_ASM_GAP;
+            if (hex_end < BE_ASM_ADDR) hex_end = BE_ASM_ADDR;
+            for (at = 0u; at < length && (int)at < hex_max; at++) {
+                if (used + 2u > (size_t)hex_end) break;
+                count = snprintf(&line[used], sizeof(line) - used, "%02X", ctx->bytes[offset + at]);
+                if (count < 0 || (size_t)count >= sizeof(line) - used) break;
+                used += 2u;
+            }
+            if (used > (size_t)hex_end) used = (size_t)hex_end;
         }
-        if (used >= (size_t)divider) used = (size_t)divider - 1u;
         line[used] = '\0';
         scr_str(row + 1, 0, line, row_style);
-        for (at = 0u; at < length && at < 15u; at++) {
+        for (at = 0u; at < length && (int)at < hex_max; at++) {
             char byte_text[3];
-            int byte_style = (ctx->cursor == offset + at) ? BE_STYLE_BYTE_CURSOR : BE_STYLE_BYTE;
-            int byte_col = 18 + (int)at * 2;
-            if (byte_col + 2 < divider) {
+            int byte_style = (ctx->cursor == offset + at) ? BE_STYLE_BYTE_CURSOR :
+                             forth_rows ? row_style : BE_STYLE_BYTE;
+            int byte_col = BE_ASM_ADDR + (int)at * 2;
+            if (byte_col + 2 <= divider - BE_ASM_GAP) {
                 (void)snprintf(byte_text, sizeof(byte_text), "%02X", ctx->bytes[offset + at]);
                 scr_str(row + 1, byte_col, byte_text, byte_style);
             }
         }
-        scr_str(row + 1, divider, "│", BE_STYLE_RULE);
+        scr_str(row + 1, divider, "│", forth_rows ? row_style : BE_STYLE_RULE);
         scr_str(row + 1, divider + 1, instruction, row_style);
         offset += ctx->asm_lengths[row];
     }
@@ -426,10 +491,19 @@ static void be_draw(BeNativeContext *ctx)
     cursor_row = ctx->view_asm ? ctx->asm_cursor_row + 1 : (int)((ctx->cursor - ctx->top) / (size_t)per_line) + 1;
     if (cursor_row > ctx->rows - 3) cursor_row = ctx->rows - 3;
     if (cursor_row < 1) cursor_row = 1;
-    cursor_col = ctx->view_asm ?
-                 (ctx->asm_cursor_row >= 0 ? 18 + (int)(ctx->cursor - ctx->asm_offsets[ctx->asm_cursor_row]) * 2 : 0) :
-                 start_col + (int)(ctx->cursor % (size_t)per_line) * 3 +
-                 (int)(ctx->cursor % (size_t)per_line) / (ctx->bitness / 8 > 0 ? ctx->bitness / 8 : 1);
+    if (ctx->view_asm && ctx->asm_cursor_row >= 0) {
+        int rel = (int)(ctx->cursor - ctx->asm_offsets[ctx->asm_cursor_row]);
+        int hex_bytes = BE_ASM_HEX;
+        (void)be_asm_bar(ctx, &hex_bytes);
+        if (rel < 0) rel = 0;
+        if (rel >= hex_bytes) rel = hex_bytes > 0 ? hex_bytes - 1 : 0;
+        cursor_col = BE_ASM_ADDR + rel * 2;
+    } else if (!ctx->view_asm) {
+        cursor_col = start_col + (int)(ctx->cursor % (size_t)per_line) * 3 +
+                     (int)(ctx->cursor % (size_t)per_line) / (ctx->bitness / 8 > 0 ? ctx->bitness / 8 : 1);
+    } else {
+        cursor_col = 0;
+    }
     scr_cursor(cursor_row, cursor_col, 1);
     if (ctx->menu_open) {
         be_draw_menu(ctx);
@@ -457,12 +531,29 @@ static void be_draw(BeNativeContext *ctx)
 static void be_reveal_cursor(BeNativeContext *ctx)
 {
     if (ctx->view_asm) {
-        size_t end = ctx->top;
-        if (ctx->asm_line_count > 0) {
-            int last = ctx->asm_line_count - 1;
-            end = ctx->asm_offsets[last] + ctx->asm_lengths[last];
+        size_t old_top;
+        size_t end;
+        int have = ctx->asm_line_count > 0;
+        int scrolled;
+        if (ctx->length == 0u) {
+            ctx->cursor = 0;
+            ctx->top = 0;
+            return;
         }
-        if (ctx->cursor < ctx->top || ctx->cursor >= end)
+        if (ctx->cursor >= ctx->length) ctx->cursor = ctx->length - 1u;
+        if (ctx->top >= ctx->length) ctx->top = 0;
+        old_top = have ? ctx->asm_offsets[0] : ctx->top;
+        scrolled = have && ctx->top != old_top;
+        end = ctx->top;
+        if (have) {
+            int last = ctx->asm_line_count - 1;
+            size_t la = ctx->asm_offsets[last];
+            size_t ln = ctx->asm_lengths[last];
+            if (la >= ctx->length || ln > ctx->length - la) end = ctx->length;
+            else end = la + ln;
+        }
+        /* A mover that already set top keeps that window. */
+        if (!scrolled && (ctx->cursor < ctx->top || ctx->cursor >= end))
             ctx->top = ctx->cursor;
         return;
     }
@@ -647,10 +738,11 @@ int be_native_session_init(BeNativeContext *ctx, const char *args, int rows, int
     if (size > 0u) memcpy(ctx->bytes, g_be_read_probe, size);
     ctx->length = size;
     /* F4 in the commander and `be <file>` share this init. An FBC1 header
-     * selects the B-Forth disassembler unless the user passed -a. */
+     * selects the B-Forth disassembler in view mode unless the user passed -a. */
     if (!options.arch_set && be_bytes_are_fbc(ctx->bytes, ctx->length)) {
         ctx->arch = BE_ARCH_BFORTH;
         ctx->view_asm = 1;
+        ctx->view_only = 1;
     }
     be_setup_styles();
     be_set_decoder_status(ctx);
@@ -669,70 +761,158 @@ void be_native_session_resize(BeNativeContext *ctx, int rows, int cols)
     be_draw(ctx);
 }
 
-static size_t be_asm_previous(BeNativeContext *ctx, size_t target, size_t *length)
+static size_t be_insn_len(BeNativeContext *ctx, size_t at)
 {
-    char out[256];
-    size_t at = 0u, previous = 0u, previous_length = 1u;
-    while (at < target) {
-        previous = at;
-        (void)be_native_disasm_decode(ctx, at, out, sizeof(out), &previous_length);
-        if (previous_length == 0u || previous_length > ctx->length - at ||
-            previous_length > 65535u) previous_length = 1u;
-        if (at + previous_length >= target) break;
-        at += previous_length;
-    }
-    *length = previous_length;
-    return previous;
+    char text[64];
+    size_t n = 1u;
+    if (at >= ctx->length) return 0u;
+    if (be_native_disasm_decode(ctx, at, text, sizeof text, &n) != 0 ||
+        n == 0u || n > ctx->length - at || n > 65535u)
+        n = 1u;
+    return n;
 }
 
-static size_t be_asm_next(BeNativeContext *ctx, size_t at, size_t *length)
+/* mode 0 finds the row containing target. mode 1 seeks row `want`.
+ * mode 2 keeps the last row. One forward pass. */
+static int be_cpu_walk(BeNativeContext *ctx, int mode, size_t target, int want,
+                       size_t *out, int *index_out)
 {
-    char out[256];
-    *length = 1u;
-    if (at < ctx->length)
-        (void)be_native_disasm_decode(ctx, at, out, sizeof(out), length);
-    if (*length == 0u || at >= ctx->length || *length > ctx->length - at ||
-        *length > 65535u) *length = 1u;
-    return at + *length;
+    size_t pos = 0;
+    size_t last = 0;
+    int index = 0;
+    int guard = 0;
+    int hit = 0;
+    while (pos < ctx->length && guard++ < 70000) {
+        size_t n = be_insn_len(ctx, pos);
+        if (n == 0u) break;
+        if (mode == 2 || mode == 1) {
+            last = pos;
+            hit = 1;
+            if (mode == 1 && index == want) {
+                *out = pos;
+                if (index_out) *index_out = index;
+                return 1;
+            }
+        } else if (target >= pos && target < pos + n) {
+            *out = pos;
+            if (index_out) *index_out = index;
+            return 1;
+        }
+        if (pos + n >= ctx->length) break;
+        pos += n;
+        index++;
+    }
+    if (mode != 0 && hit) {
+        *out = last;
+        if (index_out) *index_out = index > 0 ? index - 1 : 0;
+        return 1;
+    }
+    return 0;
+}
+
+static size_t be_row_target(BeNativeContext *ctx, size_t at, int delta, int to_end)
+{
+    size_t out = 0;
+    int here = 0;
+    if (ctx->length == 0u) return 0u;
+    if (at >= ctx->length) at = ctx->length - 1u;
+    if (ctx->arch == BE_ARCH_BFORTH &&
+        forth_disassemble_move(ctx->bytes, ctx->length, at, delta, to_end, &out) == 0 &&
+        out < ctx->length)
+        return out;
+    if (to_end) {
+        if (be_cpu_walk(ctx, 2, at, 0, &out, 0)) return out;
+        return 0u;
+    }
+    if (!be_cpu_walk(ctx, 0, at, 0, &out, &here)) return 0u;
+    if (delta == 0) return out;
+    if (delta < 0 && here + delta <= 0) return 0u;
+    if (!be_cpu_walk(ctx, 1, at, here + delta, &out, 0)) return out;
+    return out;
+}
+
+static size_t be_window_end(const BeNativeContext *ctx)
+{
+    int last;
+    size_t la;
+    size_t ln;
+    if (ctx->asm_line_count <= 0) return ctx->top;
+    last = ctx->asm_line_count - 1;
+    la = ctx->asm_offsets[last];
+    ln = ctx->asm_lengths[last];
+    if (la >= ctx->length || ln > ctx->length - la) return ctx->length;
+    return la + ln;
+}
+
+static void be_asm_place(BeNativeContext *ctx, size_t at)
+{
+    if (ctx->length == 0u) {
+        ctx->cursor = 0;
+        return;
+    }
+    if (at >= ctx->length) at = ctx->length - 1u;
+    ctx->cursor = at;
 }
 
 static void be_asm_move(BeNativeContext *ctx, int key)
 {
-    int row = ctx->asm_cursor_row < 0 ? 0 : ctx->asm_cursor_row;
-    size_t current = ctx->asm_offsets[row];
-    size_t byte_index = ctx->cursor >= current ? ctx->cursor - current : 0u;
-    if (key == K_LEFT && ctx->cursor > 0u) ctx->cursor--;
-    else if (key == K_RIGHT && ctx->cursor + 1u < ctx->length) ctx->cursor++;
-    else if (key == K_HOME) ctx->cursor = current;
-    else if (key == K_END) ctx->cursor = current + ctx->asm_lengths[row] - 1u;
-    else if (key == K_UP || key == K_DOWN) {
-        int target_row = row + (key == K_UP ? -1 : 1);
-        size_t target, target_length;
-        if (target_row < 0) {
-            target = be_asm_previous(ctx, current, &target_length);
-            ctx->top = target;
-        } else if (target_row >= ctx->asm_line_count) {
-            target = be_asm_next(ctx, current, &target_length);
-            if (target >= ctx->length) target = current;
-            else ctx->top = target;
+    int row = ctx->asm_cursor_row;
+    size_t current;
+    int visible = ctx->rows > 3 ? ctx->rows - 3 : 1;
+    if (ctx->length == 0u) return;
+    if (row >= 0 && row < ctx->asm_line_count)
+        current = ctx->asm_offsets[row];
+    else
+        current = be_row_target(ctx, ctx->cursor < ctx->length ? ctx->cursor : 0u, 0, 0);
+    if (current >= ctx->length) current = 0u;
+
+    if (key == K_LEFT) {
+        if (ctx->cursor > 0u) ctx->cursor--;
+        if (ctx->cursor >= ctx->length) ctx->cursor = ctx->length - 1u;
+        if (ctx->cursor < ctx->top) {
+            size_t prev = be_row_target(ctx, ctx->top, -1, 0);
+            ctx->top = prev;
+        }
+    } else if (key == K_RIGHT) {
+        if (ctx->cursor + 1u < ctx->length) {
+            size_t end = be_window_end(ctx);
+            ctx->cursor++;
+            if (ctx->cursor >= end) {
+                if (ctx->asm_line_count > 1) ctx->top = ctx->asm_offsets[1];
+                else ctx->top = be_row_target(ctx, ctx->cursor, 0, 0);
+            }
+        }
+    } else if (key == K_HOME) {
+        be_asm_place(ctx, 0);
+        ctx->top = 0;
+    } else if (key == K_END) {
+        size_t last = be_row_target(ctx, current, 0, 1);
+        be_asm_place(ctx, last);
+        ctx->top = last;
+    } else if (key == K_UP) {
+        if (row > 0) {
+            be_asm_place(ctx, ctx->asm_offsets[row - 1]);
         } else {
-            target = ctx->asm_offsets[target_row];
-            target_length = ctx->asm_lengths[target_row];
+            size_t prev = be_row_target(ctx, current, -1, 0);
+            be_asm_place(ctx, prev);
+            ctx->top = prev;
         }
-        if (target_length == 0u || target_length > ctx->length - target) target_length = 1u;
-        if (byte_index >= target_length) byte_index = target_length - 1u;
-        ctx->cursor = target + byte_index;
+    } else if (key == K_DOWN) {
+        if (row >= 0 && row + 1 < ctx->asm_line_count) {
+            be_asm_place(ctx, ctx->asm_offsets[row + 1]);
+        } else {
+            size_t next = be_row_target(ctx, current, 1, 0);
+            if (next != current) {
+                be_asm_place(ctx, next);
+                if (ctx->asm_line_count > 1) ctx->top = ctx->asm_offsets[1];
+                else ctx->top = next;
+            }
+        }
     } else if (key == K_PGUP || key == K_PGDOWN) {
-        int steps = ctx->rows > 3 ? ctx->rows - 3 : 1;
-        int i;
-        size_t target = current, length = 1u;
-        for (i = 0; i < steps; i++) {
-            size_t next = key == K_PGUP ? be_asm_previous(ctx, target, &length) : be_asm_next(ctx, target, &length);
-            if (next == target || next >= ctx->length) break;
-            target = next;
-        }
-        ctx->top = target;
-        ctx->cursor = target;
+        int delta = key == K_PGUP ? -visible : visible;
+        size_t dest = be_row_target(ctx, current, delta, 0);
+        be_asm_place(ctx, dest);
+        ctx->top = dest;
     }
     ctx->nibble = 0;
 }
@@ -911,6 +1091,24 @@ int be_native_session_step(BeNativeContext *ctx, int key)
         be_delete_byte(ctx, 1);
     } else if (key == K_DELETE && ctx->cursor < ctx->length && !ctx->view_only) {
         be_delete_byte(ctx, 0);
+    } else if (ctx->arch == BE_ARCH_BFORTH &&
+               key >= '0' && key <= '9' && ctx->cursor < ctx->length &&
+               (ctx->view_asm || ctx->view_only)) {
+        /* 1..9 are the first nine jumps. 0 is the tenth. View mode never edits. */
+        int which = (key == '0') ? 10 : (key - '0');
+        size_t target = 0;
+        if (forth_fbc_follow(ctx->bytes, ctx->length, ctx->cursor, which, &target) == 0 &&
+            target < ctx->length) {
+            ctx->cursor = target;
+            ctx->top = target;
+            ctx->nibble = 0;
+            ctx->view_asm = 1;
+            (void)snprintf(ctx->status, sizeof(ctx->status), "jump %c", (char)key);
+        } else if (!ctx->view_only && ctx->cursor < BE_NATIVE_MAX_BYTES) {
+            be_edit_key(ctx, key);
+        } else {
+            (void)snprintf(ctx->status, sizeof(ctx->status), "no jump %c", (char)key);
+        }
     } else if (((key >= '0' && key <= '9') || (key >= 'a' && key <= 'f') ||
                 (key >= 'A' && key <= 'F')) && ctx->cursor < BE_NATIVE_MAX_BYTES && !ctx->view_only) {
         be_edit_key(ctx, key);
@@ -929,6 +1127,37 @@ void be_native_session_close(BeNativeContext *ctx)
         memset(ctx, 0, sizeof(*ctx));
     }
     scr_invalidate();
+}
+
+__attribute__((weak)) int forth_fbc_region(const uint8_t *image, size_t len, size_t at)
+{
+    (void)image;
+    (void)len;
+    (void)at;
+    return FORTH_FBC_RGN_OTHER;
+}
+
+__attribute__((weak)) int forth_fbc_follow(const uint8_t *image, size_t len, size_t at,
+                                           int which, size_t *target)
+{
+    (void)image;
+    (void)len;
+    (void)at;
+    (void)which;
+    (void)target;
+    return -1;
+}
+
+__attribute__((weak)) int forth_disassemble_move(const uint8_t *image, size_t len, size_t at,
+                                                 int delta, int to_end, size_t *out_at)
+{
+    (void)image;
+    (void)len;
+    (void)at;
+    (void)delta;
+    (void)to_end;
+    (void)out_at;
+    return -1;
 }
 
 __attribute__((weak)) int be_native_disasm_init(void) { return 0; }

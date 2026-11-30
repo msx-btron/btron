@@ -280,14 +280,37 @@ bool emit_literal(ForthVM *vm, forth_cell_t val) {
     if (val == 3)  return emit_u8(vm, FORTH_TOK_CONST_3);
     if (val == 32) return emit_u8(vm, FORTH_TOK_CONST_BL);
     if (val >= -128 && val <= 127) {
-        if (vm->here + 3 > (forth_cell_t)vm->arena_cap) {
+        if (vm->here + 2 > (forth_cell_t)vm->arena_cap) {
             forth_abort(vm, "Arena overflow");
             return false;
         }
-        vm->arena[vm->here++] = FORTH_TOK_PFX_VENDOR;
-        vm->arena[vm->here++] = FORTH_VEND_LIT8;
+        vm->arena[vm->here++] = FORTH_TOK_LIT8;
         vm->arena[vm->here++] = (uint8_t)(int8_t)val;
         return true;
+    }
+    {
+        int32_t v32 = (int32_t)val;
+        if (val != (forth_cell_t)v32) {
+            if (vm->here + 10 > (forth_cell_t)vm->arena_cap) {
+                forth_abort(vm, "Arena overflow");
+                return false;
+            }
+            vm->arena[vm->here++] = FORTH_TOK_PFX_VENDOR;
+            vm->arena[vm->here++] = FORTH_VEND_LIT64;
+            fcode_write_i64(&vm->arena[vm->here], (int64_t)val);
+            vm->here += 8;
+            return true;
+        }
+        if (v32 >= -32768 && v32 <= 32767) {
+            if (vm->here + 3 > (forth_cell_t)vm->arena_cap) {
+                forth_abort(vm, "Arena overflow");
+                return false;
+            }
+            vm->arena[vm->here++] = FORTH_TOK_LIT16;
+            fcode_write_i16(&vm->arena[vm->here], (int16_t)v32);
+            vm->here += 2;
+            return true;
+        }
     }
     if (val == (forth_cell_t)(int32_t)val) {
         if (vm->here + 5 > (forth_cell_t)vm->arena_cap) {
@@ -648,6 +671,12 @@ static void exec_vendor_sub(ForthVM *vm, uint8_t sub) {
                 forth_push(vm, (forth_cell_t)(int8_t)(*vm->ip++));
             }
             break;
+        case FORTH_VEND_LIT16:
+            if (vm->ip + 2 <= vm->ip_limit) {
+                forth_push(vm, (forth_cell_t)fcode_read_i16(vm->ip));
+                vm->ip += 2;
+            }
+            break;
         case FORTH_VEND_LIT64:
             if (vm->ip + 8 <= vm->ip_limit) {
                 forth_push(vm, (forth_cell_t)fcode_read_i64(vm->ip));
@@ -677,6 +706,48 @@ static void exec_vendor_sub(ForthVM *vm, uint8_t sub) {
         case FORTH_VEND_BYE:
             vm->halted = true;
             break;
+        case FORTH_VEND_FAR: {
+            uint8_t seg;
+            uint8_t sec;
+            uint8_t win;
+            uint16_t off;
+            forth_cell_t base;
+            uint32_t addr;
+            if (vm->ip + 3 > vm->ip_limit) break;
+            seg = *vm->ip++;
+            off = (uint16_t)(((uint16_t)vm->ip[0] << 8) | vm->ip[1]);
+            vm->ip += 2;
+            sec = (uint8_t)(seg & 3u);
+            win = (uint8_t)(seg >> 2);
+            if (sec >= FORTH_FBC_SEC_N) {
+                forth_abort(vm, "far section");
+                break;
+            }
+            base = vm->seg_base[sec];
+            if (base < 0) {
+                forth_abort(vm, "far segment unmapped");
+                break;
+            }
+            addr = (uint32_t)base + ((uint32_t)win << 16) + (uint32_t)off;
+            if (addr >= vm->arena_cap) {
+                forth_abort(vm, "far address");
+                break;
+            }
+            if (sec == FORTH_FBC_SEC_LIST || sec == FORTH_FBC_SEC_CODE) {
+                forth_cell_t ret_ip = (forth_cell_t)(vm->ip - vm->arena);
+                rpush(vm, ret_ip);
+                if (vm->last_error != 0) break;
+                vm->ip = &vm->arena[addr];
+                vm->ip_limit = vm->arena + vm->arena_cap;
+            } else if (sec == FORTH_FBC_SEC_DATA &&
+                       addr + 5u <= vm->arena_cap &&
+                       vm->arena[addr] == FORTH_TOK_BLIT) {
+                forth_push(vm, (forth_cell_t)fcode_read_i32(&vm->arena[addr + 1u]));
+            } else {
+                forth_abort(vm, "far target");
+            }
+            break;
+        }
 #if FORTH_ENABLE_REPL
         case FORTH_VEND_WORDS:
             forth_words(vm);
@@ -849,6 +920,8 @@ int forth_eval_fcode(ForthVM *vm, const uint8_t *stream, size_t len) {
         [0x0C] = &&lbl_pfx_user, [0x0D] = &&lbl_pfx_user,
         [0x0E] = &&lbl_pfx_user, [0x0F] = &&lbl_pfx_user,
         [FORTH_TOK_BLIT]        = &&lbl_blit,
+        [FORTH_TOK_LIT8]        = &&lbl_lit8,
+        [FORTH_TOK_LIT16]       = &&lbl_lit16,
         [FORTH_TOK_BBRANCH]     = &&lbl_bbranch,
         [FORTH_TOK_BQBRANCH]    = &&lbl_bqbranch,
         [FORTH_TOK_BLOOP]       = &&lbl_bloop,
@@ -1036,6 +1109,19 @@ int forth_eval_fcode(ForthVM *vm, const uint8_t *stream, size_t len) {
         if (vm->ip + 4 <= vm->ip_limit) {
             forth_push(vm, (forth_cell_t)fcode_read_i32(vm->ip));
             vm->ip += 4;
+        }
+        OP_NEXT();
+    }
+    OP_LABEL(FORTH_TOK_LIT8, lit8) {
+        if (vm->ip < vm->ip_limit) {
+            forth_push(vm, (forth_cell_t)(int8_t)(*vm->ip++));
+        }
+        OP_NEXT();
+    }
+    OP_LABEL(FORTH_TOK_LIT16, lit16) {
+        if (vm->ip + 2 <= vm->ip_limit) {
+            forth_push(vm, (forth_cell_t)fcode_read_i16(vm->ip));
+            vm->ip += 2;
         }
         OP_NEXT();
     }
@@ -1595,6 +1681,10 @@ void forth_vm_init_with_config(ForthVM *vm, const ForthVMConfig *cfg) {
     vm->rsp = -1;
     vm->csp = -1;
     vm->here = (forth_cell_t)sizeof(forth_cell_t);
+    {
+        int si;
+        for (si = 0; si < (int)FORTH_FBC_SEC_N; si++) vm->seg_base[si] = -1;
+    }
 
     vm->emit_fn = default_emit;
     vm->key_fn = default_key;

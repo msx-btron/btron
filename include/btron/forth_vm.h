@@ -171,6 +171,12 @@ struct ForthVM {
 
     /* Error and status */
     int            last_error;
+
+    /* Arena offset of a mapped FBC section, or -1 when it is not mapped.
+     * FAR adds (window << 16) + offset to this base. A normal load expands
+     * FAR back to a near token, so these stay -1 unless a compact stream
+     * is executed directly. */
+    forth_cell_t   seg_base[FORTH_FBC_SEC_N];
 };
 
 /* ── Engine API ─────────────────────────────────────────────────── */
@@ -207,6 +213,30 @@ forth_cell_t default_file_read(ForthVM *vm, forth_cell_t dst_addr, forth_cell_t 
  * *is_exit is set when the opcode is EXIT (end of a colon body). */
 size_t       forth_fcode_step(const uint8_t *code, size_t len, size_t i, int *is_exit);
 
+/* Operand shape of one disassembler table row. A new opcode is one row. */
+enum {
+    FORTH_DIS_BYTE = 1,
+    FORTH_DIS_OFF16,
+    FORTH_DIS_LIT32,
+    FORTH_DIS_TOK16,
+    FORTH_DIS_STR,
+    FORTH_DIS_HDR,
+    FORTH_DIS_SUB,
+    FORTH_DIS_USER,
+    FORTH_DIS_LIT8,
+    FORTH_DIS_LIT16,
+    FORTH_DIS_LIT64,
+    FORTH_DIS_ATOM8,
+    FORTH_DIS_ATOM16,
+    FORTH_DIS_FAR
+};
+
+/* Walk the primary opcode table, then each extension prefix. -1 past the end.
+ * name may be NULL when the row prints a value instead of a mnemonic. */
+int          forth_disasm_op(unsigned index, uint8_t *op, const char **name, int *form);
+int          forth_disasm_sub(uint8_t prefix, unsigned index, uint8_t *sub,
+                              const char **name, int *form);
+
 /* One FBC atom. Tag 1 is a symbol. Tag 2 is a literal instruction. */
 typedef struct {
     uint8_t tag;
@@ -214,10 +244,10 @@ typedef struct {
     const uint8_t *bytes;
 } ForthAtom;
 
-/* Write "symbol <text>" or "literal b(lit) N" / "literal lit64 N". */
+/* Write "0x…" for a numeric atom and "\"text\"" for a symbol atom. */
 int          forth_atom_format(const ForthAtom *atom, char *out, size_t cap);
 int          forth_disassemble(const uint8_t *code, size_t len, char *out, size_t cap);
-/* Same listing. A LATOM instruction also prints the literal that atom names. */
+/* Same listing. A LATOM or ATOM16 instruction prints the atom's value. */
 int          forth_disassemble_atoms(const uint8_t *code, size_t len,
                                      const ForthAtom *atoms, uint16_t natoms,
                                      char *out, size_t cap);
@@ -226,12 +256,45 @@ int          forth_disassemble_atoms(const uint8_t *code, size_t len,
 int          forth_disassemble_one(const uint8_t *code, size_t len, size_t i,
                                    const ForthAtom *atoms, uint16_t natoms,
                                    char *out, size_t cap, size_t *out_len);
-/* One editor row at file offset `at`. A version-4 FBC1 image yields a header
- * field, one atom, one import, one word header, one FCode instruction, the
- * tail word, or one prelude line. Any other buffer is one FCode instruction.
- * *out_len is at least 1 on success. */
+/* One editor row at file offset `at`. A version 7 FBC1 image yields one
+ * field, atom, import, head, instruction, or prelude line. Any other
+ * version is not listed as a container. Export records and the import
+ * records that follow them are the .head section, before .list. An export
+ * record is 11 bytes. The version row names the extension regions the
+ * bodies actually use. A word whose body is one literal and EXIT is one
+ * row, "NAME    b(lit).32 0x…". Calls, b('), and in-body branches in that
+ * word share digits in encounter order, "(1)" through "(9)" and "(0)" for
+ * the tenth target. A branch names the instruction it reaches. Any other
+ * buffer is one FCode instruction.
+ * A tag-1 string atom is UTF-8 and wraps every 16 bytes on a character
+ * boundary. Export and import names are that same UTF-8 text.
+ * *out_len is at least 1. */
 int          forth_disassemble_at(const uint8_t *image, size_t len, size_t at,
                                   char *out, size_t cap, size_t *out_len);
+/* Row start `delta` rows from the row containing `at`. Negative delta
+ * stops at offset 0. Positive delta stops on the last row. `to_end`
+ * selects that last row and ignores delta. No listing text and no jump
+ * digits. *out_at is less than len. Returns 0, or -1 when len is 0. */
+int          forth_disassemble_move(const uint8_t *image, size_t len, size_t at,
+                                    int delta, int to_end, size_t *out_at);
+
+/* Background of one FBC1 byte in the binary editor. */
+enum {
+    FORTH_FBC_RGN_OTHER = 0,
+    FORTH_FBC_RGN_HEADER,
+    FORTH_FBC_RGN_ATOM,
+    FORTH_FBC_RGN_IMPORT,
+    FORTH_FBC_RGN_EXPORT,
+    FORTH_FBC_RGN_ENTRY,
+    FORTH_FBC_RGN_BODY,
+    FORTH_FBC_RGN_CODE
+};
+
+int          forth_fbc_region(const uint8_t *image, size_t len, size_t at);
+/* which is 1..9, or 10 for key 0. The jump belongs to the word that contains
+ * at, from any byte of that word. *target is the entry byte. Version 7 only. */
+int          forth_fbc_follow(const uint8_t *image, size_t len, size_t at,
+                              int which, size_t *target);
 
 /* Known exit depth of one user token whose body lives in another image. */
 typedef struct {
@@ -249,10 +312,12 @@ int          forth_verify_body_env(const uint8_t *code, size_t len, char *err, s
                                    const int16_t *user_d, uint16_t user_base, uint16_t user_n,
                                    const ForthTokFx *fx, uint16_t fx_n, int32_t *out_d);
 
-/* FBC1 image of user words defined after `since`.
- * Version 4 records dictionary gaps, a prelude, the first user-token index,
- * an atom table (module paths, word names, and repeated literal instructions),
- * and one import per external user token. ANSI Forth source is unchanged.
+/* FBC1 image of user words defined after `since`. The writer emits
+ * version 7: a prelude, the first user-token index, an atom table (module
+ * paths, word names, and repeated literal instructions), and one import
+ * per external user token. Import records follow the 11-byte export
+ * records in .head. Any other version is refused. ANSI Forth source is
+ * unchanged.
  * `boot` may be NULL. */
 int          forth_fbc_save(const ForthVM *vm, const ForthVMMark *since,
                             uint8_t *dst, size_t cap, size_t *out_len,

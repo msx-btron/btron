@@ -221,6 +221,12 @@ enum ForthToken {
     FORTH_TOK_START2       = 0xF2,
     FORTH_TOK_START4       = 0xF3,
 
+    /* 0xF4..0xFC is reserved by IEEE 1275. Width is the opcode, so an
+     * 8-bit literal is 2 bytes and a 16-bit literal is 3. b(lit) stays
+     * the 5-byte 32-bit form. Vendor 0x06 0x01 and 0x06 0x08 still decode. */
+    FORTH_TOK_LIT8         = 0xF4, /* opcode + int8 */
+    FORTH_TOK_LIT16        = 0xF5, /* opcode + int16 BE */
+
     /* 0xFF: End of FCode program */
     FORTH_TOK_END1         = 0xFF,
     FORTH_TOKEN_COUNT      = 256
@@ -242,9 +248,12 @@ enum ForthExt2SubToken {
 
 /* ── B-System Vendor FCode Sub-Tokens (Prefix 0x06: 0x600..0x6FF) ── */
 enum ForthVendorSubToken {
-    /* Compact literal & core extensions */
-    FORTH_VEND_LIT8        = 0x01, /* 1-byte signed literal (3 B total) */
-    FORTH_VEND_LIT64       = 0x02, /* 8-byte BE 64-bit literal */
+    /* Legacy literals. New code emits FORTH_TOK_LIT8 and FORTH_TOK_LIT16.
+     * These vendor forms stay so older streams still run. LIT64 is 10 bytes.
+     * LIT8 and LIT16 stay inline and are not interned. */
+    FORTH_VEND_LIT8        = 0x01, /* legacy lit8: prefix, sub, int8 (3 B) */
+    FORTH_VEND_LIT64       = 0x02, /* prefix, sub, 8-byte BE (10 B) */
+    FORTH_VEND_LIT16       = 0x08, /* legacy lit16: prefix, sub, int16 (4 B) */
     FORTH_VEND_TWO_TO_R    = 0x03, /* 2>r */
     FORTH_VEND_TWO_R_FROM  = 0x04, /* 2r> */
     FORTH_VEND_KEY         = 0x05, /* key */
@@ -271,8 +280,36 @@ enum ForthVendorSubToken {
     FORTH_VEND_MS          = 0x2B,
     FORTH_VEND_DISPLAY_Q   = 0x2C,
     FORTH_VEND_LOAD_FILE   = 0x2D,
-    FORTH_VEND_LATOM       = 0x2E  /* 3-byte ref: prefix, sub, atom index */
+    /* 8-bit atom index. Three bytes: prefix, sub, index. Indexes 0..255.
+     * FORTH_VEND_ATOM8 is the same opcode. */
+    FORTH_VEND_LATOM       = 0x2E,
+    FORTH_VEND_ATOM8       = 0x2E,
+    /* Far call or far literal. Five bytes: prefix, sub, seg, off_hi, off_lo.
+     * seg bits 0-1 select .head/.list/.data/.code. Bits 2-7 are the 64K window.
+     * Near calls stay two-byte user tokens. 0x2F is left unused. */
+    FORTH_VEND_FAR         = 0x30,
+    /* 16-bit atom index. Four bytes: prefix, sub, index_hi, index_lo.
+     * The atom table itself is one 16-bit space: at most 65535 bytes. */
+    FORTH_VEND_ATOM16      = 0x31
 };
+
+/* FBC version 7. A near offset is 16 bits inside one window.
+ * After the directory the file is .head, .list, .data, .code.
+ * .head holds 11-byte export records, then the 6-byte import records.
+ * An export record is the name atom, the list window, the list offset,
+ * the stored length, the raw length, and the tail gap. The token is
+ * user_base plus the word index and is not stored in the record. */
+#define FORTH_FBC_VERSION     7u
+#define FORTH_FBC_SEC_HEAD    0u
+#define FORTH_FBC_SEC_LIST    1u
+#define FORTH_FBC_SEC_DATA    2u
+#define FORTH_FBC_SEC_CODE    3u
+#define FORTH_FBC_SEC_N       4u
+#define FORTH_FBC_HEAD_REC    11u
+#define FORTH_FBC_NEAR_WIN    65536u
+/* One atom table fits in a 16-bit space. Indexes are 0 .. 65534. */
+#define FORTH_FBC_ATOM_MAX    65535u
+#define FORTH_FBC_ATOM_SPACE  65535u
 
 /* ── Dictionary Header Flags ────────────────────────────────────── */
 #define FORTH_FLAG_IMMEDIATE 0x80

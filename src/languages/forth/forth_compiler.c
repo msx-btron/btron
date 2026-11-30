@@ -454,28 +454,30 @@ int forth_eval(ForthVM *vm, const char *line) {
 }
 
 /* ── FBC1 image ───────────────────────────────────────────────────
- * Big-endian. Magic FBC1, version 4, cell size, word count, entry index,
- * prelude length, the byte gap before the first header, and the first
- * user-token index. Then an atom table and an import table.
- * Each word is namelen, name, comp_len, raw_len, comp bytes, tail_len.
- * comp bytes may replace a repeated b(lit) or LIT64 with a 3-byte atom
- * reference. Load expands those references so the arena matches raw_len.
- * tail_len is the zero-filled gap after the raw body.
- * An import is one external user token plus the module path and word name,
- * both atoms. ANSI Forth source is unchanged; this is the container only.
+ * Big-endian. Magic FBC1. The writer emits version 7. Any other version
+ * is refused. The 22-byte header is cell size, word count, entry index,
+ * prelude length, the byte gap before the first header, user-token base,
+ * atom count, and import count.
+ * A section directory follows: .head .list .data .code.
+ * The file order after the directory is .head, .list, .data, .code.
+ * .head is the 11-byte export records and, immediately after them, the
+ * import records. The token of word i is user_base + i. Names are tag-1
+ * atoms. A call is a 16-bit near token, or a far instruction when the
+ * callee's list window differs. An 8-bit atom opcode names indexes
+ * 0..255. A 16-bit atom opcode names the rest of the 65535-byte atom table.
+ * Load expands both back to the raw body and places the tail after it.
  * Absolute b(lit) addresses are not relocated.
  */
 
 #define FORTH_FBC_MAX_WORDS 64
-#define FORTH_FBC_VERSION   4
 #define FORTH_FBC_HDR       22
+#define FORTH_FBC_DIR       32
 #define FBC_MOD_MAX         40
 #define FBC_MOD_PATH        96
-#define FBC_ATOM_MAX        128
-#define FBC_ATOM_ARENA      8192
+#define FBC_ATOM_MAX        FORTH_FBC_ATOM_MAX
+#define FBC_ATOM_ARENA      FORTH_FBC_ATOM_SPACE
 #define FBC_IMPORT_MAX      64
 #define FBC_LIT_MAX         96
-#define FBC_ATOM_VIEW       128
 #define FBC_IMPORT_VIEW     64
 
 static void fbc_put_u16(uint8_t *p, uint16_t v) {
@@ -522,6 +524,12 @@ typedef struct {
     uint8_t is_user;
     uint16_t raw_len;
     const uint8_t *body;
+    uint16_t token;
+    int32_t name_atom;
+    uint8_t list_seg;
+    uint8_t used_far;
+    uint16_t list_off;
+    uint16_t comp_len;
 } FbcWord;
 
 typedef struct {
@@ -534,15 +542,13 @@ typedef struct {
     uint8_t bytes[10];
     uint8_t len;
     uint8_t count;
-    int16_t atom;
+    int32_t atom;
 } FbcLit;
 
 static FbcMod s_mods[FBC_MOD_MAX];
 static int s_nmods;
+/* Packed atom table: tag, length, bytes. The whole table fits in 65535 bytes. */
 static uint8_t s_atom_bytes[FBC_ATOM_ARENA];
-static uint16_t s_atom_off[FBC_ATOM_MAX];
-static uint8_t s_atom_len[FBC_ATOM_MAX];
-static uint8_t s_atom_tag[FBC_ATOM_MAX];
 static uint16_t s_natoms;
 static size_t s_atom_used;
 static uint16_t s_imp_tok[FBC_IMPORT_MAX];
@@ -653,21 +659,26 @@ static void fbc_pool_reset(void) {
 }
 
 static int fbc_atom_intern(uint8_t tag, const uint8_t *bytes, uint8_t len) {
-    uint16_t i;
-    if (!bytes || len == 0) return -1;
-    for (i = 0; i < s_natoms; i++) {
-        if (s_atom_tag[i] == tag && s_atom_len[i] == len &&
-            rt_memcmp_scalar(s_atom_bytes + s_atom_off[i], bytes, len) == 0) {
+    size_t o = 0;
+    uint16_t i = 0;
+    if (!bytes || len == 0 || tag == 0) return -1;
+    while (i < s_natoms && o + 2 <= s_atom_used) {
+        uint8_t t = s_atom_bytes[o];
+        uint8_t n = s_atom_bytes[o + 1];
+        if (n == 0 || o + 2u + n > s_atom_used) return -1;
+        if (t == tag && n == len &&
+            rt_memcmp_scalar(s_atom_bytes + o + 2, bytes, len) == 0) {
             return (int)i;
         }
+        o += 2u + n;
+        i++;
     }
     if (s_natoms >= FBC_ATOM_MAX) return -1;
-    if (s_atom_used + len > FBC_ATOM_ARENA) return -1;
-    s_atom_off[s_natoms] = (uint16_t)s_atom_used;
-    s_atom_len[s_natoms] = len;
-    s_atom_tag[s_natoms] = tag;
-    rt_memcpy_scalar(s_atom_bytes + s_atom_used, bytes, len);
-    s_atom_used += len;
+    if (s_atom_used + 2u + (size_t)len > FBC_ATOM_ARENA) return -1;
+    s_atom_bytes[s_atom_used] = tag;
+    s_atom_bytes[s_atom_used + 1] = len;
+    rt_memcpy_scalar(s_atom_bytes + s_atom_used + 2, bytes, len);
+    s_atom_used += 2u + (size_t)len;
     return (int)s_natoms++;
 }
 
@@ -806,37 +817,142 @@ static void fbc_scan_body(const ForthVM *vm, const uint8_t *code, uint16_t len,
     }
 }
 
-/* Compressed form is left in s_fbc_scratch when the result is shorter than raw. */
-static uint16_t fbc_compress_body(const uint8_t *raw, uint16_t raw_len) {
+static int fbc_word_by_token(const FbcWord *words, int n, uint16_t tok) {
+    int i;
+    for (i = 0; i < n; i++) {
+        if (words[i].is_user && words[i].token == tok) return i;
+    }
+    return -1;
+}
+
+/* Encode one body into s_fbc_scratch. An atom index below 256 uses the 8-bit
+ * opcode. A larger index uses the 16-bit opcode. A user call becomes FAR only
+ * when the callee lives in another list window. */
+static int fbc_encode_body(const FbcWord *words, int nwords, int self, int *used_far, uint16_t *nenc) {
+    const uint8_t *raw;
+    uint16_t raw_len;
     size_t i = 0;
     size_t o = 0;
-    if (!raw || raw_len == 0) return 0;
-    if (raw_len > sizeof s_fbc_scratch) return raw_len;
+    if (!words || !used_far || !nenc || self < 0 || self >= nwords) return -1;
+    *used_far = 0;
+    raw = words[self].body;
+    raw_len = words[self].raw_len;
+    if (!raw || raw_len == 0) return -1;
+    if (raw_len > sizeof s_fbc_scratch) {
+        *nenc = raw_len;
+        return 0;
+    }
     while (i < raw_len) {
         int is_exit = 0;
         size_t n = forth_fcode_step(raw, raw_len, i, &is_exit);
         int atom = -1;
         size_t k;
-        if (n == 0 || n <= i || n > raw_len) return 0;
+        (void)is_exit;
+        if (n == 0 || n <= i || n > raw_len) return -1;
         if (raw[i] == FORTH_TOK_BLIT && n == i + 5) atom = fbc_lit_atom(raw + i, 5);
         else if (raw[i] == FORTH_TOK_PFX_VENDOR && n == i + 10 &&
                  raw[i + 1] == FORTH_VEND_LIT64) atom = fbc_lit_atom(raw + i, 10);
-        if (atom >= 0) {
-            if (o + 3 > sizeof s_fbc_scratch) return 0;
-            s_fbc_scratch[o++] = FORTH_TOK_PFX_VENDOR;
-            s_fbc_scratch[o++] = (uint8_t)FORTH_VEND_LATOM;
-            s_fbc_scratch[o++] = (uint8_t)atom;
+        if (atom >= 0 && atom <= 65534) {
+            if (atom <= 255) {
+                if (o + 3 > sizeof s_fbc_scratch) return -1;
+                s_fbc_scratch[o++] = FORTH_TOK_PFX_VENDOR;
+                s_fbc_scratch[o++] = (uint8_t)FORTH_VEND_ATOM8;
+                s_fbc_scratch[o++] = (uint8_t)atom;
+            } else {
+                if (o + 4 > sizeof s_fbc_scratch) return -1;
+                s_fbc_scratch[o++] = FORTH_TOK_PFX_VENDOR;
+                s_fbc_scratch[o++] = (uint8_t)FORTH_VEND_ATOM16;
+                s_fbc_scratch[o++] = (uint8_t)((atom >> 8) & 0xFF);
+                s_fbc_scratch[o++] = (uint8_t)(atom & 0xFF);
+            }
+        } else if (raw[i] >= FORTH_TOK_PFX_USER0 && raw[i] <= FORTH_TOK_PFX_USER7 && n >= i + 2) {
+            uint16_t tok = (uint16_t)(((uint16_t)(raw[i] - FORTH_TOK_PFX_USER0) << 8) | raw[i + 1]);
+            int target = fbc_word_by_token(words, nwords, tok);
+            if (target >= 0 && words[target].list_seg != words[self].list_seg) {
+                uint8_t seg = (uint8_t)((words[target].list_seg << 2) | FORTH_FBC_SEC_LIST);
+                if (o + 5 > sizeof s_fbc_scratch) return -1;
+                s_fbc_scratch[o++] = FORTH_TOK_PFX_VENDOR;
+                s_fbc_scratch[o++] = (uint8_t)FORTH_VEND_FAR;
+                s_fbc_scratch[o++] = seg;
+                s_fbc_scratch[o++] = (uint8_t)(words[target].list_off >> 8);
+                s_fbc_scratch[o++] = (uint8_t)(words[target].list_off & 0xFF);
+                *used_far = 1;
+            } else {
+                k = n - i;
+                if (o + k > sizeof s_fbc_scratch) return -1;
+                rt_memcpy_scalar(s_fbc_scratch + o, raw + i, k);
+                o += k;
+            }
         } else {
             k = n - i;
-            if (o + k > sizeof s_fbc_scratch) return 0;
+            if (o + k > sizeof s_fbc_scratch) return -1;
             rt_memcpy_scalar(s_fbc_scratch + o, raw + i, k);
             o += k;
         }
         i = n;
-        (void)is_exit;
     }
-    if (o == 0 || o >= raw_len) return raw_len;
-    return (uint16_t)o;
+    if (o == 0 || o > 65535u) return -1;
+    *nenc = (uint16_t)o;
+    return 0;
+}
+
+/* Lengths are measured from one snapshot of list_seg, then every word is placed.
+ * The next pass sees the new windows. Eight passes is the cap. */
+static int fbc_place(FbcWord *words, int n, uint32_t *list_len) {
+    int iter;
+    int i;
+    if (list_len) *list_len = 0;
+    for (iter = 0; iter < 8; iter++) {
+        uint16_t lens[FORTH_FBC_MAX_WORDS];
+        uint8_t fars[FORTH_FBC_MAX_WORDS];
+        int changed = 0;
+        uint32_t cursor = 0;
+        for (i = 0; i < n; i++) {
+            int used = 0;
+            uint16_t nenc = 0;
+            lens[i] = 0;
+            fars[i] = 0;
+            if (!words[i].is_user) continue;
+            if (fbc_encode_body(words, n, i, &used, &nenc) != 0) return -1;
+            if (nenc == 0) return -1;
+            if (words[i].raw_len > sizeof s_fbc_scratch) {
+                lens[i] = words[i].raw_len;
+                fars[i] = 0;
+            } else if (used || nenc < words[i].raw_len) {
+                lens[i] = nenc;
+                fars[i] = (uint8_t)(used ? 1 : 0);
+            } else {
+                lens[i] = words[i].raw_len;
+                fars[i] = 0;
+            }
+        }
+        for (i = 0; i < n; i++) {
+            uint32_t mask;
+            uint32_t room;
+            uint32_t win;
+            if (!words[i].is_user) continue;
+            mask = FORTH_FBC_NEAR_WIN - 1u;
+            room = FORTH_FBC_NEAR_WIN - (cursor & mask);
+            if ((uint32_t)lens[i] > room) cursor = (cursor + mask) & ~mask;
+            win = cursor >> 16;
+            if (win > 63u) return -1;
+            if (words[i].list_seg != (uint8_t)win ||
+                words[i].list_off != (uint16_t)(cursor & 0xFFFFu) ||
+                words[i].comp_len != lens[i] ||
+                words[i].used_far != fars[i]) {
+                changed = 1;
+            }
+            words[i].list_seg = (uint8_t)win;
+            words[i].list_off = (uint16_t)(cursor & 0xFFFFu);
+            words[i].comp_len = lens[i];
+            words[i].used_far = fars[i];
+            if (cursor + lens[i] < cursor) return -1;
+            cursor += lens[i];
+        }
+        if (list_len) *list_len = cursor;
+        if (!changed) return 0;
+    }
+    return -1;
 }
 
 int forth_fbc_save(const ForthVM *vm, const ForthVMMark *since,
@@ -881,6 +997,12 @@ int forth_fbc_save(const ForthVM *vm, const ForthVMMark *since,
         w->tail = 0;
         w->raw_len = 0;
         w->body = NULL;
+        w->token = 0xFFFF;
+        w->name_atom = -1;
+        w->list_seg = 0;
+        w->used_far = 0;
+        w->list_off = 0;
+        w->comp_len = 0;
         if (wlen > 0 && wlen <= 31) {
             rt_memcpy_scalar(w->name, &vm->arena[p], wlen);
             w->name[wlen] = '\0';
@@ -933,11 +1055,15 @@ int forth_fbc_save(const ForthVM *vm, const ForthVMMark *since,
                 tok = (uint16_t)(((uint16_t)(b0 - FORTH_TOK_PFX_USER0) << 8) | b1);
             }
         }
+        words[i].token = tok;
         if (emitted == 0) {
             if (words[i].header < floor) return -1;
+            if (tok == 0xFFFF) return -1;
             lead = (uint32_t)(words[i].header - floor);
             user_base = tok;
-        } else if (user_base == 0xFFFF || tok != (uint16_t)(user_base + seq)) {
+        } else if (user_base == 0xFFFF ||
+                   (uint32_t)user_base + (uint32_t)seq > 0xFFFFu ||
+                   tok != (uint16_t)((uint32_t)user_base + (uint32_t)seq)) {
             return -1;
         }
         seq++;
@@ -967,82 +1093,124 @@ int forth_fbc_save(const ForthVM *vm, const ForthVMMark *since,
         words[i].raw_len = (uint16_t)blen;
         words[i].body = &vm->arena[words[i].pfa];
         words[i].tail = (uint32_t)(end - words[i].pfa - (forth_cell_t)blen);
+        if (words[i].tail > 65535u) return -1;
     }
 
     fbc_pool_reset();
+    for (i = 0; i < n; i++) {
+        int ai;
+        if (!words[i].is_user || words[i].namelen == 0) continue;
+        ai = fbc_atom_intern(1, words[i].name, words[i].namelen);
+        if (ai < 0) return -1;
+        words[i].name_atom = ai;
+    }
     for (i = 0; i < n; i++) {
         if (!words[i].is_user || !words[i].body) continue;
         fbc_scan_body(vm, words[i].body, words[i].raw_len, user_base, (uint16_t)emitted);
     }
     fbc_commit_lits();
-
-    if (cap < FORTH_FBC_HDR) return -1;
-    dst[0] = 'F';
-    dst[1] = 'B';
-    dst[2] = 'C';
-    dst[3] = '1';
-    dst[4] = FORTH_FBC_VERSION;
-    dst[5] = (uint8_t)FORTH_CELL_SIZE;
-    fbc_put_u16(dst + 6, (uint16_t)emitted);
-    fbc_put_u16(dst + 8, entry_index < 0 ? 0xFFFF : (uint16_t)entry_index);
-    fbc_put_u16(dst + 10, (uint16_t)boot_len);
-    fbc_put_u32(dst + 12, lead);
-    fbc_put_u16(dst + 16, user_base);
-    fbc_put_u16(dst + 18, s_natoms);
-    fbc_put_u16(dst + 20, s_nimports);
-    o = FORTH_FBC_HDR;
-    for (i = 0; i < (int)s_natoms; i++) {
-        if (o + 2u + s_atom_len[i] > cap) return -1;
-        dst[o++] = s_atom_tag[i];
-        dst[o++] = s_atom_len[i];
-        rt_memcpy_scalar(dst + o, s_atom_bytes + s_atom_off[i], s_atom_len[i]);
-        o += s_atom_len[i];
+    {
+        uint32_t list_len = 0;
+        uint32_t head_len;
+        uint32_t data_len;
+        uint32_t code_len;
+        uint32_t sec_off[4];
+        uint32_t sec_len[4];
+        uint32_t file_len;
+        int sec;
+        if (fbc_place(words, n, &list_len) != 0) return -1;
+        /* Exports, then the import records, still in .head and before .list. */
+        head_len = (uint32_t)emitted * FORTH_FBC_HEAD_REC + (uint32_t)s_nimports * 6u;
+        data_len = (uint32_t)s_atom_used;
+        code_len = (uint32_t)boot_len;
+        sec_off[0] = FORTH_FBC_HDR + FORTH_FBC_DIR;
+        sec_len[0] = head_len;
+        sec_off[1] = sec_off[0] + sec_len[0];
+        sec_len[1] = list_len;
+        sec_off[2] = sec_off[1] + sec_len[1];
+        sec_len[2] = data_len;
+        sec_off[3] = sec_off[2] + sec_len[2];
+        sec_len[3] = code_len;
+        file_len = sec_off[3] + sec_len[3];
+        if (file_len < sec_off[3] || file_len > cap) return -1;
+        if (cap < FORTH_FBC_HDR + FORTH_FBC_DIR) return -1;
+        dst[0] = 'F';
+        dst[1] = 'B';
+        dst[2] = 'C';
+        dst[3] = '1';
+        dst[4] = FORTH_FBC_VERSION;
+        dst[5] = (uint8_t)FORTH_CELL_SIZE;
+        fbc_put_u16(dst + 6, (uint16_t)emitted);
+        fbc_put_u16(dst + 8, entry_index < 0 ? 0xFFFF : (uint16_t)entry_index);
+        fbc_put_u16(dst + 10, (uint16_t)boot_len);
+        fbc_put_u32(dst + 12, lead);
+        fbc_put_u16(dst + 16, user_base);
+        fbc_put_u16(dst + 18, s_natoms);
+        fbc_put_u16(dst + 20, s_nimports);
+        for (sec = 0; sec < 4; sec++) {
+            fbc_put_u32(dst + FORTH_FBC_HDR + sec * 8, sec_off[sec]);
+            fbc_put_u32(dst + FORTH_FBC_HDR + sec * 8 + 4, sec_len[sec]);
+        }
+        o = sec_off[FORTH_FBC_SEC_HEAD];
+        for (i = 0; i < n; i++) {
+            if (!words[i].is_user || !words[i].body) continue;
+            if (words[i].name_atom < 0 || words[i].name_atom > 65534) return -1;
+            if (words[i].tail > 65535u) return -1;
+            if (o + FORTH_FBC_HEAD_REC > cap) return -1;
+            fbc_put_u16(dst + o, (uint16_t)words[i].name_atom);
+            dst[o + 2] = words[i].list_seg;
+            fbc_put_u16(dst + o + 3, words[i].list_off);
+            fbc_put_u16(dst + o + 5, words[i].comp_len);
+            fbc_put_u16(dst + o + 7, words[i].raw_len);
+            fbc_put_u16(dst + o + 9, (uint16_t)words[i].tail);
+            o += FORTH_FBC_HEAD_REC;
+        }
+        for (i = 0; i < (int)s_nimports; i++) {
+            if (o + 6 > sec_off[FORTH_FBC_SEC_HEAD] + head_len) return -1;
+            fbc_put_u16(dst + o, s_imp_tok[i]);
+            o += 2;
+            fbc_put_u16(dst + o, s_imp_mod[i]);
+            o += 2;
+            fbc_put_u16(dst + o, s_imp_name[i]);
+            o += 2;
+        }
+        if (list_len > 0) rt_memset_scalar(dst + sec_off[FORTH_FBC_SEC_LIST], 0, list_len);
+        for (i = 0; i < n; i++) {
+            const uint8_t *srcb;
+            uint16_t ncopy;
+            size_t dest;
+            if (!words[i].is_user || !words[i].body) continue;
+            if (words[i].raw_len > sizeof s_fbc_scratch) {
+                srcb = words[i].body;
+                ncopy = words[i].raw_len;
+            } else {
+                int used = 0;
+                uint16_t nenc = 0;
+                if (fbc_encode_body(words, n, i, &used, &nenc) != 0) return -1;
+                if (used || nenc < words[i].raw_len) {
+                    srcb = s_fbc_scratch;
+                    ncopy = nenc;
+                } else {
+                    srcb = words[i].body;
+                    ncopy = words[i].raw_len;
+                }
+            }
+            if (ncopy != words[i].comp_len || ncopy == 0) return -1;
+            dest = (size_t)sec_off[FORTH_FBC_SEC_LIST] +
+                   ((size_t)words[i].list_seg << 16) + words[i].list_off;
+            if (dest + ncopy > sec_off[FORTH_FBC_SEC_LIST] + list_len) return -1;
+            rt_memcpy_scalar(dst + dest, srcb, ncopy);
+        }
+        o = sec_off[FORTH_FBC_SEC_DATA];
+        if (s_atom_used > 0) {
+            rt_memcpy_scalar(dst + o, s_atom_bytes, s_atom_used);
+            o += s_atom_used;
+        }
+        if (boot_len > 0) rt_memcpy_scalar(dst + sec_off[FORTH_FBC_SEC_CODE], boot, boot_len);
+        if (out_len) *out_len = file_len;
     }
-    for (i = 0; i < (int)s_nimports; i++) {
-        if (o + 6 > cap) return -1;
-        fbc_put_u16(dst + o, s_imp_tok[i]);
-        o += 2;
-        fbc_put_u16(dst + o, s_imp_mod[i]);
-        o += 2;
-        fbc_put_u16(dst + o, s_imp_name[i]);
-        o += 2;
-    }
-    for (i = 0; i < n; i++) {
-        uint16_t comp;
-        const uint8_t *srcb;
-        if (!words[i].is_user || !words[i].body) continue;
-        comp = fbc_compress_body(words[i].body, words[i].raw_len);
-        if (comp == 0) return -1;
-        srcb = words[i].body;
-        if (comp < words[i].raw_len) srcb = s_fbc_scratch;
-        else comp = words[i].raw_len;
-        if (o + 1u + words[i].namelen + 4u + comp + 4u > cap) return -1;
-        dst[o++] = words[i].namelen;
-        rt_memcpy_scalar(dst + o, words[i].name, words[i].namelen);
-        o += words[i].namelen;
-        fbc_put_u16(dst + o, comp);
-        o += 2;
-        fbc_put_u16(dst + o, words[i].raw_len);
-        o += 2;
-        rt_memcpy_scalar(dst + o, srcb, comp);
-        o += comp;
-        fbc_put_u32(dst + o, words[i].tail);
-        o += 4;
-    }
-    if (boot_len > 0) {
-        if (o + boot_len > cap) return -1;
-        rt_memcpy_scalar(dst + o, boot, boot_len);
-        o += boot_len;
-    }
-    if (out_len) *out_len = o;
     return 0;
 }
-
-typedef struct {
-    uint8_t tag;
-    uint8_t len;
-    const uint8_t *bytes;
-} FbcAtom;
 
 typedef struct {
     uint16_t token;
@@ -1050,10 +1218,23 @@ typedef struct {
     uint16_t name_atom;
 } FbcImport;
 
+/* One .head export. The name lives in the atom table. token is user_base
+ * plus the word index. tail is the zero-filled gap after the raw body. */
+typedef struct {
+    uint16_t name_atom;
+    uint16_t token;
+    uint8_t list_seg;
+    uint16_t list_off;
+    uint16_t comp_len;
+    uint16_t raw_len;
+    uint32_t tail;
+} FbcHead;
+
 typedef struct {
     const uint8_t *src;
     size_t len;
     size_t o;
+    uint8_t version;
     uint16_t nwords;
     uint16_t entry_index;
     uint16_t boot_len;
@@ -1062,20 +1243,91 @@ typedef struct {
     uint16_t natoms;
     uint16_t nimports;
     uint16_t index;
-    FbcAtom atoms[FBC_ATOM_VIEW];
+    size_t atom_at;
+    size_t atom_end;
+    uint32_t sec_off[FORTH_FBC_SEC_N];
+    uint32_t sec_len[FORTH_FBC_SEC_N];
+    FbcHead heads[FORTH_FBC_MAX_WORDS];
     FbcImport imports[FBC_IMPORT_VIEW];
 } FbcCur;
 
-static int fbc_open(FbcCur *c, const uint8_t *src, size_t len) {
-    uint16_t i;
+/* Scan the packed atom table. The cursor does not keep 65535 atom slots. */
+static int fbc_cur_atom(const FbcCur *c, unsigned index, uint8_t *tag, uint8_t *alen,
+                        const uint8_t **bytes) {
     size_t o;
-    if (!c || !src || len < 8) return -1;
+    unsigned i = 0;
+    if (!c || !c->src || c->atom_at > c->atom_end) return -1;
+    o = c->atom_at;
+    while (o + 2 <= c->atom_end) {
+        uint8_t t = c->src[o];
+        uint8_t n = c->src[o + 1];
+        size_t rec = o + 2u + (size_t)n;
+        if ((t != 1 && t != 2) || n == 0 || rec > c->atom_end) return -1;
+        if (i == index) {
+            if (tag) *tag = t;
+            if (alen) *alen = n;
+            if (bytes) *bytes = c->src + o + 2;
+            return 0;
+        }
+        o = rec;
+        i++;
+        if (i > 65535u) return -1;
+    }
+    return -1;
+}
+
+static int fbc_walk_atoms(FbcCur *c, size_t o, size_t end, size_t *out_o) {
+    uint16_t i;
+    size_t start = o;
+    if (!c || o > end || end > c->len) return -1;
+    for (i = 0; i < c->natoms; i++) {
+        uint8_t tag;
+        uint8_t alen;
+        if (o + 2 > end) return -1;
+        tag = c->src[o];
+        alen = c->src[o + 1];
+        if ((tag != 1 && tag != 2) || alen == 0 || o + 2u + (size_t)alen > end) return -1;
+        o += 2u + (size_t)alen;
+    }
+    if (o - start > FORTH_FBC_ATOM_SPACE) return -1;
+    c->atom_at = start;
+    c->atom_end = o;
+    if (out_o) *out_o = o;
+    return 0;
+}
+
+static int fbc_read_imports(FbcCur *c, size_t o, size_t end) {
+    uint16_t i;
+    if (!c || c->nimports > FBC_IMPORT_VIEW) return -1;
+    for (i = 0; i < c->nimports; i++) {
+        uint16_t ma;
+        uint16_t na;
+        uint8_t tag;
+        if (o + 6 > end) return -1;
+        c->imports[i].token = fbc_get_u16(c->src + o);
+        o += 2;
+        ma = fbc_get_u16(c->src + o);
+        o += 2;
+        na = fbc_get_u16(c->src + o);
+        o += 2;
+        if (ma >= c->natoms || na >= c->natoms) return -1;
+        if (fbc_cur_atom(c, ma, &tag, NULL, NULL) != 0 || tag != 1) return -1;
+        if (fbc_cur_atom(c, na, &tag, NULL, NULL) != 0 || tag != 1) return -1;
+        c->imports[i].mod_atom = ma;
+        c->imports[i].name_atom = na;
+    }
+    c->o = o;
+    return 0;
+}
+
+static int fbc_read_hdr(FbcCur *c, const uint8_t *src, size_t len) {
+    unsigned s;
+    if (!c || !src || len < FORTH_FBC_HDR) return -1;
     if (src[0] != 'F' || src[1] != 'B' || src[2] != 'C' || src[3] != '1') return -1;
-    if (src[4] != FORTH_FBC_VERSION) return -1;
-    if (len < FORTH_FBC_HDR) return -1;
     if (src[5] != (uint8_t)FORTH_CELL_SIZE) return -1;
     c->src = src;
     c->len = len;
+    c->version = src[4];
     c->nwords = fbc_get_u16(src + 6);
     c->entry_index = fbc_get_u16(src + 8);
     c->boot_len = fbc_get_u16(src + 10);
@@ -1084,37 +1336,107 @@ static int fbc_open(FbcCur *c, const uint8_t *src, size_t len) {
     c->natoms = fbc_get_u16(src + 18);
     c->nimports = fbc_get_u16(src + 20);
     c->index = 0;
+    c->o = FORTH_FBC_HDR;
+    c->atom_at = 0;
+    c->atom_end = 0;
+    for (s = 0; s < FORTH_FBC_SEC_N; s++) {
+        c->sec_off[s] = 0;
+        c->sec_len[s] = 0;
+    }
     if (c->nwords > FORTH_FBC_MAX_WORDS) return -1;
-    if (c->natoms > FBC_ATOM_VIEW || c->nimports > FBC_IMPORT_VIEW) return -1;
-    o = FORTH_FBC_HDR;
-    for (i = 0; i < c->natoms; i++) {
+    if (c->nimports > FBC_IMPORT_VIEW) return -1;
+    return 0;
+}
+
+static int fbc_open_image(FbcCur *c) {
+    uint32_t cursor;
+    uint16_t s;
+    uint16_t i;
+    size_t o;
+    size_t data_end;
+    if (!c || c->len < FORTH_FBC_HDR + FORTH_FBC_DIR) return -1;
+    cursor = FORTH_FBC_HDR + FORTH_FBC_DIR;
+    for (s = 0; s < FORTH_FBC_SEC_N; s++) {
+        size_t d = FORTH_FBC_HDR + (size_t)s * 8u;
+        c->sec_off[s] = fbc_get_u32(c->src + d);
+        c->sec_len[s] = fbc_get_u32(c->src + d + 4);
+        if (c->sec_off[s] != cursor) return -1;
+        if (c->sec_len[s] > c->len || c->sec_off[s] > c->len - c->sec_len[s]) return -1;
+        cursor += c->sec_len[s];
+    }
+    if ((size_t)cursor != c->len) return -1;
+    if (c->sec_len[FORTH_FBC_SEC_CODE] != c->boot_len) return -1;
+    if (c->sec_len[FORTH_FBC_SEC_HEAD] !=
+        (uint32_t)c->nwords * FORTH_FBC_HEAD_REC + (uint32_t)c->nimports * 6u) return -1;
+    o = c->sec_off[FORTH_FBC_SEC_DATA];
+    data_end = o + c->sec_len[FORTH_FBC_SEC_DATA];
+    if (fbc_walk_atoms(c, o, data_end, &o) != 0) return -1;
+    if (o != data_end) return -1;
+    if (c->nwords > 0) {
+        uint32_t last = (uint32_t)c->user_base + (uint32_t)c->nwords - 1u;
+        if (c->user_base == 0xFFFF || last > 0xFFFFu) return -1;
+    }
+    o = (size_t)c->sec_off[FORTH_FBC_SEC_HEAD] + (size_t)c->nwords * FORTH_FBC_HEAD_REC;
+    if (fbc_read_imports(c, o, (size_t)c->sec_off[FORTH_FBC_SEC_HEAD] +
+                         c->sec_len[FORTH_FBC_SEC_HEAD]) != 0) return -1;
+    if (c->o != (size_t)c->sec_off[FORTH_FBC_SEC_HEAD] + c->sec_len[FORTH_FBC_SEC_HEAD]) return -1;
+    for (i = 0; i < c->nwords; i++) {
+        size_t p = c->sec_off[FORTH_FBC_SEC_HEAD] + (size_t)i * FORTH_FBC_HEAD_REC;
         uint8_t tag;
-        uint8_t alen;
-        if (o + 2 > len) return -1;
-        tag = src[o++];
-        alen = src[o++];
-        if ((tag != 1 && tag != 2) || alen == 0 || o + alen > len) return -1;
-        c->atoms[i].tag = tag;
-        c->atoms[i].len = alen;
-        c->atoms[i].bytes = src + o;
-        o += alen;
+        uint32_t rel;
+        FbcHead *h = &c->heads[i];
+        h->name_atom = fbc_get_u16(c->src + p);
+        h->list_seg = c->src[p + 2];
+        h->list_off = fbc_get_u16(c->src + p + 3);
+        h->comp_len = fbc_get_u16(c->src + p + 5);
+        h->raw_len = fbc_get_u16(c->src + p + 7);
+        h->tail = fbc_get_u16(c->src + p + 9);
+        h->token = (uint16_t)(c->user_base + i);
+        if (h->name_atom >= c->natoms) return -1;
+        if (fbc_cur_atom(c, h->name_atom, &tag, NULL, NULL) != 0 || tag != 1) return -1;
+        if (h->comp_len == 0 || h->raw_len == 0) return -1;
+        rel = ((uint32_t)h->list_seg << 16) + (uint32_t)h->list_off;
+        if ((uint32_t)h->comp_len > c->sec_len[FORTH_FBC_SEC_LIST] ||
+            rel > c->sec_len[FORTH_FBC_SEC_LIST] - (uint32_t)h->comp_len) return -1;
     }
-    for (i = 0; i < c->nimports; i++) {
-        uint16_t ma;
-        uint16_t na;
-        if (o + 6 > len) return -1;
-        c->imports[i].token = fbc_get_u16(src + o);
-        o += 2;
-        ma = fbc_get_u16(src + o);
-        o += 2;
-        na = fbc_get_u16(src + o);
-        o += 2;
-        if (ma >= c->natoms || na >= c->natoms) return -1;
-        if (c->atoms[ma].tag != 1 || c->atoms[na].tag != 1) return -1;
-        c->imports[i].mod_atom = ma;
-        c->imports[i].name_atom = na;
+    c->o = c->sec_off[FORTH_FBC_SEC_CODE];
+    return 0;
+}
+
+static int fbc_open(FbcCur *c, const uint8_t *src, size_t len) {
+    if (fbc_read_hdr(c, src, len) != 0) return -1;
+    if (c->version != FORTH_FBC_VERSION) return -1;
+    return fbc_open_image(c);
+}
+
+/* Names come from a tag-1 atom. The body sits in .list. */
+static int fbc_next_word(FbcCur *c, char *name, size_t name_cap,
+                     const uint8_t **body, uint16_t *comp_len, uint16_t *raw_len,
+                     uint32_t *tail) {
+    const FbcHead *h;
+    uint8_t tag;
+    uint8_t alen;
+    const uint8_t *bytes;
+    uint32_t rel;
+    size_t body_at;
+    if (!c || c->index >= c->nwords) return -1;
+    h = &c->heads[c->index];
+    if (fbc_cur_atom(c, h->name_atom, &tag, &alen, &bytes) != 0 || tag != 1) return -1;
+    if (alen < 1 || alen > 31) return -1;
+    if (name && name_cap > 0) {
+        size_t copy = alen;
+        if (copy >= name_cap) copy = name_cap - 1;
+        rt_memcpy_scalar(name, bytes, copy);
+        name[copy] = '\0';
     }
-    c->o = o;
+    rel = ((uint32_t)h->list_seg << 16) + (uint32_t)h->list_off;
+    body_at = (size_t)c->sec_off[FORTH_FBC_SEC_LIST] + (size_t)rel;
+    if (body_at + h->comp_len > c->len) return -1;
+    if (body) *body = c->src + body_at;
+    if (comp_len) *comp_len = h->comp_len;
+    if (raw_len) *raw_len = h->raw_len;
+    if (tail) *tail = h->tail;
+    c->index++;
     return 0;
 }
 
@@ -1123,34 +1445,38 @@ static int fbc_open(FbcCur *c, const uint8_t *src, size_t len) {
 static int fbc_next(FbcCur *c, char *name, size_t name_cap,
                     const uint8_t **body, uint16_t *comp_len, uint16_t *raw_len,
                     uint32_t *tail) {
-    uint8_t namelen;
-    uint16_t comp;
-    uint16_t raw;
-    if (!c || c->index >= c->nwords) return -1;
-    if (c->o >= c->len) return -1;
-    namelen = c->src[c->o++];
-    if (namelen < 1 || namelen > 31) return -1;
-    if (c->o + namelen + 4 > c->len) return -1;
-    if (name && name_cap > 0) {
-        size_t copy = namelen;
-        if (copy >= name_cap) copy = name_cap - 1;
-        rt_memcpy_scalar(name, c->src + c->o, copy);
-        name[copy] = '\0';
-    }
-    c->o += namelen;
-    comp = fbc_get_u16(c->src + c->o);
-    c->o += 2;
-    raw = fbc_get_u16(c->src + c->o);
-    c->o += 2;
-    if (comp == 0 || raw == 0 || c->o + comp + 4 > c->len) return -1;
-    if (body) *body = c->src + c->o;
-    if (comp_len) *comp_len = comp;
-    if (raw_len) *raw_len = raw;
-    c->o += comp;
-    if (tail) *tail = fbc_get_u32(c->src + c->o);
-    c->o += 4;
-    c->index++;
+    if (!c || c->version != FORTH_FBC_VERSION) return -1;
+    return fbc_next_word(c, name, name_cap, body, comp_len, raw_len, tail);
+}
+
+static int fbc_expand_atom(const FbcCur *c, unsigned ai, uint8_t *dst, size_t cap, size_t *o) {
+    uint8_t tag;
+    uint8_t alen;
+    const uint8_t *bytes;
+    if (!c || !dst || !o || ai >= c->natoms) return -1;
+    if (fbc_cur_atom(c, ai, &tag, &alen, &bytes) != 0) return -1;
+    if (tag != 2 || alen == 0 || *o + alen > cap) return -1;
+    rt_memcpy_scalar(dst + *o, bytes, alen);
+    *o += alen;
     return 0;
+}
+
+/* FAR in a body is a LIST call. The replacement is the callee's 2-byte token. */
+static int fbc_far_token(const FbcCur *c, uint8_t segb, uint16_t off, uint16_t *tok) {
+    uint8_t sec;
+    uint8_t win;
+    uint16_t i;
+    if (!c || c->version != FORTH_FBC_VERSION) return -1;
+    sec = (uint8_t)(segb & 3u);
+    win = (uint8_t)(segb >> 2);
+    if (sec != FORTH_FBC_SEC_LIST) return -1;
+    for (i = 0; i < c->nwords; i++) {
+        if (c->heads[i].list_seg == win && c->heads[i].list_off == off) {
+            if (tok) *tok = c->heads[i].token;
+            return 0;
+        }
+    }
+    return -1;
 }
 
 static int fbc_expand(const FbcCur *c, const uint8_t *comp, uint16_t comp_len,
@@ -1159,17 +1485,38 @@ static int fbc_expand(const FbcCur *c, const uint8_t *comp, uint16_t comp_len,
     size_t o = 0;
     if (!c || !comp || !dst || !out_n) return -1;
     while (i < comp_len) {
-        if (comp[i] == FORTH_TOK_PFX_VENDOR && i + 3 <= comp_len &&
-            comp[i + 1] == FORTH_VEND_LATOM) {
-            uint8_t ai = comp[i + 2];
-            uint8_t alen;
-            if (ai >= c->natoms || c->atoms[ai].tag != 2) return -1;
-            alen = c->atoms[ai].len;
-            if (alen == 0 || o + alen > cap) return -1;
-            rt_memcpy_scalar(dst + o, c->atoms[ai].bytes, alen);
-            o += alen;
-            i += 3;
-        } else {
+        if (comp[i] == FORTH_TOK_PFX_VENDOR && i + 2 <= comp_len) {
+            uint8_t sub = comp[i + 1];
+            if (sub == FORTH_VEND_LATOM) {
+                if (i + 3 > comp_len) return -1;
+                if (fbc_expand_atom(c, comp[i + 2], dst, cap, &o) != 0) return -1;
+                i += 3;
+                continue;
+            }
+            if (sub == FORTH_VEND_ATOM16) {
+                unsigned ai;
+                if (i + 4 > comp_len) return -1;
+                ai = ((unsigned)comp[i + 2] << 8) | (unsigned)comp[i + 3];
+                if (fbc_expand_atom(c, ai, dst, cap, &o) != 0) return -1;
+                i += 4;
+                continue;
+            }
+            if (sub == FORTH_VEND_FAR) {
+                uint16_t off;
+                uint16_t tok;
+                uint8_t b0;
+                if (i + 5 > comp_len) return -1;
+                off = (uint16_t)(((uint16_t)comp[i + 3] << 8) | comp[i + 4]);
+                if (fbc_far_token(c, comp[i + 2], off, &tok) != 0) return -1;
+                b0 = (uint8_t)(FORTH_TOK_PFX_USER0 + (tok >> 8));
+                if (b0 > FORTH_TOK_PFX_USER7 || o + 2 > cap) return -1;
+                dst[o++] = b0;
+                dst[o++] = (uint8_t)(tok & 0xFF);
+                i += 5;
+                continue;
+            }
+        }
+        {
             int is_exit = 0;
             size_t n = forth_fcode_step(comp, comp_len, i, &is_exit);
             size_t k;
@@ -1186,12 +1533,33 @@ static int fbc_expand(const FbcCur *c, const uint8_t *comp, uint16_t comp_len,
     return 0;
 }
 
+/* Equal lengths still expand when a far or an atom opcode is present.
+ * Those opcodes can cancel, so the stored bytes are not the raw body. */
+static int fbc_body_has_ref(const uint8_t *comp, uint16_t comp_len) {
+    size_t i = 0;
+    if (!comp) return 1;
+    while (i < comp_len) {
+        int is_exit = 0;
+        size_t n;
+        if (comp[i] == FORTH_TOK_PFX_VENDOR && i + 1 < comp_len) {
+            uint8_t sub = comp[i + 1];
+            if (sub == FORTH_VEND_LATOM || sub == FORTH_VEND_ATOM16 ||
+                sub == FORTH_VEND_FAR) return 1;
+        }
+        n = forth_fcode_step(comp, comp_len, i, &is_exit);
+        if (n == 0 || n <= i) return 1;
+        i = n;
+        (void)is_exit;
+    }
+    return 0;
+}
+
 static int fbc_materialize(const FbcCur *c, const uint8_t *comp, uint16_t comp_len,
                            uint16_t raw_len, const uint8_t **out, uint16_t *out_len) {
     size_t n = 0;
     if (!out || !out_len) return -1;
     if (!comp || comp_len == 0 || raw_len == 0) return -1;
-    if (comp_len == raw_len) {
+    if (comp_len == raw_len && !fbc_body_has_ref(comp, comp_len)) {
         *out = comp;
         *out_len = raw_len;
         return 0;
@@ -1204,9 +1572,10 @@ static int fbc_materialize(const FbcCur *c, const uint8_t *comp, uint16_t comp_l
 }
 
 static int fbc_finish(FbcCur *c, const uint8_t **boot) {
-    if (!c || c->index != c->nwords) return -1;
-    if (c->o + c->boot_len != c->len) return -1;
-    if (boot) *boot = (c->boot_len > 0) ? c->src + c->o : NULL;
+    if (!c || c->version != FORTH_FBC_VERSION || c->index != c->nwords) return -1;
+    if (c->sec_off[FORTH_FBC_SEC_CODE] + c->sec_len[FORTH_FBC_SEC_CODE] != c->len) return -1;
+    if (c->sec_len[FORTH_FBC_SEC_CODE] != c->boot_len) return -1;
+    if (boot) *boot = (c->boot_len > 0) ? c->src + c->sec_off[FORTH_FBC_SEC_CODE] : NULL;
     return 0;
 }
 
@@ -1864,7 +2233,6 @@ static void clu_forth_wnd_size(ForthVM *vm, forth_cell_t wnd_val, forth_cell_t *
 static char s_forth_text[65536];
 static uint8_t s_forth_image[65536];
 static char s_forth_boot[4096];
-static char s_forth_list[8192];
 
 #define FORTH_BATCH_MAX  64
 #define FORTH_BATCH_NAME 96
@@ -2465,23 +2833,6 @@ static int fbc_entry_name(const uint8_t *src, size_t len, char *dst, size_t cap)
     return fbc_finish(&cur, NULL);
 }
 
-static void forth_say_lines(const char *text, COLOR col) {
-    char line[192];
-    size_t n;
-    if (!text) return;
-    while (*text) {
-        const char *nl = strchr(text, '\n');
-        n = nl ? (size_t)(nl - text) : strlen(text);
-        if (n >= sizeof(line)) n = sizeof(line) - 1;
-        memcpy(line, text, n);
-        line[n] = '\0';
-        if (n > 0 && line[n - 1] == '\r') line[n - 1] = '\0';
-        if (line[0] != '\0') forth_say(line, col);
-        if (!nl) break;
-        text = nl + 1;
-    }
-}
-
 static int clu_forth_run_fbc(ForthVM *vm, const char *path) {
     size_t n = 0;
     char entry[32];
@@ -2554,47 +2905,24 @@ static int forth_open_image(const char *path, size_t *out_n) {
 
 static void clu_forth_dis_file(const char *path) {
     FbcCur cur;
-    static ForthAtom atoms[FBC_ATOM_VIEW];
     size_t n = 0;
-    char head[160];
-    uint16_t ai;
+    size_t at = 0;
     if (forth_open_image(path, &n) != 0) return;
     if (fbc_open(&cur, s_forth_image, n) != 0) {
         forth_say("forthdis: bad FBC image", COLOR_RED);
         return;
     }
-    rt_snprintf(head, sizeof head, "atoms %u", (unsigned)cur.natoms);
-    forth_say(head, COLOR_CYAN);
-    for (ai = 0; ai < cur.natoms; ai++) {
-        char text[128];
-        atoms[ai].tag = cur.atoms[ai].tag;
-        atoms[ai].len = cur.atoms[ai].len;
-        atoms[ai].bytes = cur.atoms[ai].bytes;
-        if (forth_atom_format(&atoms[ai], text, sizeof text) != 0) {
-            forth_say("forthdis: atom does not fit", COLOR_YELLOW);
-            continue;
-        }
-        rt_snprintf(head, sizeof head, "  %u  %s", (unsigned)ai, text);
-        forth_say(head, COLOR_LTGRAY);
-    }
-    while (cur.index < cur.nwords) {
-        char name[32];
-        const uint8_t *body = NULL;
-        uint16_t comp = 0;
-        if (fbc_next(&cur, name, sizeof(name), &body, &comp, NULL, NULL) != 0) {
+    while (at < n) {
+        char line[192];
+        size_t step = 0;
+        if (forth_disassemble_at(s_forth_image, n, at, line, sizeof line, &step) != 0 ||
+            step == 0 || step > n - at) {
             forth_say("forthdis: truncated image", COLOR_RED);
             return;
         }
-        snprintf(head, sizeof(head), "%s", name);
-        forth_say(head, COLOR_CYAN);
-        if (forth_disassemble_atoms(body, comp, atoms, cur.natoms,
-                                    s_forth_list, sizeof(s_forth_list)) != 0) {
-            forth_say("forthdis: listing does not fit", COLOR_YELLOW);
-        } else {
-            forth_say_lines(s_forth_list, COLOR_LTGRAY);
-        }
+        forth_say(line, COLOR_LTGRAY);
+        at += step;
     }
-    if (fbc_finish(&cur, NULL) != 0) forth_say("forthdis: truncated image", COLOR_RED);
 }
 
 #define FBC_VDEPTH   6
@@ -2658,10 +2986,14 @@ static int fbc_memo_find(const char *path, const char *name) {
 }
 
 static int fbc_atom_copy(const FbcCur *c, uint16_t ai, char *dst, size_t cap) {
-    if (!c || !dst || cap == 0 || ai >= c->natoms || c->atoms[ai].tag != 1) return -1;
-    if ((size_t)c->atoms[ai].len + 1 > cap || c->atoms[ai].len == 0) return -1;
-    rt_memcpy_scalar(dst, c->atoms[ai].bytes, c->atoms[ai].len);
-    dst[c->atoms[ai].len] = '\0';
+    uint8_t tag;
+    uint8_t alen;
+    const uint8_t *bytes;
+    if (!c || !dst || cap == 0 || ai >= c->natoms) return -1;
+    if (fbc_cur_atom(c, ai, &tag, &alen, &bytes) != 0 || tag != 1) return -1;
+    if ((size_t)alen + 1 > cap || alen == 0) return -1;
+    rt_memcpy_scalar(dst, bytes, alen);
+    dst[alen] = '\0';
     return 0;
 }
 

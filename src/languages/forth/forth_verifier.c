@@ -137,6 +137,7 @@ static int simple_effect(uint8_t op, int *dd, int *rd) {
     case FORTH_TOK_CONST_M1: case FORTH_TOK_CONST_0: case FORTH_TOK_CONST_1:
     case FORTH_TOK_CONST_2: case FORTH_TOK_CONST_3: case FORTH_TOK_CONST_BL:
     case FORTH_TOK_I: case FORTH_TOK_J: case FORTH_TOK_BLIT:
+    case FORTH_TOK_LIT8: case FORTH_TOK_LIT16:
     case FORTH_TOK_DUP: case FORTH_TOK_OVER: case FORTH_TOK_TUCK:
     case FORTH_TOK_DEPTH: case FORTH_TOK_R_FETCH: case FORTH_TOK_HERE:
         *dd = 1;
@@ -193,8 +194,10 @@ static int vendor_effect(uint8_t sub, int *dd, int *rd) {
     *rd = 0;
     switch (sub) {
     case FORTH_VEND_LIT8:
+    case FORTH_VEND_LIT16:
     case FORTH_VEND_LIT64:
     case FORTH_VEND_LATOM:
+    case FORTH_VEND_ATOM16:
     case FORTH_VEND_KEY:
     case FORTH_VEND_KEY_Q:
     case FORTH_VEND_DISPLAY_Q:
