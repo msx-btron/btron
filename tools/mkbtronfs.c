@@ -9,6 +9,12 @@
  *   FILE  "name"   TAD   [payload_file_path|-]   [parent_container]
  *   FILE  "name"   MD|TXT|PNG|IMG|BIN  payload_file_path   [parent_container]
  *   FILE  "name"   LINK  [target_fid|-]          [parent_container]
+ *   MIRROR host/dir  [.suffix ...]
+ *
+ * MIRROR walks that host directory on every build and emits DIR and FILE
+ * lines whose volume path matches the host path.  A suffix limits which
+ * files are packed.  The parent of a file is the leaf drawer name, so two
+ * drawers must not share a basename.
  *
  * A token is either a bare word or a "quoted string" that may hold spaces; the quoted form is
  * what lets a file named `Dynamite Go! Go! - Demo (2021) (Rutubo Gameworks).ROM` be described at all.
@@ -30,6 +36,7 @@
 #include <errno.h>
 #include <time.h>       /* time_t for the stamp, and for SOURCE_DATE_EPOCH */
 #include <sys/stat.h>   /* stat(), for the newest-input-mtime rule below */
+#include <dirent.h>     /* MIRROR walks a host directory */
 
 /* We need the FS API; include indirectly via the public headers */
 #include <fs/block.h>
@@ -308,6 +315,190 @@ static int imprint_link(const char *link_name, int target_fid_num, const char *p
     return 0;
 }
 
+/* ── MIRROR: one host tree, the same drawers on the volume ─────────
+ *
+ * The callback still sees DIR and FILE, so the stamp and the make-dependency
+ * pass follow the files that were actually walked.  Names are sorted so two
+ * builds of the same tree write bodies in the same order. */
+
+typedef void (*manifest_cb)(const char *keyword, const char *name, const char *ftype,
+                            const char *payload, const char *parent, void *ctx);
+
+#define MIRROR_SUF_MAX  8
+#define MIRROR_SUF_LEN  16
+#define MIRROR_SEEN_MAX 128
+#define MIRROR_NAME_MAX 256
+
+static char s_mirror_seen[MIRROR_SEEN_MAX][160];
+static int  s_mirror_seen_n;
+
+static void mirror_reset(void)
+{
+    s_mirror_seen_n = 0;
+}
+
+/* 0 newly noted, 1 already emitted, -1 the table is full. */
+static int mirror_note(const char *rel)
+{
+    int i;
+    for (i = 0; i < s_mirror_seen_n; i++) {
+        if (strcmp(s_mirror_seen[i], rel) == 0) return 1;
+    }
+    if (s_mirror_seen_n >= MIRROR_SEEN_MAX) return -1;
+    snprintf(s_mirror_seen[s_mirror_seen_n], sizeof(s_mirror_seen[0]), "%s", rel);
+    s_mirror_seen_n++;
+    return 0;
+}
+
+static int mirror_emit_dirs(const char *rel, manifest_cb cb, void *ctx)
+{
+    char full[160];
+    char comp[80];
+    char parent[80];
+    const char *p = rel;
+    size_t n = 0;
+
+    parent[0] = '\0';
+    full[0] = '\0';
+    while (*p) {
+        size_t c = 0;
+        int noted;
+        while (*p == '/') p++;
+        if (*p == '\0') break;
+        while (*p && *p != '/' && c + 1 < sizeof(comp)) comp[c++] = *p++;
+        comp[c] = '\0';
+        if (comp[0] == '\0') continue;
+        if (n > 0 && n + 1 < sizeof(full)) full[n++] = '/';
+        if (n + c >= sizeof(full)) {
+            fprintf(stderr, "mkbtronfs: mirror path '%s' is too long\n", rel);
+            return -1;
+        }
+        memcpy(full + n, comp, c);
+        n += c;
+        full[n] = '\0';
+        noted = mirror_note(full);
+        if (noted < 0) {
+            fprintf(stderr, "mkbtronfs: more than %d mirror directories\n", MIRROR_SEEN_MAX);
+            return -1;
+        }
+        if (noted == 0) cb("DIR", comp, "", "", parent[0] ? parent : "-", ctx);
+        snprintf(parent, sizeof(parent), "%s", comp);
+    }
+    return 0;
+}
+
+static int mirror_suffix_ok(const char *name, char suffixes[][MIRROR_SUF_LEN], int nsuf)
+{
+    size_t n;
+    int i;
+    if (nsuf <= 0) return 1;
+    n = strlen(name);
+    for (i = 0; i < nsuf; i++) {
+        size_t m = strlen(suffixes[i]);
+        if (m > 0 && n >= m && strcmp(name + n - m, suffixes[i]) == 0) return 1;
+    }
+    return 0;
+}
+
+static const char *mirror_ftype(const char *name)
+{
+    size_t n = strlen(name);
+    if (n > 3 && strcmp(name + n - 3, ".md") == 0) return "MD";
+    if (n > 4 && strcmp(name + n - 4, ".txt") == 0) return "TXT";
+    if (n > 3 && strcmp(name + n - 3, ".ps") == 0) return "TXT";
+    if (n > 4 && strcmp(name + n - 4, ".png") == 0) return "PNG";
+    if (n > 4 && strcmp(name + n - 4, ".gif") == 0) return "BIN";
+    return "BIN";
+}
+
+typedef struct {
+    char name[MIRROR_NAME_MAX];
+} MirrorEnt;
+
+static int mirror_cmp(const void *a, const void *b)
+{
+    return strcmp(((const MirrorEnt *)a)->name, ((const MirrorEnt *)b)->name);
+}
+
+static int mirror_walk(const char *host, const char *rel,
+                       char suffixes[][MIRROR_SUF_LEN], int nsuf,
+                       manifest_cb cb, void *ctx)
+{
+    DIR *d;
+    struct dirent *de;
+    MirrorEnt *ents;
+    int n = 0;
+    int cap = 128;
+    int i;
+    char parent[80];
+    const char *slash;
+
+    if (mirror_emit_dirs(rel, cb, ctx) != 0) return -1;
+    slash = strrchr(rel, '/');
+    snprintf(parent, sizeof(parent), "%s", slash ? slash + 1 : rel);
+
+    d = opendir(host);
+    if (!d) {
+        fprintf(stderr, "mkbtronfs: cannot open mirror '%s': %s\n", host, strerror(errno));
+        return -1;
+    }
+    ents = (MirrorEnt *)calloc((size_t)cap, sizeof(*ents));
+    if (!ents) {
+        closedir(d);
+        return -1;
+    }
+    while ((de = readdir(d)) != NULL) {
+        MirrorEnt *grown;
+        if (de->d_name[0] == '\0' || de->d_name[0] == '.') continue;
+        if (n >= cap) {
+            if (cap >= 4096) {
+                fprintf(stderr, "mkbtronfs: mirror '%s' has more than %d entries\n", host, cap);
+                free(ents);
+                closedir(d);
+                return -1;
+            }
+            grown = (MirrorEnt *)realloc(ents, (size_t)cap * 2 * sizeof(*ents));
+            if (!grown) {
+                free(ents);
+                closedir(d);
+                return -1;
+            }
+            ents = grown;
+            cap *= 2;
+        }
+        snprintf(ents[n].name, sizeof(ents[n].name), "%s", de->d_name);
+        n++;
+    }
+    closedir(d);
+    qsort(ents, (size_t)n, sizeof(*ents), mirror_cmp);
+
+    for (i = 0; i < n; i++) {
+        char child_host[512];
+        char child_rel[256];
+        struct stat st;
+        snprintf(child_host, sizeof(child_host), "%s/%s", host, ents[i].name);
+        if (stat(child_host, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            snprintf(child_rel, sizeof(child_rel), "%s/%s", rel, ents[i].name);
+            if (mirror_walk(child_host, child_rel, suffixes, nsuf, cb, ctx) != 0) {
+                free(ents);
+                return -1;
+            }
+            continue;
+        }
+        if (!S_ISREG(st.st_mode)) continue;
+        if (!mirror_suffix_ok(ents[i].name, suffixes, nsuf)) continue;
+        if (strlen(ents[i].name) > 39) {
+            fprintf(stderr, "mkbtronfs: mirror name '%s' is longer than 39 bytes\n", ents[i].name);
+            free(ents);
+            return -1;
+        }
+        cb("FILE", ents[i].name, mirror_ftype(ents[i].name), child_host, parent, ctx);
+    }
+    free(ents);
+    return 0;
+}
+
 /* ── The one manifest reader ───────────────────────────────────────
  *
  * This file is read three times: once to build the volume, once to work out the stamp the volume
@@ -319,9 +510,8 @@ static int imprint_link(const char *link_name, int target_fid_num, const char *p
  *
  * `keyword` is DIR or FILE; a comment or a blank line calls nothing at all.  For DIR, `ftype`
  * and `payload` come back empty.  A truncated token is consumed to its end, so a long line
- * cannot shift the fields that follow it. */
-typedef void (*manifest_cb)(const char *keyword, const char *name, const char *ftype,
-                            const char *payload, const char *parent, void *ctx);
+ * cannot shift the fields that follow it.  MIRROR is expanded here, so every
+ * pass sees the walked DIR and FILE entries rather than the keyword. */
 
 static int read_manifest(const char *manifest_path, manifest_cb cb, void *ctx)
 {
@@ -334,6 +524,7 @@ static int read_manifest(const char *manifest_path, manifest_cb cb, void *ctx)
         return -1;
     }
 
+    mirror_reset();
     while (fgets(line, sizeof(line), mf)) {
         char *p = line;
         char kw[16] = {0}, name[80] = {0}, ftype[16] = {0};
@@ -350,6 +541,26 @@ static int read_manifest(const char *manifest_path, manifest_cb cb, void *ctx)
             next_token(&p, name, sizeof(name));
             next_token(&p, parent, sizeof(parent));
             if (name[0]) cb("DIR", name, "", "", parent, ctx);
+            continue;
+        }
+        if (strcmp(kw, "MIRROR") == 0) {
+            char host[256];
+            char suffixes[MIRROR_SUF_MAX][MIRROR_SUF_LEN];
+            int ns = 0;
+            host[0] = '\0';
+            if (!next_token(&p, host, sizeof(host)) || host[0] == '\0') {
+                fprintf(stderr, "mkbtronfs: MIRROR needs a host directory\n");
+                fclose(mf);
+                return -1;
+            }
+            while (ns < MIRROR_SUF_MAX && next_token(&p, suffixes[ns], sizeof(suffixes[ns]))) {
+                if (suffixes[ns][0] == '\0') break;
+                ns++;
+            }
+            if (mirror_walk(host, host, suffixes, ns, cb, ctx) != 0) {
+                fclose(mf);
+                return -1;
+            }
             continue;
         }
         if (strcmp(kw, "FILE") != 0) continue;

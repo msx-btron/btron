@@ -9,6 +9,11 @@
 #include <btron/core.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+/* Shell cwd for forthc --folder .  vol.c is not linked into this harness. */
+char g_cwd_path[128];
 
 void clu_cmd_forth(const char *args, ShellOutputFn out, void *ud);
 void clu_cmd_forthc(const char *args, ShellOutputFn out, void *ud);
@@ -547,6 +552,61 @@ int main(void) {
         }
         expect(at == n, "ackermann rows cover the file");
         expect(saw_word && saw_dup, "ackermann listing names the word and dup");
+    }
+
+    /* forthc --folder . compiles every source and keeps going after a failure. */
+    {
+        static ShellCap cap;
+        const char *dir = "/tmp/btron-forth-folder";
+        const char *files[] = {
+            "/tmp/btron-forth-folder/a_open.fth",
+            "/tmp/btron-forth-folder/b_ok.fth",
+            "/tmp/btron-forth-folder/c_ok.fth",
+            "/tmp/btron-forth-folder/skip.txt",
+            "/tmp/btron-forth-folder/b_ok.fbc",
+            "/tmp/btron-forth-folder/c_ok.fbc",
+            "/tmp/btron-forth-folder/a_open.fbc"
+        };
+        FILE *sf;
+        int i;
+        unsigned char mag[8];
+        mkdir(dir, 0755);
+        sf = fopen(files[0], "w");
+        if (sf) { fputs(": NOEND 1\n", sf); fclose(sf); }
+        sf = fopen(files[1], "w");
+        if (sf) { fputs(": PONG 2 ;\n", sf); fclose(sf); }
+        sf = fopen(files[2], "w");
+        if (sf) { fputs(": PING 1 ;\n", sf); fclose(sf); }
+        sf = fopen(files[3], "w");
+        if (sf) { fputs("not forth\n", sf); fclose(sf); }
+        remove(files[4]);
+        remove(files[5]);
+        remove(files[6]);
+        snprintf(g_cwd_path, sizeof(g_cwd_path), "%s", dir);
+        cap.n = 0;
+        clu_cmd_forthc("--folder .", shell_out, &cap);
+        if (!shell_has(&cap, "PING") || !shell_has(&cap, "unterminated")) shell_dump(&cap);
+        expect(shell_has(&cap, "PING"), "folder compile names PING");
+        expect(shell_has(&cap, "PONG"), "folder compile names PONG");
+        expect(shell_has(&cap, "unterminated"), "folder compile reports the open colon");
+        expect(shell_has(&cap, "2 compiled, 1 failed"), "folder compile continues after a failure");
+        for (i = 0; i < 2; i++) {
+            FILE *img = fopen(files[4 + i], "rb");
+            size_t nr = 0;
+            expect(img != NULL, i == 0 ? "b_ok.fbc exists" : "c_ok.fbc exists");
+            if (img) {
+                nr = fread(mag, 1, sizeof mag, img);
+                fclose(img);
+            }
+            expect(nr >= 5 && mag[0] == 'F' && mag[3] == '1' && mag[4] == 4,
+                   i == 0 ? "b_ok.fbc is v4" : "c_ok.fbc is v4");
+        }
+        sf = fopen(files[6], "rb");
+        expect(sf == NULL, "unterminated source writes no image");
+        if (sf) fclose(sf);
+        g_cwd_path[0] = '\0';
+        for (i = 0; i < 7; i++) remove(files[i]);
+        rmdir(dir);
     }
 
     if (g_fail) {

@@ -1059,6 +1059,7 @@ static void test_packed_markdown_files(void)
 {
     const char *copy = "/tmp/btron-sys-md.vol";
     BlkDev *dev;
+    ID fd;
     CHECK(copy_sys_vol(copy) == 0, "copy btron_sys.vol for md test");
     dev = blk_file_create(copy, 0, 0);
     Volume *v = vol_mount(dev);
@@ -1066,10 +1067,10 @@ static void test_packed_markdown_files(void)
     g_sys_vol = v;
 
     CapBuf cb;
-    /* 1. fs on root lists all packed .md files */
+    /* 1. fs on the doc/md drawer lists the packed markdown */
     memset(&cb, 0, sizeof(cb));
-    clu_fs_cmd("", capture_fn, &cb);
-    CHECK(cb.n >= 14, "fs on btron_sys.vol must list header + 14 manifest entries");
+    clu_fs_cmd("/SYS/doc/md", capture_fn, &cb);
+    CHECK(cb.n >= 14, "fs /SYS/doc/md must list the markdown drawer");
 
     int found_fs = 0, found_clu = 0, found_book = 0, found_tad = 0;
     for (int i = 0; i < cb.n; i++) {
@@ -1083,6 +1084,16 @@ static void test_packed_markdown_files(void)
     CHECK(found_book, "DOC-BOOK.md missing from fs listing");
     CHECK(found_tad, "TAD.md missing from fs listing");
 
+    fd = opn_fil("/SYS/doc/md/FS.md", 0x0001);
+    CHECK(fd >= 0, "opn_fil /SYS/doc/md/FS.md failed");
+    if (fd >= 0) cls_fil(fd);
+    fd = opn_fil("/SYS/assets/osal/dkar.chag.txt", 0x0001);
+    CHECK(fd >= 0, "opn_fil /SYS/assets/osal/dkar.chag.txt failed");
+    if (fd >= 0) cls_fil(fd);
+    fd = opn_fil("/SYS/doc/ps/sample.ps", 0x0001);
+    CHECK(fd >= 0, "opn_fil /SYS/doc/ps/sample.ps failed");
+    if (fd >= 0) cls_fil(fd);
+
     /* 2. tp on FS.md must output markdown content */
     memset(&cb, 0, sizeof(cb));
     clu_tp("FS.md", capture_fn, &cb);
@@ -1095,7 +1106,7 @@ static void test_packed_markdown_files(void)
     CHECK(found_fs_text, "tp FS.md output does not contain expected BTRON text");
 
     /* 3. Open FS.md directly via opn_fil and verify record size */
-    ID fd = opn_fil("FS.md", 0x0001);
+    fd = opn_fil("FS.md", 0x0001);
     CHECK(fd >= 0, "opn_fil FS.md failed");
     OpenFile *of = &g_open_files[(int)fd];
     CHECK(of->nrec >= 1, "FS.md must have at least 1 record");

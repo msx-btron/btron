@@ -826,6 +826,42 @@ void teditor_toggle_wrap(TEditor *ed) {
 
 /* ── Live Filesystem Walker — Open Menu Subsystem ──────────────── */
 
+/* Append .md, .txt, and .fth names from one drawer.  The menu still opens
+ * the body by its basename, which is unique on /SYS. */
+static int teditor_append_dir_texts(const char *dir_path, TMenuTreeItem *out_items,
+                                    int count, int max_items) {
+    ID dir;
+    DIR_ENTRY entry;
+    if (!dir_path || !out_items || count < 0) return count;
+    dir = opn_dir(dir_path);
+    if (dir < 0) return count;
+    while (rd_dir(dir, &entry) == 0 && count < max_items) {
+        size_t nlen;
+        int take;
+        int i;
+        if (entry.name[0] == '\0') continue;
+        nlen = strlen(entry.name);
+        take = 0;
+        if (nlen > 3 && strcmp(entry.name + nlen - 3, ".md") == 0) take = 1;
+        else if (nlen > 4 && strcmp(entry.name + nlen - 4, ".txt") == 0) take = 1;
+        else if (nlen > 4 && strcmp(entry.name + nlen - 4, ".fth") == 0) take = 1;
+        if (!take) continue;
+        for (i = 0; i < count; i++) {
+            if (strcmp(out_items[i].name, entry.name) == 0) { take = 0; break; }
+        }
+        if (!take) continue;
+        strncpy(out_items[count].name, entry.name, sizeof(out_items[count].name) - 1);
+        out_items[count].name[sizeof(out_items[count].name) - 1] = '\0';
+        strncpy(out_items[count].path, entry.name, sizeof(out_items[count].path) - 1);
+        out_items[count].path[sizeof(out_items[count].path) - 1] = '\0';
+        out_items[count].is_dir = FALSE;
+        out_items[count].is_sep = FALSE;
+        count++;
+    }
+    cls_dir(dir);
+    return count;
+}
+
 static int tmenu_strcasecmp(const char *a, const char *b) {
     while (*a && *b) {
         char ca = (*a >= 'a' && *a <= 'z') ? (char)(*a - 32) : *a;
@@ -866,6 +902,8 @@ int teditor_scan_fs_dir(const char *dir_path, TMenuTreeItem *out_items, int max_
                 }
                 cls_dir(dir);
             }
+            count = teditor_append_dir_texts("/SYS/doc/md", out_items, count, max_items);
+            count = teditor_append_dir_texts("/SYS/doc/txt", out_items, count, max_items);
         }
 #if BTRON_HOSTED
         if (count == 0) {

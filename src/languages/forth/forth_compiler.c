@@ -16,6 +16,14 @@
 #endif
 #include "vfs.h"
 #include "forth_rt.h"
+#if BTRON_HOSTED
+#include <dirent.h>
+#include <sys/stat.h>
+#endif
+
+/* vol.c owns the shell cwd with a strong symbol. This weak copy is what a
+ * host tool links when vol.c is absent, so `.` still means /SYS. */
+__attribute__((weak)) char g_cwd_path[128];
 
 /* ── Source front end ─────────────────────────────────────────────
  * Text is parsed here and lowered to IEEE 1275 FCode in the arena.
@@ -1425,6 +1433,10 @@ __attribute__((weak)) int vfs_store_file(const char *path, const char *buf, size
     (void)path; (void)buf; (void)bytes;
     return -1;
 }
+__attribute__((weak)) int vfs_list_dir(const char *path, VfsEntry *entries, int max_entries) {
+    (void)path; (void)entries; (void)max_entries;
+    return 0;
+}
 /* Desktop links dsp_bsf.c, which replaces this stub. */
 __attribute__((weak)) int bsf_shell_compile(const char *path, char *err, size_t err_len) {
     (void)path;
@@ -1853,6 +1865,10 @@ static char s_forth_text[65536];
 static uint8_t s_forth_image[65536];
 static char s_forth_boot[4096];
 static char s_forth_list[8192];
+
+#define FORTH_BATCH_MAX  64
+#define FORTH_BATCH_NAME 96
+static char s_forth_batch[FORTH_BATCH_MAX][FORTH_BATCH_NAME];
 
 /* Read a volume file, then the hosted asset it was packed from.
  * /SYS/mars.fth and /SYS/mars.fbc map to assets/forth/. synth/ stays under assets/synth/.
@@ -2964,37 +2980,24 @@ void clu_cmd_forth(const char *args, ShellOutputFn out, void *ud) {
     clu_forth_flush();
 }
 
-void clu_cmd_forthc(const char *args, ShellOutputFn out, void *ud) {
-    char path[256];
+static int forthc_one(const char *path) {
     char sib[256];
     char msg[320];
     char entry[32];
     int ext;
-    s_clu_out = out;
-    s_clu_ud = ud;
-    clu_forth_init_vm();
-    forth_copy_arg(args, path, sizeof(path));
-    if (!forth_is_source_path(path)) {
-        forth_say("forthc: usage: forthc /SYS/mars.fth", COLOR_YELLOW);
-        return;
-    }
-    if (s_forth_task_running) {
-        forth_say("forthc: a script task is already running", COLOR_YELLOW);
-        return;
-    }
     if (forth_has_suffix(path, ".bsf")) {
         char errb[160];
         errb[0] = '\0';
         if (bsf_shell_compile(path, errb, sizeof(errb)) != 0) {
             forth_say(errb[0] ? errb : "forthc: compile failed", COLOR_RED);
-            return;
+            return -1;
         }
         snprintf(msg, sizeof(msg), "forthc: wrote %s", errb[0] ? errb : path);
         forth_say(msg, COLOR_GREEN);
-        return;
+        return 0;
     }
     clu_forth_reset_vm();
-    if (clu_forth_compile_file(&s_forth_vm, path) != 0) return;
+    if (clu_forth_compile_file(&s_forth_vm, path) != 0) return -1;
     sib[0] = '\0';
     if (path[0] != '/') {
         char sys_path[256];
@@ -3018,6 +3021,200 @@ void clu_cmd_forthc(const char *args, ShellOutputFn out, void *ud) {
                  sib, (unsigned)s_forth_shadow_n);
     }
     forth_say(msg, COLOR_GREEN);
+    return 0;
+}
+
+static const char *forth_cwd(void) {
+    if (g_cwd_path[0] != '\0') return g_cwd_path;
+    return "/SYS";
+}
+
+static int forth_take_token(const char **ps, char *dst, size_t cap) {
+    const char *s;
+    size_t n = 0;
+    if (!ps || !dst || cap == 0) return 0;
+    s = forth_skip_ws(*ps);
+    dst[0] = '\0';
+    if (*s == '\0') { *ps = s; return 0; }
+    if (*s == '"') {
+        s++;
+        while (*s && *s != '"' && n + 1 < cap) dst[n++] = *s++;
+        if (*s == '"') s++;
+    } else {
+        while (*s && *s != ' ' && *s != '\t' && *s != '\r' && n + 1 < cap) dst[n++] = *s++;
+    }
+    dst[n] = '\0';
+    *ps = s;
+    return dst[0] != '\0';
+}
+
+static void forth_resolve_folder(const char *arg, char *dst, size_t cap) {
+    const char *cwd;
+    size_t n;
+    if (!dst || cap == 0) return;
+    dst[0] = '\0';
+    if (!arg || arg[0] == '\0' || strcmp(arg, ".") == 0) {
+        snprintf(dst, cap, "%s", forth_cwd());
+        return;
+    }
+    if (arg[0] == '/') {
+        snprintf(dst, cap, "%s", arg);
+        return;
+    }
+    cwd = forth_cwd();
+    n = strlen(cwd);
+    if (n > 0 && cwd[n - 1] == '/') snprintf(dst, cap, "%s%s", cwd, arg);
+    else snprintf(dst, cap, "%s/%s", cwd, arg);
+}
+
+static int forth_batch_push(int n, int *overflow, const char *name) {
+    size_t len;
+    if (!name || !forth_is_source_path(name)) return n;
+    len = strlen(name);
+    if (len == 0 || len >= FORTH_BATCH_NAME || n >= FORTH_BATCH_MAX) {
+        if (overflow) *overflow = 1;
+        return n;
+    }
+    memcpy(s_forth_batch[n], name, len + 1);
+    return n + 1;
+}
+
+static int forth_list_vfs(const char *dir, int *n, int *overflow) {
+    static VfsEntry ents[FORTH_BATCH_MAX];
+    int c;
+    int i;
+    c = vfs_list_dir(dir, ents, FORTH_BATCH_MAX);
+    if (c <= 0) return -1;
+    if (c >= FORTH_BATCH_MAX && overflow) *overflow = 1;
+    for (i = 0; i < c; i++) {
+        if (ents[i].is_dir) continue;
+        *n = forth_batch_push(*n, overflow, ents[i].name);
+    }
+    return 0;
+}
+
+#if BTRON_HOSTED
+static int forth_list_host(const char *dir, int *n, int *overflow) {
+    DIR *d;
+    struct dirent *de;
+    d = opendir(dir);
+    if (!d) return -1;
+    while ((de = readdir(d)) != NULL) {
+        char path[512];
+        struct stat st;
+        if (de->d_name[0] == '\0' || de->d_name[0] == '.') continue;
+        snprintf(path, sizeof(path), "%s/%s", dir, de->d_name);
+        if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        *n = forth_batch_push(*n, overflow, de->d_name);
+    }
+    closedir(d);
+    return 0;
+}
+#endif
+
+static int forth_fill_folder(const char *dir, int *n, int *overflow) {
+    if (forth_list_vfs(dir, n, overflow) == 0) return 0;
+#if BTRON_HOSTED
+    if (forth_list_host(dir, n, overflow) == 0) return 0;
+#endif
+    return -1;
+}
+
+static void forth_batch_sort(int n) {
+    int i;
+    for (i = 1; i < n; i++) {
+        char tmp[FORTH_BATCH_NAME];
+        int j;
+        memcpy(tmp, s_forth_batch[i], FORTH_BATCH_NAME);
+        j = i - 1;
+        while (j >= 0 && strcmp(s_forth_batch[j], tmp) > 0) {
+            memcpy(s_forth_batch[j + 1], s_forth_batch[j], FORTH_BATCH_NAME);
+            j--;
+        }
+        memcpy(s_forth_batch[j + 1], tmp, FORTH_BATCH_NAME);
+    }
+}
+
+static void forth_compile_folder(const char *arg) {
+    char resolved[256];
+    char opened[256];
+    char full[256];
+    char msg[320];
+    int n = 0;
+    int overflow = 0;
+    int ok = 0;
+    int failed = 0;
+    int i;
+    forth_resolve_folder(arg, resolved, sizeof(resolved));
+    if (forth_fill_folder(resolved, &n, &overflow) == 0) {
+        snprintf(opened, sizeof(opened), "%s", resolved);
+    } else if (arg && arg[0] != '\0' && arg[0] != '/' && strcmp(arg, ".") != 0 &&
+               forth_fill_folder(arg, &n, &overflow) == 0) {
+        snprintf(opened, sizeof(opened), "%s", arg);
+    } else {
+        snprintf(msg, sizeof(msg), "forthc: cannot open folder '%s'", arg ? arg : ".");
+        forth_say(msg, COLOR_RED);
+        return;
+    }
+    if (n == 0) {
+        snprintf(msg, sizeof(msg), "forthc: no Forth sources in %s", opened);
+        forth_say(msg, COLOR_YELLOW);
+        return;
+    }
+    forth_batch_sort(n);
+    for (i = 0; i < n; i++) {
+        size_t dn = strlen(opened);
+        if (dn > 0 && opened[dn - 1] == '/') {
+            snprintf(full, sizeof(full), "%s%s", opened, s_forth_batch[i]);
+        } else {
+            snprintf(full, sizeof(full), "%s/%s", opened, s_forth_batch[i]);
+        }
+        if (forthc_one(full) == 0) ok++;
+        else failed++;
+    }
+    if (n > 1 || failed || overflow) {
+        snprintf(msg, sizeof(msg), "forthc: %d compiled, %d failed%s",
+                 ok, failed, overflow ? " (list truncated)" : "");
+        forth_say(msg, failed || overflow ? COLOR_YELLOW : COLOR_GREEN);
+    }
+}
+
+static void forthc_usage(void) {
+    forth_say("forthc: usage: forthc /SYS/mars.fth | forthc --folder .", COLOR_YELLOW);
+}
+
+void clu_cmd_forthc(const char *args, ShellOutputFn out, void *ud) {
+    char path[256];
+    const char *p;
+    s_clu_out = out;
+    s_clu_ud = ud;
+    clu_forth_init_vm();
+    p = args ? forth_skip_ws(args) : "";
+    if (strncmp(p, "--folder", 8) == 0 &&
+        (p[8] == '\0' || p[8] == ' ' || p[8] == '\t')) {
+        char folder[256];
+        p += 8;
+        if (!forth_take_token(&p, folder, sizeof(folder))) {
+            forthc_usage();
+            return;
+        }
+        if (s_forth_task_running) {
+            forth_say("forthc: a script task is already running", COLOR_YELLOW);
+            return;
+        }
+        forth_compile_folder(folder);
+        return;
+    }
+    forth_copy_arg(args, path, sizeof(path));
+    if (!forth_is_source_path(path)) {
+        forthc_usage();
+        return;
+    }
+    if (s_forth_task_running) {
+        forth_say("forthc: a script task is already running", COLOR_YELLOW);
+        return;
+    }
+    (void)forthc_one(path);
 }
 
 void clu_cmd_forthdis(const char *args, ShellOutputFn out, void *ud) {

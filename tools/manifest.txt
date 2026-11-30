@@ -2,6 +2,7 @@
 # Processed by: mkbtronfs manifest.txt -o btron_sys.vol
 # Format: FILE "name"  TAD|MD|TXT|PNG|BIN|LINK  [payload_path | target_fid | -]  [parent_drawer]
 #         DIR  "name"  [parent_drawer]
+#         MIRROR host/dir  [.suffix ...]
 # '-' means empty/placeholder payload.  A token with spaces is "quoted"; the payload column is a
 # path relative to the repository root, which is where the build runs this tool from.
 
@@ -12,76 +13,44 @@ FILE "Graphics & Display" TAD   -
 FILE "Applications & HMI" TAD   -
 FILE "TRASH"              LINK  0
 
-# Documentation.  Cabinet names are the repo basenames.  The prefix is the
-# source area: APPS, CORES, DESKTOP, DOC, FS, MEDIA, MSX, TAD, TIP, VERIFY.
-# GUI.md, HYPERMEDIA.md, PORTING.md, and README.md left with the reindex.
-FILE "APPS-CHAT.md"                  MD    doc/md/APPS-CHAT.md
-FILE "APPS-CLU.md"                   MD    doc/md/APPS-CLU.md
-FILE "CORES-PS2.txt"                 TXT   doc/txt/CORES-PS2.txt
-FILE "CORES-UEFI-SMP.md"             MD    doc/md/CORES-UEFI-SMP.md
-FILE "DESKTOP-INDUSTRIAL-HANDHELD.md" MD   doc/md/DESKTOP-INDUSTRIAL-HANDHELD.md
-FILE "DESKTOP-WINDOW-MENU.md"        MD    doc/md/DESKTOP-WINDOW-MENU.md
-FILE "DESKTOP-WINDOW.md"             MD    doc/md/DESKTOP-WINDOW.md
-FILE "DOC-BOOK.md"                   MD    doc/md/DOC-BOOK.md
-FILE "DOC-DOCOPS.md"                 MD    doc/md/DOC-DOCOPS.md
-FILE "DOC-PUBLISH.md"                MD    doc/md/DOC-PUBLISH.md
-FILE "FS.md"                         MD    doc/md/FS.md
-FILE "FS-CHOKANJI.md"                MD    doc/md/FS-CHOKANJI.md
-FILE "MSX.txt"                       TXT   doc/txt/MSX.txt
-FILE "TAD-OSAL.md"                   MD    doc/md/TAD-OSAL.md
-FILE "TAD.md"                        MD    doc/md/TAD.md
-FILE "TIP-BOPOMOFO.md"               MD    doc/md/TIP-BOPOMOFO.md
-FILE "TIP.md"                        MD    doc/md/TIP.md
-FILE "VERIFY-BTRON.md"               MD    doc/md/VERIFY-BTRON.md
+# Osal book.  MIRROR walks assets/osal on every image build and places each
+# .txt chapter in /SYS/assets/osal.  A new chapter is packed without another
+# line.  index.html, index.rb, and shog.dril.sh stay on the host.
+MIRROR assets/osal .txt
 
-# Longchen Osal Tibetan Texts (for Clarity DTP & in-OS TAD construction)
-FILE "dkar.chag.txt"          TXT   assets/osal/dkar.chag.txt
-FILE "'od.gsal.txt"            TXT   "assets/osal/'od.gsal.txt"
-FILE "bar.do.txt"             TXT   assets/osal/bar.do.txt
-FILE "bka'.brgyad.txt"        TXT   "assets/osal/bka'.brgyad.txt"
-FILE "bla.ma.rnal.'byor.txt"  TXT   "assets/osal/bla.ma.rnal.'byor.txt"
-FILE "chod.txt"               TXT   assets/osal/chod.txt
-FILE "dbang.txt"              TXT   assets/osal/dbang.txt
-FILE "dbu.ma.txt"             TXT   assets/osal/dbu.ma.txt
-FILE "dge.bsngo.txt"          TXT   assets/osal/dge.bsngo.txt
-FILE "dgon.mdzod.txt"         TXT   assets/osal/dgon.mdzod.txt
-FILE "dkyil.'khor.txt"        TXT   "assets/osal/dkyil.'khor.txt"
-FILE "gtum.mo.txt"            TXT   assets/osal/gtum.mo.txt
-FILE "index.txt"              TXT   assets/osal/index.txt
-FILE "khregs.chod.txt"        TXT   assets/osal/khregs.chod.txt
-FILE "khrus.txt"              TXT   assets/osal/khrus.txt
-FILE "lam.rim.txt"            TXT   assets/osal/lam.rim.txt
-FILE "lha.srung.txt"          TXT   assets/osal/lha.srung.txt
-FILE "lha.txt"                TXT   assets/osal/lha.txt
-FILE "lo.rgyud.txt"           TXT   assets/osal/lo.rgyud.txt
-FILE "mchod.pa.txt"           TXT   assets/osal/mchod.pa.txt
-FILE "mkha'.'gro.txt"         TXT   "assets/osal/mkha'.'gro.txt"
-FILE "nang.gsang.rnal.'byor.txt" TXT "assets/osal/nang.gsang.rnal.'byor.txt"
-FILE "rgyud.txt"              TXT   assets/osal/rgyud.txt
-FILE "rnal.'byor.spyod.pa.txt" TXT  "assets/osal/rnal.'byor.spyod.pa.txt"
-FILE "rnam.thar.txt"          TXT   assets/osal/rnam.thar.txt
-FILE "rtsa.rlung.thig.txt"    TXT   assets/osal/rtsa.rlung.thig.txt
-FILE "sems.sde.txt"           TXT   assets/osal/sems.sde.txt
-FILE "sgrub.thabs.txt"        TXT   assets/osal/sgrub.thabs.txt
-FILE "skong.bshags.txt"       TXT   assets/osal/skong.bshags.txt
-FILE "smon.lam.txt"           TXT   assets/osal/smon.lam.txt
-FILE "sngags.txt"             TXT   assets/osal/sngags.txt
-FILE "sngon.'gro.txt"         TXT   "assets/osal/sngon.'gro.txt"
-FILE "test.txt"               TXT   assets/osal/test.txt
-FILE "thod.rgal.txt"          TXT   assets/osal/thod.rgal.txt
-FILE "tshe.sgrub.txt"         TXT   assets/osal/tshe.sgrub.txt
-FILE "tshogs.txt"             TXT   assets/osal/tshogs.txt
-FILE "yang.ti.txt"            TXT   assets/osal/yang.ti.txt
-FILE "yon.tan.mdzod.txt"      TXT   assets/osal/yon.tan.mdzod.txt
-FILE "zhi.gnas.txt"           TXT   assets/osal/zhi.gnas.txt
-FILE "zhi.khro.txt"           TXT   assets/osal/zhi.khro.txt
+# Documentation keeps the repo drawers.  These are the chapters this 4 MiB
+# image carries.  A new document is a FILE line whose parent is md, txt, or
+# ps.  The rest of doc/ (the HTML site and the PDFs) does not fit the free
+# space and stays on the host.
+DIR "doc" -
+DIR "md" doc
+DIR "txt" doc
+DIR "ps" doc
+FILE "APPS-CHAT.md"                  MD    doc/md/APPS-CHAT.md md
+FILE "APPS-CLU.md"                   MD    doc/md/APPS-CLU.md md
+FILE "CORES-PS2.txt"                 TXT   doc/txt/CORES-PS2.txt txt
+FILE "CORES-UEFI-SMP.md"             MD    doc/md/CORES-UEFI-SMP.md md
+FILE "DESKTOP-INDUSTRIAL-HANDHELD.md" MD   doc/md/DESKTOP-INDUSTRIAL-HANDHELD.md md
+FILE "DESKTOP-WINDOW-MENU.md"        MD    doc/md/DESKTOP-WINDOW-MENU.md md
+FILE "DESKTOP-WINDOW.md"             MD    doc/md/DESKTOP-WINDOW.md md
+FILE "DOC-BOOK.md"                   MD    doc/md/DOC-BOOK.md md
+FILE "DOC-DOCOPS.md"                 MD    doc/md/DOC-DOCOPS.md md
+FILE "DOC-PUBLISH.md"                MD    doc/md/DOC-PUBLISH.md md
+FILE "FS.md"                         MD    doc/md/FS.md md
+FILE "FS-CHOKANJI.md"                MD    doc/md/FS-CHOKANJI.md md
+FILE "MSX.txt"                       TXT   doc/txt/MSX.txt txt
+FILE "TAD-OSAL.md"                   MD    doc/md/TAD-OSAL.md md
+FILE "TAD.md"                        MD    doc/md/TAD.md md
+FILE "TIP-BOPOMOFO.md"               MD    doc/md/TIP-BOPOMOFO.md md
+FILE "TIP.md"                        MD    doc/md/TIP.md md
+FILE "VERIFY-BTRON.md"               MD    doc/md/VERIFY-BTRON.md md
 
 # assets/texts — Classic texts
 FILE "BTRON3_Report.txt"         TXT   assets/texts/BTRON3_Report.txt
 FILE "Heart_Sutra_Tibetan.txt"   TXT   assets/texts/Heart_Sutra_Tibetan.txt
 
-# Secure PostScript & PDF Document Assets
-FILE "sample.ps"                 TXT   doc/ps/sample.ps
+# Secure PostScript sample, in the repo's doc/ps drawer.
+FILE "sample.ps"                     TXT   doc/ps/sample.ps ps
 
 # Native Forth Demos & Scripts
 FILE "ackermann.fth"             TXT   assets/forth/ackermann.fth

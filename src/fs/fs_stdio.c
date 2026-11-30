@@ -102,6 +102,15 @@ int stat(const char *path, struct stat *st)
     of = &g_open_files[(int)fd];
     st->st_size  = (long long)of->hdr.total_size;
     st->st_mode  = S_IFREG;
+    {
+        unsigned int i;
+        for (i = 0; i < of->nrec; i++) {
+            if (fil_rec_is_link(fd, (W)i)) {
+                st->st_mode = S_IFDIR;
+                break;
+            }
+        }
+    }
     st->st_mtime = (long long)of->hdr.mtime;
     (void)cls_fil(fd);
     return 0;

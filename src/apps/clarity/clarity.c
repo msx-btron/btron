@@ -2314,7 +2314,10 @@ WND* open_clarity_window(void)
     const char *osal_dir = "./assets/osal";
     struct stat st_osal;
 #if !BTRON_HOSTED
-    if (stat("/SYS/dkar.chag.txt", &st_osal) == 0) {
+    if (stat("/SYS/assets/osal/dkar.chag.txt", &st_osal) == 0) {
+        osal_dir = "/SYS/assets/osal";
+        has_osal = TRUE;
+    } else if (stat("/SYS/dkar.chag.txt", &st_osal) == 0) {
         osal_dir = "/SYS";
         has_osal = TRUE;
     } else if (stat("dkar.chag.txt", &st_osal) == 0) {
@@ -2327,6 +2330,9 @@ WND* open_clarity_window(void)
         has_osal = TRUE;
     } else if (stat("assets/osal/dkar.chag.txt", &st_osal) == 0 || (stat("assets/osal", &st_osal) == 0 && S_ISDIR(st_osal.st_mode))) {
         osal_dir = "assets/osal";
+        has_osal = TRUE;
+    } else if (stat("/SYS/assets/osal/dkar.chag.txt", &st_osal) == 0) {
+        osal_dir = "/SYS/assets/osal";
         has_osal = TRUE;
     } else if (stat("/SYS/dkar.chag.txt", &st_osal) == 0) {
         osal_dir = "/SYS";
