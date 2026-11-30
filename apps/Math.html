@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>M-Math — M 式と BTRON の窓 | B-System</title>
-  <meta name="description" content="Math は BTRON の式の言語です。表題の名前は M-Math。M 式を一つの FCode 仮想機械に下げます。MIT の Macsyma が開いた記号の机を、このシステムの上で作り直したもので、Macsyma のソースは含みません。">
+  <title>M-Math — 言語案内 | B-System</title>
+  <meta name="description" content="Math は BTRON の式の言語です。表題の名前は M-Math。この頁はその言語案内です。課程の M 式は一つの FCode 仮想機械に下がり、絵の式は試料器が計算します。MIT の Macsyma が開いた記号の机を、このシステムの上で作り直したもので、Macsyma のソースは含みません。">
   <link rel="stylesheet" href="../index.css">
   <link rel="stylesheet" href="../settings/settings.css">
   <link rel="stylesheet" href="apps.css">
@@ -53,10 +53,61 @@
       </span>
     </div>
 
-    <div class="section">
-      <h2>M 式 (M-Expressions)</h2>
+    <div class="section" id="read">
+      <h2>1. 読み方 (How to Read)</h2>
       <div class="lang-ja">
-        式は頭と、角括弧の中の引数です。引数はカンマで区切ります。頭自身が式であってもかまいません。原子は記号、整数、実数リテラル、文字列です。リストは <code>List[a, b, c]</code> で、<code>{a, b, c}</code> はその入力糖です。代入の定義は <code>SetDelayed</code>、即時の代入は <code>Set</code> です。糖は <code>:=</code> と <code>=</code> です。
+        綴りは一つで、読む人が二人います。課程の <code>.bmf</code> は <code>mx_parse</code> が木にし、<code>mx_lower_forth</code> が Forth のソースにし、<code>mx_eval</code> が改行ごとに <code>forth_eval</code> します。翻訳器は <code>src/languages/mathematica/mx_forth.c</code> です。実行されるのは、算術、名前への <code>=</code>、パターン一つの <code>:=</code>、窓の語、B-Sound へ下がる <code>Sin</code> <code>Cos</code> <code>Exp</code> <code>Log2</code>、名前つきの整数、そして指数が整数リテラル 0 から 12 の <code>Power</code> です。曲面の下絵は翻訳まで通り、オペコードが無いので実行は失敗します。
+      </div>
+      <div class="lang-ja">
+        Visualizer の試料と、Eval が数として受ける行は、もう一つの読みです。試料器は <code>src/apps/notebook/notebook_eval.c</code> で、複素の値を <code>(x, y)</code> で計算し、FCode は出しません。<code>:=</code> を含まない Eval の一行は、試料器を先に試します。試料器が受けた <code>2 + 3</code> や <code>Sin[0]</code> は、課程の機械には降りません。<code>:=</code> を含む行と、試料器が拒んだ行は <code>mx_eval</code> です。<code>Plot</code>、<code>Plot3D</code>、<code>ParametricPlot</code> は Visualizer に渡ります。机の手順と二十一局の表は <a href="Notebook.html">Notebook</a> にあります。
+      </div>
+      <div class="lang-en">
+        Two readers share one spelling. A lesson file goes through <code>mx_eval</code> onto the one FCode machine. The picture sampler evaluates a complex expression and emits no FCode. On an Eval line that does not contain <code>:=</code>, the sampler runs first. A leading minus binds with <code>^</code> differently in each reader. Each section below states its own rule.
+      </div>
+    </div>
+
+    <div class="section" id="letters">
+      <h2>2. 文字と文 (Letters and Statements)</h2>
+      <div class="lang-ja">
+        注釈は <code>(* ... *)</code> です。入れ子にはならず、最初の <code>*)</code> で閉じます。閉じない注釈は <code>unclosed comment</code> です。空白、タブ、復帰は間です。改行は、丸括弧、角括弧、波括弧の内側では間で、外側では文の区切りです。<code>;</code> も文の区切りです。空の区切りは読み飛ばします。文と文のあいだに区切りが無いときは <code>expected a newline between statements</code> です。
+      </div>
+      <div class="lang-ja">
+        名前は英字で始まり、英字と数字が続きます。末尾の <code>_</code> 一つがその名前をパターンにします。アンダースコアは名前の文字には入りません。<code>x_</code> の名前は <code>x</code> です。大文字と小文字は別です。名前は 31 字までで、それを超えると <code>bad name</code> です。上の形に無い文字は <code>unexpected character</code> です。<code>:</code> 単独は <code>':' is only part of ':='</code> です。頭と開き括弧のあいだの空白は間で、そのあいだの改行は文の区切りです。
+      </div>
+      <table class="market-table">
+        <thead>
+          <tr><th>器</th><th>上限</th><th>診断</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>節</td><td>256</td><td><code>expression too large</code></td></tr>
+          <tr><td>文</td><td>64</td><td><code>too many statements</code></td></tr>
+          <tr><td>名前の場</td><td>4096 バイト。各名前の末尾の NUL を含む</td><td><code>name arena full</code></td></tr>
+          <tr><td>入れ子</td><td>32 段</td><td><code>expression too deep</code></td></tr>
+          <tr><td>Forth の出力</td><td>8192 バイト</td><td><code>Forth buffer full</code></td></tr>
+          <tr><td>束縛</td><td>16 個の名前</td><td><code>too many bindings</code></td></tr>
+          <tr><td>診断の文</td><td>160 バイト。最初の一本を残す</td><td></td></tr>
+        </tbody>
+      </table>
+      <p class="lang-fig">空のソース、注釈だけのソースは文が零で、翻訳結果は空です。ソースポインタが無いときは <code>null source</code> です。</p>
+    </div>
+
+    <div class="section" id="atoms">
+      <h2>3. 原子 (Atoms)</h2>
+      <div class="lang-ja">
+        この相の原子は記号、整数、パターンです。整数リテラルは <code>0</code> から <code>2147483647</code> です。それを超える数字の列は <code>integer overflow</code> です。数字の直前の <code>-</code> は、その整数の符号で、完全形の <code>Minus</code> にはなりません。書ける最も小さい整数は <code>-2147483647</code> です。数字の直後の <code>.</code> は <code>real literals are the Q16.16 phase</code> です。その相の着地として予約してある語は、B-Sound の <code>f16</code>（接頭辞 <code>0x07</code> 副 <code>0x0C</code>）です。この相の翻訳器は、そのバイトを出しません。
+      </div>
+      <div class="lang-ja">
+        引用符は <code>unexpected character</code> です。Eval の <code>Get["path"]</code> が使う引用符は、翻訳器に渡る前に読み取り側が外します。パターンが式の位置に来ると、翻訳は <code>a pattern is only legal on the left of :=</code> です。束縛済みの名前は <code>name @</code>、定義の仮引数は <code>R@</code>、どちらでもない記号はその綴りのまま Forth の語として出ます。
+      </div>
+    </div>
+
+    <div class="section" id="calls">
+      <h2>4. 呼び出しとリスト (Calls and Lists)</h2>
+      <div class="lang-ja">
+        呼び出しは名前の直後の角括弧です。引数はカンマで区切り、零個でもかまいません。閉じ括弧の前の余分なカンマは <code>expected an expression</code>、カンマでも閉じでもないときは <code>expected ',' or a closer</code> です。頭は名前です。パターンを頭にすると <code>a pattern cannot be a head</code> です。翻訳の段でも頭は名前で、そうでなければ <code>the head must be a name</code>、<code>missing head</code> です。丸括弧はグループで、木には残りません。
+      </div>
+      <div class="lang-ja">
+        <code>{a, b, c}</code> も <code>f{a, b}</code> も <code>List[a, b]</code> です。<code>f{...}</code> の <code>f</code> は捨てます。<code>List</code> は解析され、翻訳は <code>List is not in this phase</code> です。第8節から第11節の頭は、そこの Forth の語になります。表に無い頭は、綴りそのものが Forth の語として出ます。引数は左から翻訳し、語は最後です。左の引数がスタックの奥です。
       </div>
       <div class="lang-ascii">Plus[2, 3]
 2 + 3
@@ -70,16 +121,76 @@ x ^ 2
 List[1, 2, 3]
 {1, 2, 3}
 
-SetDelayed[f[x_], Times[x, x]]
-f[x_] := x * x</div>
-      <p class="lang-fig">図。左が完全形、右または次行が、同じ式の入力糖です。<code>x_</code> はパターンで、「任意の x」です。評価器は未収録なので、これは綴りの仕様です。</p>
+SetDelayed[sq[x_], Power[x, 2]]
+sq[x_] := x ^ 2</div>
+      <p class="lang-fig">左が完全形、右が同じ木の入力糖です。<code>x_</code> はパターンです。五組は解析されます。上の三組は翻訳されます。自由な <code>x</code> は Forth の語として出ます。<code>List</code> は翻訳が拒みます。最後の定義は、仮引数を <code>R@</code> にして翻訳されます。<code>x ^ 2</code> の指数は整数リテラルなので、第7節の畳み込みに入ります。</p>
+    </div>
+
+    <div class="section" id="prec">
+      <h2>5. 優先順位 (Precedence)</h2>
+      <div class="lang-ja">
+        中置は Pratt の結合力です。左の数が右の数より小さい演算子は、左に深く結びます。<code>+</code> と <code>-</code>、<code>*</code> と <code>/</code> は左結合です。<code>^</code> と <code>=</code> と <code>:=</code> は右結合です。
+      </div>
+      <table class="market-table">
+        <thead>
+          <tr><th>綴り</th><th>完全形</th><th>左</th><th>右</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>=</code> <code>:=</code></td><td><code>Set</code> <code>SetDelayed</code></td><td>10</td><td>10</td></tr>
+          <tr><td><code>+</code> <code>-</code></td><td><code>Plus</code> <code>Subtract</code></td><td>20</td><td>21</td></tr>
+          <tr><td><code>*</code> <code>/</code></td><td><code>Times</code> <code>Divide</code></td><td>30</td><td>31</td></tr>
+          <tr><td>前置の <code>-</code>（整数リテラルの直前以外）</td><td><code>Minus</code></td><td></td><td>35</td></tr>
+          <tr><td><code>^</code></td><td><code>Power</code></td><td>40</td><td>40</td></tr>
+        </tbody>
+      </table>
+      <div class="lang-ja">
+        数字の直前の <code>-</code> は第3節の負の整数です。<code>-2 ^ 2</code> は <code>Power[-2, 2]</code> です。名前の前の <code>-</code> は <code>Minus</code> で、右結合力は 35 です。<code>^</code> の左結合力は 40 なので、<code>-a ^ 2</code> は <code>Minus[Power[a, 2]]</code> です。<code>*</code> の左結合力は 30 なので、<code>-a * b</code> は <code>Times[Minus[a], b]</code> です。前置の <code>+</code> はこの読みにはありません。
+      </div>
       <div class="lang-en">
-        <b>One fold is specified.</b> <code>Power[x, 0]</code> becomes <code>1</code> only when the exponent is a pure integer. A real zero, a symbol, or an expression that might be zero is left as <code>Power</code>. The compiler must not treat every zero-looking exponent as the integer rule.
+        <code>a = b = c</code> parses as <code>Set[a, Set[b, c]]</code>. This phase lowers one assignment whose right-hand side is an expression. A nested <code>Set</code> stops with <code>cannot lower this form</code>.
       </div>
     </div>
 
-    <div class="section">
-      <h2>数が着地する場所 (Numbers)</h2>
+    <div class="section" id="assign">
+      <h2>6. 代入と定義 (Assignment and Definition)</h2>
+      <div class="lang-ja">
+        <code>=</code> と <code>Set[left, right]</code> は即時の代入です。左は名前で、そうでなければ <code>the left of = must be a name</code> です。引数が二個でなければ <code>Set needs two arguments</code> または <code>Set takes two arguments</code> です。その名前がまだ束縛されていなければ、先に <code>VARIABLE name</code> を出します。続いて右辺、<code>name !</code> です。同じ名前への二度目は <code>VARIABLE</code> を出しません。あとでその名前を読むと <code>name @</code> です。束縛は 16 個までです。
+      </div>
+      <div class="lang-ja">
+        <code>:=</code> と <code>SetDelayed[left, right]</code> は定義です。左は名前、または名前と引数です。引数はパターン一個です。パターンが二個以上、またはパターン以外の引数があると <code>a definition takes one pattern</code> です。左が名前でもパターン付きの名前でもなければ <code>the left of := must be a name or a pattern</code> です。引数の無い <code>f[] := 1</code> は、名前だけの <code>f := 1</code> と同じ定数定義です。
+      </div>
+      <div class="lang-ascii">w = WndOpen[320, 240]
+
+VARIABLE w
+320 240 WND-OPEN w !
+
+sq[x_] := Power[x, 2]
+
+: sq &gt;R
+R@ DUP *
+R&gt; DROP ;
+
+sq[7]</div>
+      <p class="lang-fig"><code>sq[7]</code> は <code>7 sq</code> に下がり、結果は 49 です。仮引数は定義の本体だけで <code>R@</code> です。本体は式一つで、文の列ではありません。定義の途中の改行は、角括弧の外では文の区切りになるので、本体を次の行に置くには括弧の内側に入れます。入れ子の <code>:=</code> は <code>cannot lower this form</code> です。</p>
+    </div>
+
+    <div class="section" id="power">
+      <h2>7. 累乗 (Power)</h2>
+      <div class="lang-ja">
+        <code>Power</code> は引数二つです。無ければ <code>Power needs a base and an exponent</code>、二個でなければ <code>Power takes two arguments</code> です。指数の節は整数リテラルで、0 から 12 です。それ以外は <code>Power exponent must be an integer 0..12</code> です。実数の零、記号、もう一つの <code>Power</code> は、この整数規則には入りません。<code>2 ^ (3 ^ 2)</code> は解析され、外側の指数が呼び出しなので翻訳は失敗します。<code>(2 ^ 3) ^ 2</code> は、指数が整数リテラルなので翻訳されます。
+      </div>
+      <div class="lang-ascii">Power[10, 0]    →  10 DROP 1
+Power[10, 1]    →  10
+Power[10, 2]    →  10 DUP *
+Power[10, 3]    →  10 DUP DUP * *</div>
+      <p class="lang-fig">指数 0 は底を翻訳したあと <code>DROP</code> し、<code>1</code> を残します。指数 n が 1 より大きいときは、底のあと <code>DUP</code> を n−1 回、<code>*</code> を n−1 回です。第1課の <code>Power[10, 0]</code> は 1、<code>Power[10, 2]</code> は 100 です。</p>
+      <div class="lang-en">
+        <b>One fold is specified.</b> <code>Power[x, 0]</code> becomes <code>1</code> only when the exponent is the integer literal 0. The base is still lowered, then dropped. A real zero, a symbol, or an exponent that is itself a call is rejected. The compiler must not treat every zero-looking exponent as the integer rule.
+      </div>
+    </div>
+
+    <div class="section" id="numbers">
+      <h2>8. 数が着地する場所 (Numbers)</h2>
       <table class="market-table">
         <thead>
           <tr><th>表面</th><th>完全形</th><th>FCode</th></tr>
@@ -87,18 +198,18 @@ f[x_] := x * x</div>
         <tbody>
           <tr><td><code>a + b</code>、<code>a - b</code></td><td><code>Plus</code>、<code>Subtract</code></td><td><code>+</code> <code>0x1E</code>、<code>-</code> <code>0x1F</code></td></tr>
           <tr><td><code>a * b</code>、<code>a / b</code></td><td><code>Times</code>、<code>Divide</code></td><td><code>*</code> <code>0x20</code>、<code>/</code> <code>0x21</code></td></tr>
-          <tr><td>整数リテラル</td><td>原子</td><td>幅に応じて <code>b(lit).8</code> <code>b(lit).16</code> <code>b(lit).32</code></td></tr>
-          <tr><td>実数リテラル</td><td>原子</td><td><code>f16</code>（接頭辞 <code>0x07</code> 副 <code>0x0C</code>）。<code>fix16</code> の 16.16</td></tr>
-          <tr><td><code>Sin</code> <code>Cos</code> <code>Exp</code> <code>Log2</code></td><td>同名の頭</td><td>B-Sound の <code>sin</code> <code>cos</code> <code>exp</code> <code>log2</code></td></tr>
+          <tr><td><code>Minus[a]</code></td><td><code>Minus</code></td><td><code>NEGATE</code></td></tr>
+          <tr><td>整数リテラル</td><td>十進のテキスト</td><td>幅に応じて <code>b(lit).8</code> <code>b(lit).16</code> <code>b(lit).32</code>。<a href="Forth.html">Forth</a> のリテラルの節</td></tr>
+          <tr><td><code>Sin</code> <code>Cos</code> <code>Exp</code> <code>Log2</code></td><td>同名の頭</td><td><code>SIN</code> <code>07 11</code>、<code>COS</code> <code>07 12</code>、<code>EXP</code> <code>07 13</code>、<code>LOG2</code> <code>07 14</code></td></tr>
         </tbody>
       </table>
       <div class="lang-ja">
-        セルの整数算術と、B-Sound の固定小数は、Forth の頁に長さごと書いてあります。Math はそれを別名で呼ぶだけです。任意精度のソフトウェア浮動小数は、この仕様に含まれません。教育コースが大きな整数を扱うときは、セル幅のプロファイルが器です。
+        翻訳器が出すのは十進と、上の語です。セルの整数算術と、B-Sound の固定小数は、Forth の頁に長さごと書いてあります。任意精度のソフトウェア浮動小数は、この仕様に含まれません。大きな整数の器は、セル幅のプロファイルです。表に無い頭、たとえば試料器の <code>Abs</code> は、綴りのまま出ます。課程の機械がその語を持たなければ、実行は <code>Forth rejected a lowered line</code> です。
       </div>
     </div>
 
-    <div class="section">
-      <h2>BTRON の拡張 (Windows as M-Expressions)</h2>
+    <div class="section" id="windows">
+      <h2>9. 窓 (Windows)</h2>
       <div class="lang-ja">
         机を触る頭は、ベンダー帯 <code>0x06</code> の語へ一対一です。スタック効果は Forth の実装と同じで、M 式では引数の左からがスタックの奥です。つまり <code>WndPixel[color, x, y, wnd]</code> は <code>( color x y wnd -- )</code> です。
       </div>
@@ -126,9 +237,38 @@ f[x_] := x * x</div>
 WndClear[RGB[255, 248, 240], w]
 WndRect[RGB[190, 24, 93], 16, 16, 80, 48, w]
 WndUpdate[w]</div>
-      <p class="lang-fig">図。教育コースの最初の窓。<code>assets/math/02_window.bmf</code> がこの四行で、翻訳器は Forth の <code>WND-OPEN</code> に下げます。</p>
+      <p class="lang-fig">第2課。<code>assets/math/02_window.bmf</code> がこの四行です。翻訳器が書く綴りは <code>WND-OPEN</code> のように大文字で、辞書の検索は大文字小文字を区別しません。束縛された <code>w</code> は、あとの行では <code>w @</code> です。副 <code>0x29</code> の <code>include</code> は Forth の語で、M 式の頭は割り当てていません。</p>
+    </div>
+
+    <div class="section" id="const">
+      <h2>10. 名前つきの整数 (Named Integers)</h2>
       <div class="lang-ja">
-        曲面は、同じベンダー接頭辞 <code>0x06</code> の空きに置きます。窓の語は <code>0x20</code> から <code>0x2D</code>、アトムと <code>FAR</code> は <code>0x2E</code> から <code>0x31</code> です。その後ろ、<code>0x40</code> から <code>0x51</code> を OpenGL の即時モードに予約します。バイトは <code>forth_def.h</code> にはまだ入れていません。翻訳器が出す Forth の語だけが、今日のソースにあります。色のセルは 0 から 255 の整数で、オペコードが <code>gl_ops_t</code> の浮動小数へ縮めます。<code>Plot3D</code> はオペコードではなく、頂点を繰り返す翻訳側のループです。
+        次の名前は、式の位置に来たとき整数へ翻訳されます。頭として使うと、この表には入らず、綴りのまま Forth の語になります。値は <code>include/graphics/gl.h</code> のものです。
+      </div>
+      <table class="market-table">
+        <thead>
+          <tr><th>名前</th><th>値</th><th>gl.h</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>Triangles</code></td><td>4</td><td><code>GL_TRIANGLES</code></td></tr>
+          <tr><td><code>TriangleStrip</code></td><td>5</td><td><code>GL_TRIANGLE_STRIP</code></td></tr>
+          <tr><td><code>Quads</code></td><td>7</td><td><code>GL_QUADS</code></td></tr>
+          <tr><td><code>DepthBuffer</code></td><td>256</td><td><code>GL_DEPTH_BUFFER_BIT</code></td></tr>
+          <tr><td><code>Modelview</code></td><td>5888</td><td><code>GL_MODELVIEW</code></td></tr>
+          <tr><td><code>Projection</code></td><td>5889</td><td><code>GL_PROJECTION</code></td></tr>
+          <tr><td><code>ColorBuffer</code></td><td>16384</td><td><code>GL_COLOR_BUFFER_BIT</code></td></tr>
+        </tbody>
+      </table>
+      <p class="lang-fig"><code>GlClear[ColorBuffer]</code> は <code>16384 GL-CLEAR</code>、<code>GlBegin[Triangles]</code> は <code>4 GL-BEGIN</code>、<code>GlMatrixMode[Projection]</code> は <code>5889 GL-MATRIX-MODE</code> です。</p>
+    </div>
+
+    <div class="section" id="surface">
+      <h2>11. 予約の曲面 (Reserved Surface)</h2>
+      <div class="lang-ja">
+        曲面の頭は、ベンダー接頭辞 <code>0x06</code> の <code>0x40</code> から <code>0x51</code> に予約してあります。窓の語は <code>0x20</code> から <code>0x2D</code>、アトムと <code>FAR</code> は <code>0x2E</code> から <code>0x31</code> です。この帯のバイトは <code>forth_def.h</code> にはまだ入れていません。翻訳器は Forth の語を出します。<code>mx_eval</code> は、その語が辞書に無いので <code>Forth rejected a lowered line</code> で戻ります。予約オペコードの色は 0 から 255 の整数で、その相が <code>gl_ops_t</code> の浮動小数へ縮めます。照明、テクスチャ、ディスプレイリストは <code>gl_ops_t</code> にあり、最初の絵には使いません。
+      </div>
+      <div class="lang-ja">
+        <code>Plot3D</code> のオペコードは予約していません。頂点を繰り返す翻訳側のループとして仕様にあり、<code>mx_forth.c</code> にはそのループはまだありません。局の <code>Plot3D</code> は Visualizer が読み、GDEV に描きます。
       </div>
       <table class="market-table">
         <thead>
@@ -155,13 +295,103 @@ WndUpdate[w]</div>
           <tr><td><code>GlShadeModel[mode]</code></td><td><code>GL-SHADE-MODEL</code></td><td><code>06 51</code></td></tr>
         </tbody>
       </table>
-      <p class="lang-fig">図。曲面に要る即時モードだけです。照明、テクスチャ、ディスプレイリストは <code>gl_ops_t</code> にありますが、最初の絵には使いません。<code>Triangles</code> は 4、<code>Projection</code> は 5889、<code>Modelview</code> は 5888、<code>ColorBuffer</code> は 16384 です。これらは <code>include/graphics/gl.h</code> の値です。</p>
+      <p class="lang-fig">即時モードの予約です。<code>assets/math/04_surface.bmf</code> はこの表の語へ下がり、実行は上の失敗です。名前つきの整数は第10節です。</p>
     </div>
 
-    <div class="section">
-      <h2>三課 (Three Lessons)</h2>
+    <div class="section" id="diag">
+      <h2>12. 診断 (Diagnostics)</h2>
       <div class="lang-ja">
-        三課は <code>assets/math/</code> にあり、<a href="Notebook.html">Notebook</a> の二つの窓がそれを走らせます。Math Visualizer は局を描き、開くと Riemann（VI）です。下の入力は今の部品の式だけを変えます。部品の名前と数は BMF の頭にあり、Eval の窓は <code>In[n]:=</code> と <code>Out[n]=</code> です。<code>Plot</code>、<code>Plot3D</code>、<code>ParametricPlot</code> は Visualizer に絵を渡します。ソースは <code>assets/math/</code> の課程と、<code>assets/math/lib/</code> の二十一局です。算術、窓、定義の三本は、今日の仮想機械が実行します。曲面の下絵 <code>04_surface.bmf</code> は、上の予約帯を待つ下絵です。Visualizer の網は、そのオペコードを待たず GDEV に描きます。
+        失敗は <code>MxProg.err</code> の最初の一本です。解析の診断と、翻訳と実行の診断は別です。
+      </div>
+      <table class="market-table">
+        <thead>
+          <tr><th>診断</th><th>とき</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>unclosed comment</code></td><td><code>*)</code> が無い</td></tr>
+          <tr><td><code>unexpected character</code></td><td>名前、数字、演算子、括弧、区切り以外の文字。引用符もここ</td></tr>
+          <tr><td><code>bad name</code></td><td>名前が 32 字以上</td></tr>
+          <tr><td><code>name too long</code></td><td>木へ入れる名前が 32 字以上</td></tr>
+          <tr><td><code>integer overflow</code></td><td>整数が 2147483647 を超える</td></tr>
+          <tr><td><code>real literals are the Q16.16 phase</code></td><td>数字の直後の <code>.</code></td></tr>
+          <tr><td><code>':' is only part of ':='</code></td><td><code>:</code> の次が <code>=</code> でない</td></tr>
+          <tr><td><code>a pattern cannot be a head</code></td><td><code>x_[...]</code></td></tr>
+          <tr><td><code>expected an expression</code></td><td>式が始まれない。末尾のカンマもここ</td></tr>
+          <tr><td><code>expected ',' or a closer</code></td><td>引数の区切りが違う</td></tr>
+          <tr><td><code>expected ')'</code></td><td>丸括弧が閉じない</td></tr>
+          <tr><td><code>expected a newline between statements</code></td><td>文がくっついている</td></tr>
+          <tr><td><code>expression too deep</code></td><td>入れ子が 32 を超える</td></tr>
+          <tr><td><code>expression too large</code></td><td>節が 256 を超える</td></tr>
+          <tr><td><code>too many statements</code></td><td>文が 64 を超える</td></tr>
+          <tr><td><code>name arena full</code></td><td>名前の場が 4096 バイトを超える</td></tr>
+          <tr><td><code>null source</code></td><td>ソースが無い</td></tr>
+          <tr><td><code>List is not in this phase</code></td><td><code>List</code>、<code>{...}</code>、<code>f{...}</code></td></tr>
+          <tr><td><code>Power needs a base and an exponent</code></td><td>引数が無い</td></tr>
+          <tr><td><code>Power takes two arguments</code></td><td>引数が二個でない</td></tr>
+          <tr><td><code>Power exponent must be an integer 0..12</code></td><td>指数が整数リテラル 0..12 でない</td></tr>
+          <tr><td><code>a pattern is only legal on the left of :=</code></td><td>パターンが左辺以外にある</td></tr>
+          <tr><td><code>the head must be a name</code></td><td>頭が名前でない</td></tr>
+          <tr><td><code>missing head</code></td><td>頭の節が無い</td></tr>
+          <tr><td><code>cannot lower this form</code></td><td>入れ子の <code>=</code> や <code>:=</code>、下げ方の無い節</td></tr>
+          <tr><td><code>the left of = must be a name</code></td><td><code>=</code> の左が名前でない</td></tr>
+          <tr><td><code>the left of := must be a name or a pattern</code></td><td><code>:=</code> の左がそれ以外</td></tr>
+          <tr><td><code>a definition takes one pattern</code></td><td>パターンが二個以上、またはパターン以外の引数</td></tr>
+          <tr><td><code>Set needs two arguments</code></td><td><code>Set</code> の引数が無い</td></tr>
+          <tr><td><code>Set takes two arguments</code></td><td><code>Set</code> の引数が二個でない</td></tr>
+          <tr><td><code>too many bindings</code></td><td>新しい <code>=</code> が 17 個目</td></tr>
+          <tr><td><code>bad binding</code></td><td>束縛する名前の長さが範囲外</td></tr>
+          <tr><td><code>Forth buffer full</code></td><td>翻訳結果が 8192 バイトを超える</td></tr>
+          <tr><td><code>bad node</code></td><td>節の番号が範囲外</td></tr>
+          <tr><td><code>Forth rejected a lowered line</code></td><td><code>forth_eval</code> がその行を拒んだ。予約の <code>GL-</code> 語もここ</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="section" id="picture">
+      <h2>13. 絵の式 (Picture Expressions)</h2>
+      <div class="lang-ja">
+        試料器は局の部品と、Eval が数にする行を読みます。FCode は出しません。<code>x</code> と <code>y</code> はその点です。部品は渡された <code>(x, y)</code>、Eval の数の行は <code>(0, 0)</code> です。だから Eval の <code>x</code> は 0 で、課程ファイルの自由な <code>x</code> は Forth の語です。この読みに <code>:=</code>、パターン、注釈、リストはありません。<code>{x, a, b}</code> は絵の範囲で、同じ波括弧を <code>mx_parse</code> に渡すと <code>List</code> になり、第12節で翻訳が失敗します。
+      </div>
+      <div class="lang-ja">
+        数は十進で、先頭の <code>.</code> も数です。名前は <code>x</code> <code>y</code> <code>I</code> <code>Pi</code> <code>E</code> です。<code>I</code> は虚数単位、<code>Pi</code> と <code>E</code> は実数の定数です。それ以外の裸の名前は <code>unknown name</code> です。演算子は <code>+ - * / ^</code> で、<code>+</code> と <code>-</code> が最も弱く、<code>*</code> と <code>/</code> が中、<code>^</code> が最も強く右結合です。前置の <code>+</code> と <code>-</code> は次の原子に付きます。<code>-a ^ 2</code> は <code>(-a) ^ 2</code> です。空白の暗黙の積はありません。呼び出しは <code>Head[args]</code> で、引数は 4 個までです。5 個目以降は構文だけ読み、計算には入りません。
+      </div>
+      <table class="market-table">
+        <thead>
+          <tr><th>頭</th><th>引数</th><th>値</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>Plus</code></td><td>0..4</td><td>和。零個は 0</td></tr>
+          <tr><td><code>Times</code></td><td>0..4</td><td>積。零個は 1</td></tr>
+          <tr><td><code>Subtract</code> <code>Divide</code> <code>Power</code></td><td>2</td><td>複素</td></tr>
+          <tr><td><code>Sin</code> <code>Cos</code> <code>Tan</code> <code>Sec</code> <code>Sinh</code> <code>Cosh</code> <code>Tanh</code> <code>Sech</code> <code>Coth</code> <code>Exp</code> <code>Log</code> <code>Sqrt</code></td><td>1</td><td>複素</td></tr>
+          <tr><td><code>Gamma</code> <code>Zeta</code> <code>Erf</code> <code>ExpIntegralE</code> <code>AiryAi</code></td><td>1</td><td>複素。<code>Zeta</code> は交代級数、<code>Gamma</code> は Lanczos</td></tr>
+          <tr><td><code>Abs</code> <code>Re</code> <code>Im</code> <code>Arg</code> <code>ArcSin</code> <code>ArcCos</code> <code>ArcTan</code> <code>SinIntegral</code> <code>EllipticK</code></td><td>1</td><td>実数。虚部は 0。<code>ArcSin</code> と <code>ArcCos</code> は実部を −1 から 1 に切る。<code>ArcTan</code> は実部の atan</td></tr>
+          <tr><td><code>BesselJ</code> <code>ChebyshevT</code></td><td>2</td><td>複素。第一引数は実数の整数、−20 から 40</td></tr>
+          <tr><td><code>LegendreP</code> <code>HermiteH</code> <code>LaguerreL</code></td><td>2</td><td>実数。第一引数は同じ整数。0 以下は 1</td></tr>
+          <tr><td><code>EllipticF</code> <code>JacobiSN</code></td><td>2</td><td>実部を使う。結果は実数</td></tr>
+          <tr><td><code>Hypergeometric1F1</code></td><td>3</td><td>複素</td></tr>
+        </tbody>
+      </table>
+      <p class="lang-fig">個数が違う頭、および次数が −20 から 40 の実数の整数でない頭は <code>unknown head</code> です。<code>BesselJ</code> は計算の前に次数の符号を落とし、9 以上は 8 にします。閉じない括弧は <code>missing )</code> または <code>missing ]</code>、行の余りは <code>trailing input</code>、読めない数は <code>bad number</code>、式が始まれないときは <code>expected value</code> です。<code>base.bmf</code> の注釈は、この表の目録です。そのファイルが実行するのは <code>sq[x_] := Power[x, 2]</code> だけです。</p>
+      <div class="lang-ascii">Plot[expr, {x, a, b}]
+Plot3D[expr, {x, a, b}, {y, c, d}]
+ParametricPlot[{Re[expr], Im[expr]}, {x, a, b}]</div>
+      <p class="lang-fig">絵の読みは <code>notebook_bmf.c</code> です。波括弧の最初のカンマより前は読み飛ばし、続く二つの数が範囲です。範囲の名前は <code>x</code> や <code>y</code> を束縛しません。式の中の <code>x</code> と <code>y</code> が試料の点です。<code>Plot</code> の縦の範囲は −6 から 6 です。<code>ParametricPlot</code> は最初の引数の中の <code>Re[...]</code> を試料の式にします。両端が等しい範囲は <code>empty domain</code> です。括弧が要る形に括弧が無いときは <code>picture needs brackets</code>、対応が壊れているときは <code>picture brackets do not match</code>、長すぎるときは <code>picture is too long</code> です。高さは、虚部が小さければ実部、そうでなければ絶対値で、±6 の外は対数で畳みます。</p>
+      <div class="lang-ja">
+        Eval の一行は、最初に通った読みが答えです。空行は <code>empty</code> です。<code>@PART</code> を含む行は <code>part structure is edited in the BMF file</code> です。<code>Get["path"]</code>、<code>&lt;&lt;"path"</code>、<code>&lt;&lt;path</code> はファイルを <code>mx_eval</code> します。探し方と二十一局の表は <a href="Notebook.html">Notebook</a> です。<code>Plot</code>、<code>Plot3D</code>、<code>ParametricPlot</code> は Visualizer に渡り、Eval の答えは <code>picture on the visualizer</code> です。壊れた絵は Eval に残り、Visualizer には渡りません。<code>:=</code> を含まず試料器が受ける行は、<code>(0, 0)</code> の複素値です。残りは <code>mx_eval</code> です。定義、または値を残さない行は <code>ok</code> です。値を残す行は、そのセルの十進です。
+      </div>
+      <div class="lang-en">
+        The sampler is the picture language. <code>mx_eval</code> is the lesson language. An Eval line that contains <code>:=</code> skips the sampler. A station file's braces are ranges for the picture reader. The same braces are <code>List</code> in <code>mx_parse</code>.
+      </div>
+    </div>
+
+    <div class="section" id="lessons">
+      <h2>14. 三課 (Three Lessons)</h2>
+      <div class="lang-ja">
+        三本は <code>mx_eval</code> が実行します。第1課 <code>assets/math/01_arithmetic.bmf</code> は、読む順に 5、20、1、100 です。第2課は第9節の四行で、窓の語が引数を消費します。第3課 <code>assets/math/03_square.bmf</code> の <code>sq[7]</code> は 49 です。下絵 <code>04_surface.bmf</code> は翻訳までで、実行は第11節の失敗です。<code>base.bmf</code> は局ではなく、試料器の目録と、同じ <code>sq</code> の定義です。
+      </div>
+      <div class="lang-ja">
+        <a href="Notebook.html">Notebook</a> の二つの窓が机です。Math Visualizer は局を描き、開くと Riemann（VI）、ファイルは <code>assets/math/lib/06_riemann_zeta.bmf</code> です。左右は二十一局、上下は BMF の <code>@PART</code> です。画面が直すのは今の部品の式で、部品の名前と数はファイルです。Eval は <code>In[n]:=</code> と <code>Out[n]=</code> で、起動時に <code>sq[x_] := Power[x, 2]</code> が入っています。Visualizer の網は、予約のオペコードを待たず GDEV に描きます。
       </div>
       <div class="lang-note">
         シェルに Math の動詞はありません。<code>forth</code> と <code>sps</code> だけが、今日の端末から言語前置端を開きます。

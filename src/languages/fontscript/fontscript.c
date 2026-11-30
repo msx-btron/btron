@@ -355,6 +355,39 @@ static SFT_Font *fs_face(const char *name) {
     return font;
 }
 
+static float fs_stringwidth(void *ud, const char *str, int len, float size,
+                            const char *font) {
+    SFT_Font *face;
+    SFT sft;
+    float w;
+    int i;
+    (void)ud;
+    if (!str || len <= 0) return 0.0f;
+    if (size < 1.0f) size = 1.0f;
+    if (size > 96.0f) size = 96.0f;
+    face = fs_face(font);
+    if (!face) return 0.0f;
+    memset(&sft, 0, sizeof(sft));
+    sft.font = face;
+    sft.xScale = (double)size;
+    sft.yScale = (double)size;
+    sft.flags = SFT_DOWNWARD_Y;
+    w = 0.0f;
+    for (i = 0; i < len; i++) {
+        unsigned char ch = (unsigned char)str[i];
+        SFT_Glyph glyph;
+        SFT_GMetrics m;
+        if (ch < 32 || ch > 126) ch = '?';
+        if (sft_lookup(&sft, (SFT_UChar)ch, &glyph) < 0 ||
+            sft_gmetrics(&sft, glyph, &m) < 0) {
+            w += size * 0.5f;
+            continue;
+        }
+        w += (float)m.advanceWidth;
+    }
+    return w;
+}
+
 static void fs_show(void *ud, const char *str, int len, float x, float y, float size,
                     const char *font, float r, float g, float b) {
     FsPage *p = (FsPage *)ud;
@@ -623,6 +656,7 @@ int fs_render_ps(const char *ps_path, const char *png_path, char *err, size_t er
     sink.stroke = fs_stroke;
     sink.fill = fs_fill;
     sink.show = fs_show;
+    sink.stringwidth = fs_stringwidth;
     sink.showpage = fs_showpage;
     sink.newpath = fs_newpath;
     if (ps_forth_init(ps, vm, &cfg, &sink) != 0) {

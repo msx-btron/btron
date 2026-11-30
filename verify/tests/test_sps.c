@@ -132,17 +132,17 @@ static void test_n64_ps_to_pdf_transpilation(void) {
     /* Verify Catalog and Page Tree */
     assert(strstr(pdf_buf, "/Type /Catalog") != NULL);
     assert(strstr(pdf_buf, "/Type /Pages") != NULL);
-    assert(strstr(pdf_buf, "/Count 9") != NULL); /* 9 pages in n64.ps slice */
+    assert(strstr(pdf_buf, "/Count 6") != NULL); /* 6 pages in the R4300 notebook */
 
     /* Verify Fonts */
     assert(strstr(pdf_buf, "/BaseFont /Times-Roman") != NULL);
     assert(strstr(pdf_buf, "/BaseFont /Times-Bold") != NULL);
     assert(strstr(pdf_buf, "/BaseFont /Helvetica-Bold") != NULL);
 
-    /* Verify Specific Text Content from n64.ps */
-    assert(strstr(pdf_buf, "HARDWARE AND SOFTWARE INSTALLATION NOTES") != NULL);
-    assert(strstr(pdf_buf, "R4300 CPU") != NULL);
-    assert(strstr(pdf_buf, "Reality Coprocessor") != NULL);
+    /* Phrases from the clean-room R4300 notebook. */
+    assert(strstr(pdf_buf, "The R4300 Notebook") != NULL);
+    assert(strstr(pdf_buf, "not an R5000") != NULL);
+    assert(strstr(pdf_buf, "raylib") != NULL);
 
     /* Verify Cross-Reference and Trailer */
     assert(strstr(pdf_buf, "xref") != NULL);
@@ -151,7 +151,7 @@ static void test_n64_ps_to_pdf_transpilation(void) {
     assert(strstr(pdf_buf, "%%EOF") != NULL);
 
     free(pdf_buf);
-    TEST_PASS("doc/ps/n64.ps transpiled to valid 9-page doc/pdf/n64.pdf");
+    TEST_PASS("doc/ps/n64.ps transpiled to valid 6-page doc/pdf/n64.pdf");
 }
 
 static void test_review_annotation_and_incremental_pdf(void) {

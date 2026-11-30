@@ -6,6 +6,9 @@
  * The subset is the one used by doc/ps/sample.ps and doc/ps/n64.ps:
  * procedures, /name exch def locals, globaldict /name literal put,
  * page =string cvs, and the painting operators.
+ * Font words are findfont, scalefont, setfont, selectfont, show,
+ * and stringwidth. show moves the pen by the same advance
+ * stringwidth returns. Neither word kerns.
  */
 #include <btron/ps_forth.h>
 #include <rt/fix16.h>
@@ -90,6 +93,20 @@ static const char *ps_str(PsForth *ps, int id, int *len) {
     if (id < 1 || id > (int)ps->nstrs) return NULL;
     if (len) *len = (int)ps->strs[id].len;
     return ps->pool + ps->strs[id].off;
+}
+
+/* Width of text in the current face. The painter supplies the advance. */
+static float ps_text_width(PsForth *ps, const char *text, int len) {
+    const char *font = "Palatino";
+    float size = 10.0f;
+    if (ps->cur_font >= 1 && ps->cur_font <= (int)ps->nfonts) {
+        font = ps->fonts[ps->cur_font - 1].name;
+        size = ps->fonts[ps->cur_font - 1].size;
+    }
+    if (ps->sink.stringwidth) {
+        return ps->sink.stringwidth(ps->sink.user_data, text, len, size, font);
+    }
+    return (float)len * size * 0.5f;
 }
 
 static void ps_moveto(PsForth *ps, float x, float y) {
@@ -304,9 +321,47 @@ static void ps_dispatch(ForthVM *vm, uint8_t sub) {
             ps->sink.show(ps->sink.user_data, text, len, ps->cx, ps->cy, size, font,
                           ps->r, ps->g, ps->b);
         }
-        if (ps->have_pt) ps->cx += (float)len * size * 0.5f;
+        if (ps->have_pt) ps->cx += ps_text_width(ps, text, len);
         break;
     }
+    case PS_SUB_STRINGWIDTH:
+        if (ps_need(vm, 1)) return;
+        id = (int)forth_pop(vm);
+        text = ps_str(ps, id, &len);
+        if (!text) {
+            ps_fail(vm, "stringwidth bad string");
+            return;
+        }
+        x = ps_text_width(ps, text, len);
+        forth_push(vm, (forth_cell_t)fix16_from_float(x));
+        forth_push(vm, (forth_cell_t)fix16_from_float(0.0f));
+        break;
+    case PS_SUB_SELECTFONT:
+        if (ps_need(vm, 2)) return;
+        y = ps_q(forth_pop(vm));
+        id = (int)forth_pop(vm);
+        text = ps_str(ps, id, &len);
+        if (!text) {
+            ps_fail(vm, "selectfont bad name");
+            return;
+        }
+        for (n = 0; n < (int)ps->nfonts; n++) {
+            if (strcmp(ps->fonts[n].name, text) == 0) {
+                ps->fonts[n].size = y;
+                ps->cur_font = n + 1;
+                return;
+            }
+        }
+        if (ps->nfonts >= PS_FORTH_FONTS || len <= 0 || len >= PS_FORTH_NAME) {
+            ps_fail(vm, "font table full");
+            return;
+        }
+        memcpy(ps->fonts[ps->nfonts].name, text, (size_t)len);
+        ps->fonts[ps->nfonts].name[len] = '\0';
+        ps->fonts[ps->nfonts].size = y;
+        ps->nfonts++;
+        ps->cur_font = (int)ps->nfonts;
+        break;
     case PS_SUB_SHOWPAGE:
         if (ps->sink.showpage) ps->sink.showpage(ps->sink.user_data, ps->page);
         ps->page++;
@@ -421,6 +476,8 @@ static const struct {
     { "scalefont",    PS_SUB_SCALEFONT },
     { "setfont",      PS_SUB_SETFONT },
     { "show",         PS_SUB_SHOW },
+    { "stringwidth",  PS_SUB_STRINGWIDTH },
+    { "selectfont",   PS_SUB_SELECTFONT },
     { "showpage",     PS_SUB_SHOWPAGE },
     { "ps-mul",       PS_SUB_MUL },
     { "ps-div",       PS_SUB_DIV },

@@ -92,7 +92,7 @@
         </div>
         <div class="lang-card">
           <h3>FontScript</h3>
-          <p>拡張子 <code>.ps</code> と <code>.brf</code>。同じ接頭辞 <code>0x07</code> の <code>0x80</code> から <code>0x9B</code>。組版の前置端です。表題の名前は P-Script。<code>src/languages/postscript/ps_forth.c</code>。</p>
+          <p>拡張子 <code>.ps</code> と <code>.brf</code>。同じ接頭辞 <code>0x07</code> の <code>0x80</code> から <code>0x9D</code>。組版の前置端です。表題の名前は P-Script。<code>src/languages/postscript/ps_forth.c</code>。</p>
         </div>
         <div class="lang-card">
           <h3>Math</h3>
@@ -390,7 +390,7 @@ F4 b(lit).8     F5 b(lit).16    FF end1</div>
     </div>
 
     <div class="section" id="ps">
-      <h2>11. FontScript（接頭辞 0x07、副 0x80–0x9B）</h2>
+      <h2>11. FontScript（接頭辞 0x07、副 0x80–0x9D）</h2>
       <div class="lang-ja">
         表に出す名前は FontScript、表題の名前は P-Script です。組版の前置端です。頁を Forth に下げ、コロンコンパイラが FCode を出します。経路、フォント、グレーの保存は <code>PsForth</code> の固定配列です。プール 48 KiB、文字列 512、フォント 8、経路点 64、<code>gsave</code> は 8 段、大域 16、局所は 1 フレーム 8 個でフレームは 4 段、トークンバッファ 8192 です。JavaScript の頁エンジンはありません。
       </div>
@@ -416,11 +416,13 @@ F4 b(lit).8     F5 b(lit).16    FF end1</div>
           <tr><td><code>8E</code></td><td><code>findfont</code></td><td>フォントを名前で探す。名前は 40 バイト</td></tr>
           <tr><td><code>8F</code></td><td><code>scalefont</code></td><td>サイズを掛ける</td></tr>
           <tr><td><code>90</code></td><td><code>setfont</code></td><td>現在のフォントにする</td></tr>
-          <tr><td><code>91</code></td><td><code>show</code></td><td>文字列を現在点に出す</td></tr>
+          <tr><td><code>91</code></td><td><code>show</code></td><td>文字列を現在点に出す。現在点は送り幅だけ進む。カーニングはしない</td></tr>
           <tr><td><code>92</code></td><td><code>showpage</code></td><td>頁を終える</td></tr>
           <tr><td><code>93</code>–<code>95</code></td><td><code>mul</code> <code>div</code> <code>idiv</code></td><td>FontScript の綴りの算術。Forth の <code>*</code> <code>/</code> とは別の副番号</td></tr>
           <tr><td><code>96</code>–<code>98</code></td><td><code>enter</code> <code>local</code> <code>leave</code></td><td>局所フレーム。B-Review の束縛</td></tr>
           <tr><td><code>99</code>–<code>9B</code></td><td><code>gset</code> <code>gget</code> <code>cvs</code></td><td>大域の書き読みと、数から文字列</td></tr>
+          <tr><td><code>9C</code></td><td><code>stringwidth</code></td><td>現在の顔の送り幅を返す。縦は 0。カーニングはしない</td></tr>
+          <tr><td><code>9D</code></td><td><code>selectfont</code></td><td>名前とサイズで現在のフォントを決める</td></tr>
         </tbody>
       </table>
       <div class="lang-note">
@@ -513,7 +515,7 @@ F4 b(lit).8     F5 b(lit).16    FF end1</div>
         <li><code>include/btron/forth_def.h</code> — トークン、ベンダー副番号、FBC1 第7版、セルプロファイル</li>
         <li><code>include/btron/forth_vm.h</code> — 仮想機械、デバイスノード、評価</li>
         <li><code>include/btron/bsf.h</code> — B-Sound の副番号 <code>0x01</code>–<code>0x39</code> と量子の定数</li>
-        <li><code>include/btron/ps_forth.h</code> — FontScript の副番号 <code>0x80</code>–<code>0x9B</code>。表題の名前は P-Script</li>
+        <li><code>include/btron/ps_forth.h</code> — FontScript の副番号 <code>0x80</code>–<code>0x9D</code>。表題の名前は P-Script</li>
         <li><code>src/languages/forth/forth_compiler.c</code> — 第7版の書き手と読み手</li>
         <li><code>src/languages/forth/forth_disassembler.c</code> — <code>k_op</code> <code>k_ext2</code> <code>k_vendor</code> <code>k_bsf</code></li>
         <li><code>src/languages/forth/forth_vm32.c</code> — 窓のスタック効果と評価器</li>

@@ -1,0 +1,276 @@
+%!PS-Adobe-3.0
+%%Title: R4300 Notebook
+%%Creator: B-System
+%%Pages: 6
+%%EndComments
+
+% Original clean-room note. The CPU is the R4300. It is not an R5000.
+% Libraries named here are libdragon, raylib4Nintendo64, and Tiny3D.
+
+/Frame {
+  0.8 setlinewidth
+  0.12 0.22 0.38 setrgbcolor
+  newpath 36 28 moveto 540 0 rlineto 0 736 rlineto -540 0 rlineto closepath stroke
+  0 0 0 setrgbcolor
+} def
+
+/Head {
+  /Helvetica-Bold findfont 11 scalefont setfont
+  0.12 0.22 0.38 setrgbcolor
+  54 748 moveto (R4300 notebook) show
+  0.5 setlinewidth
+  newpath 54 738 moveto 504 0 rlineto stroke
+  0 0 0 setrgbcolor
+} def
+
+/Foot {
+  /n exch def
+  /Helvetica findfont 9 scalefont setfont
+  0.35 0.35 0.38 setrgbcolor
+  0.4 setlinewidth
+  newpath 54 56 moveto 504 0 rlineto stroke
+  54 40 moveto (Clean-room note. Open libraries. Not a vendor manual.) show
+  530 40 moveto n =string cvs show
+  0 0 0 setrgbcolor
+} def
+
+/Body {
+  /Helvetica findfont 11 scalefont setfont
+  0 0 0 setrgbcolor
+} def
+
+/T {
+  /y exch def
+  /s exch def
+  54 y moveto s show
+} def
+
+/Mid {
+  /y exch def
+  /s exch def
+  s stringwidth pop 2 div 306 exch sub y moveto s show
+} def
+
+/Box {
+  /h exch def
+  /w exch def
+  /y exch def
+  /x exch def
+  1.0 setlinewidth
+  0.12 0.22 0.38 setrgbcolor
+  newpath
+  x y moveto
+  w 0 rlineto
+  0 h rlineto
+  w neg 0 rlineto
+  closepath stroke
+  0 0 0 setrgbcolor
+} def
+
+/Lab {
+  /y exch def
+  /x exch def
+  /s exch def
+  x y moveto s show
+} def
+
+% Page 1. Title. stringwidth centers the title. Two shows share one baseline.
+Frame
+Head
+/Helvetica-Bold findfont 22 scalefont setfont
+(The R4300 Notebook) 688 Mid
+/Helvetica findfont 12 scalefont setfont
+0.25 0.25 0.28 setrgbcolor
+(Open libraries for the Nintendo 64 CPU) 658 Mid
+Body
+(The processor in this console is the NEC VR4300.) 610 T
+(It is an R4300i. The instruction set is MIPS III.) 592 T
+(It is not an R5000. The R5000 is a MIPS IV chip) 574 T
+(made for workstations. It is not on this board.) 556 T
+54 520 moveto
+(The VR4300 runs at 93.75 MHz. ) show
+(It is not an R5000.) show
+(This note is original. The facts are public, and) 480 T
+(the libraries below are open source. No vendor) 462 T
+(manual and no vendor SDK are used.) 444 T
+(Three open doors are enough to draw a frame:) 408 T
+(libdragon, a GCC SDK that can use 64-bit ops.) 384 T
+(raylib4Nintendo64, immediate drawing on that SDK.) 366 T
+(Tiny3D, a native 3D path beside the same SDK.) 348 T
+(The pages after this one name the blocks, the) 312 T
+(calls, and the path from a draw call to the screen.) 294 T
+1 Foot
+showpage
+
+% Page 2. A new arrangement of the public blocks.
+Frame
+Head
+/Helvetica-Bold findfont 16 scalefont setfont
+(Blocks around the R4300) 700 T
+Body
+(The drawing is a new layout. The names are the) 668 T
+(public block names. The picture is not a copy.) 650 T
+/Helvetica-Bold findfont 11 scalefont setfont
+54 612 150 36 Box
+(Cartridge) 70 624 Lab
+280 612 240 36 Box
+(RDRAM, 4 MiB) 296 624 Lab
+54 520 150 48 Box
+(VR4300) 70 538 Lab
+280 520 240 48 Box
+(RCP at 62.5 MHz) 296 538 Lab
+292 468 100 36 Box
+(RSP) 324 480 Lab
+408 468 100 36 Box
+(RDP) 440 480 Lab
+54 390 130 36 Box
+(PIF) 96 402 Lab
+210 390 110 36 Box
+(VI) 250 402 Lab
+346 390 110 36 Box
+(AI) 386 402 Lab
+0.45 setlinewidth
+0.12 0.22 0.38 setrgbcolor
+newpath 129 612 moveto 129 568 lineto 204 568 lineto stroke
+newpath 400 612 moveto 400 568 lineto stroke
+newpath 129 520 moveto 129 426 lineto 119 426 lineto stroke
+newpath 400 520 moveto 400 426 lineto 265 426 lineto stroke
+newpath 400 468 moveto 400 426 lineto stroke
+Body
+(The cartridge reaches RDRAM across the PI.) 340 T
+(The VR4300 and the RCP share that memory.) 322 T
+(The VI scans a picture out. The AI scans sound.) 304 T
+(The PIF boots the board and talks to the pads.) 286 T
+(An Expansion Pak adds another 4 MiB of RDRAM.) 268 T
+(None of these boxes is an R5000.) 250 T
+2 Foot
+showpage
+
+% Page 3. Open libraries.
+Frame
+Head
+/Helvetica-Bold findfont 16 scalefont setfont
+(Open libraries on the VR4300) 700 T
+Body
+(libdragon is the open SDK under the other two.) 664 T
+(Its GCC speaks C11 and can emit 64-bit R4300) 646 T
+(operations. Shop games used a 32-bit ABI, which) 628 T
+(leaves those operations unused. This note does not.) 610 T
+(rdpq queues raster work for the RDP.) 580 T
+(rspq schedules tasks on the RSP.) 562 T
+(The mixer runs on the RSP, up to 32 channels.) 544 T
+(A preview branch also has OpenGL 1.1, with one) 526 T
+(path on the RSP and a reference path on the CPU.) 508 T
+(raylib4Nintendo64 is a zlib port of raylib.) 470 T
+(The build name is PLATFORM_NINTENDO64.) 452 T
+(A frame is immediate. Open a window, begin,) 434 T
+(draw, end, and close. The window is a buffer) 416 T
+(in RDRAM. Draw calls become RDP work.) 398 T
+(Tiny3D is a third door: native triangles on the) 360 T
+(same SDK. It is not raylib, and it is not vendor) 342 T
+(microcode. Use it when the immediate calls are) 324 T
+(too far from the metal.) 306 T
+(ROMs from these libraries run on Ares, and on) 268 T
+(cartridges that load a homebrew image.) 250 T
+3 Foot
+showpage
+
+% Page 4. One raylib frame, written as the call order.
+Frame
+Head
+/Helvetica-Bold findfont 16 scalefont setfont
+(One frame, in call order) 700 T
+Body
+(The list is the public raylib order. On this port) 664 T
+(each draw call is RDP work through libdragon.) 646 T
+(The loop itself is the VR4300. The R5000 does) 628 T
+(not run the ROM.) 610 T
+/Times-Roman findfont 11 scalefont setfont
+0.08 0.16 0.32 setrgbcolor
+(include raylib.h) 574 T
+(x = 40) 552 T
+(InitWindow 320 240 disk) 534 T
+(while the window stays open) 516 T
+(BeginDrawing) 498 T
+(ClearBackground black) 480 T
+(DrawCircle x 120 radius 12) 462 T
+(DrawText R4300 at 16 16 size 20) 444 T
+(EndDrawing) 426 T
+(x = x + 2) 408 T
+(CloseWindow) 384 T
+Body
+(320 by 240 is a full television frame.) 348 T
+(The circle walks until the window closes.) 330 T
+(DrawText is the top of the stack on the next page.) 312 T
+(rdpq is the layer under it. The VR4300 only) 294 T
+(feeds that layer. It does not paint the pixels.) 276 T
+4 Foot
+showpage
+
+% Page 5. What the compiler sees. Not an R5000.
+Frame
+Head
+/Helvetica-Bold findfont 16 scalefont setfont
+(What the compiler sees) 700 T
+Body
+(MIPS III. Thirty-two general registers. An FPU.) 664 T
+(The instruction cache is 16 KiB. The data cache) 646 T
+(is 8 KiB. Both are direct-mapped. Those sizes) 628 T
+(are the published VR4300 figures.) 610 T
+(KSEG0 is the cached window at 80000000 hex.) 574 T
+(KSEG1 is the uncached window at A0000000 hex.) 556 T
+(That split is ordinary MIPS. It is not special) 538 T
+(to this board, and it is not an R5000 feature.) 520 T
+(libdragon GCC may use the 64-bit forms of the) 484 T
+(registers. The older 32-bit calling convention) 466 T
+(does not. Pick one ABI and stay with it.) 448 T
+(Do not assemble this ROM as an R5000.) 412 T
+(That chip is MIPS IV and dual-issue. Its caches,) 394 T
+(its opcodes, and its boards are different.) 376 T
+(A binary built for it will not boot here.) 358 T
+(When the C is plain, the fast path is raylib.) 322 T
+(When a frame needs the raster unit itself, drop) 304 T
+(to rdpq. The same CPU runs both.) 286 T
+5 Foot
+showpage
+
+% Page 6. Frame path. Original stack, not a pipeline figure from a manual.
+Frame
+Head
+/Helvetica-Bold findfont 16 scalefont setfont
+(From DrawText to the screen) 700 T
+Body
+(Read the stack from the top. Each box is one) 664 T
+(open layer. The arrows are just lines.) 646 T
+/Helvetica-Bold findfont 11 scalefont setfont
+170 590 260 32 Box
+(DrawText / DrawCircle) 190 600 Lab
+170 530 260 32 Box
+(rdpq command list) 190 540 Lab
+170 470 260 32 Box
+(RDP paints RDRAM) 190 480 Lab
+170 410 260 32 Box
+(VI scans the picture) 190 420 Lab
+0.6 setlinewidth
+0.12 0.22 0.38 setrgbcolor
+newpath 300 590 moveto 300 562 lineto stroke
+newpath 300 530 moveto 300 502 lineto stroke
+newpath 300 470 moveto 300 442 lineto stroke
+460 530 110 32 Box
+(rspq / RSP) 472 540 Lab
+0.45 setlinewidth
+newpath 430 546 moveto 460 546 lineto stroke
+Body
+(The RSP holds 4 KiB of code and 4 KiB of data,) 360 T
+(plus a short vector unit. rspq is the queue.) 342 T
+(libdragon runs its mixer there. The OpenGL) 324 T
+(preview can run a path there too.) 306 T
+(raylib is the fast way to put up a picture.) 270 T
+(rdpq is the next step down, when a circle and) 252 T
+(a string are not the whole frame. Tiny3D is) 234 T
+(the native triangle door beside those two.) 216 T
+(The VR4300 stays free to run the game.) 180 T
+(The R5000 is still not in the machine.) 162 T
+6 Foot
+showpage
+%%EOF

@@ -49,7 +49,9 @@ enum {
     PS_SUB_LEAVE,
     PS_SUB_GSET,
     PS_SUB_GGET,
-    PS_SUB_CVS
+    PS_SUB_CVS,
+    PS_SUB_STRINGWIDTH,
+    PS_SUB_SELECTFONT
 };
 
 typedef struct PsForthSink {
@@ -62,6 +64,9 @@ typedef struct PsForthSink {
     void (*fill)(void *ud, float r, float g, float b, int eofill);
     void (*show)(void *ud, const char *str, int len, float x, float y, float size,
                  const char *font, float r, float g, float b);
+    /* Horizontal advance of str in this face. No kerning. 0 if unknown. */
+    float (*stringwidth)(void *ud, const char *str, int len, float size,
+                         const char *font);
     void (*showpage)(void *ud, int page);
     void (*newpath)(void *ud);
 } PsForthSink;
