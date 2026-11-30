@@ -26,12 +26,19 @@
 #include <btron/tip.h>
 #include <btron/t_editor.h>
 #include <drivers/virtio/virtio.h>
+#include <drivers/virtio/virtio_blk.h>
 /* The desk's own private header: it declares the seven window openers, the
  * shared painters' helpers and orch_inval_all(), and it pulls in
  * <apps/orchestra.h> -> <media/gst_rt.h> for OrchView.  Declaring the openers
  * again here would be a second copy of a signature that orchestra_*.c already
  * owns, which is how the desk drifts. */
 #include <orchestra_desk.h>
+#include <btron/notebook.h>
+#include <btron/bsf.h>
+#include "../src/apps/notebook/notebook_int.h"
+
+extern WND *open_synth_window(void);
+extern WND *open_synth_about_window(void);
 
 /* Forward declarations for Settings applet window openers */
 extern WND* open_control_panel_window(void);
@@ -166,6 +173,22 @@ int virtio_sound_open(uint32_t sample_rate, uint8_t channels)
     (void)channels;
     return 0;
 }
+
+/* Drive Setup is linked for its window. This harness has no VirtIO block
+ * device, so the scan sees an empty bus and the twins never call it. */
+int virtio_blk_get_device_count(void) { return 0; }
+uint64_t virtio_blk_get_capacity(int dev_idx) { (void)dev_idx; return 0; }
+int virtio_blk_read_sectors(int dev_idx, uint64_t sector, void *buf, uint32_t count)
+{
+    (void)dev_idx; (void)sector; (void)buf; (void)count;
+    return -1;
+}
+int virtio_blk_write_sectors(int dev_idx, uint64_t sector, const void *buf, uint32_t count)
+{
+    (void)dev_idx; (void)sector; (void)buf; (void)count;
+    return -1;
+}
+BlkDev *blk_virtio_create(int dev_idx) { (void)dev_idx; return NULL; }
 
 /* GTerm's `ps` walks the kernel's task table.  src/cores/core_init.c owns the walking and the
  * row formatting and is not in this link, so answer with the true thing -- "no table to walk"
@@ -489,10 +512,218 @@ static void capture_msx_windows(GDEV *dev) {
     }
 }
 
+/* Notebook and Synth share the HAL frame. Each key is one navigation step.
+ * Loops are capped at the catalogue limits (21 stations, 6 parts, 26 tracks,
+ * 20 parts). A picture from Eval is posted on the same canvas. */
+static void dump_nb(GDEV *dev, WND *viz) {
+    char path[160];
+    if (!viz) return;
+    snprintf(path, sizeof path, "/tmp/btron_raw_screens/Notebook_%02d_%d.raw",
+             nb_station_no(), nb_part_index() + 1);
+    dump_window_rect(dev, viz, path);
+}
+
+static void dump_synth(GDEV *dev, WND *wnd) {
+    const BsfTelemetry *t = bsf_get_telemetry();
+    const BsfTrackInfo *tr;
+    char path[160];
+    int id = 0;
+    int part = 1;
+    if (!wnd || !t) return;
+    tr = bsf_get_track_info(t->track_idx);
+    if (tr) id = tr->id;
+    if (id < 1) id = t->track_idx + 1;
+    part = t->part_idx + 1;
+    snprintf(path, sizeof path, "/tmp/btron_raw_screens/Synth_%02d_%d.raw", id, part);
+    dump_window_rect(dev, wnd, path);
+}
+
+static void capture_notebook_steps(GDEV *dev) {
+    WND *viz;
+    WND *chat;
+    int guard;
+    int stations;
+
+    reset_isolation_state(dev);
+    viz = open_notebook_window();
+    chat = open_notebook_chat_window();
+    if (!viz) {
+        fprintf(stderr, "[NOTEBOOK] visualizer did not open\n");
+        return;
+    }
+    viz->focused = TRUE;
+    redraw_all_windows();
+
+    if (chat) {
+        int x0 = chat->bounds.left - 4;
+        int y0 = chat->bounds.top - 30;
+        int x1 = viz->bounds.right + 6;
+        int y1 = viz->bounds.bottom + 6;
+        int cy = chat->bounds.bottom + 6;
+        if (x0 < 0) x0 = 0;
+        if (y0 < 0) y0 = 0;
+        if (cy > y1) y1 = cy;
+        dump_raw_region(dev, x0, y0, x1 - x0, y1 - y0,
+                        "Notebook desk",
+                        "/tmp/btron_raw_screens/Notebook_Desk.raw");
+        dump_window_rect(dev, chat, "/tmp/btron_raw_screens/Notebook_Eval.raw");
+    }
+    dump_nb(dev, viz);
+
+    /* Up/Down on the station that opens (Riemann, four parts). */
+    guard = 0;
+    while (nb_part_index() + 1 < nb_part_count() && guard < NB_PARTS) {
+        send_key(viz, BTRON_KEY_DOWN);
+        dump_nb(dev, viz);
+        guard++;
+    }
+    guard = 0;
+    while (nb_part_index() != 0 && guard < NB_PARTS) {
+        send_key(viz, BTRON_KEY_UP);
+        guard++;
+    }
+
+    /* Left/Right across the baked catalogue. One frame per station, part 1,
+     * then each remaining part, so every library picture is on disk. */
+    stations = nb_station_count;
+    if (stations > 21) stations = 21;
+    guard = 0;
+    while (nb_station_no() != 1 && guard < 21) {
+        send_key(viz, BTRON_KEY_RIGHT);
+        guard++;
+    }
+    guard = 0;
+    while (guard < stations) {
+        int parts;
+        int pguard = 0;
+        while (nb_part_index() != 0 && pguard < NB_PARTS) {
+            send_key(viz, BTRON_KEY_UP);
+            pguard++;
+        }
+        dump_nb(dev, viz);
+        parts = nb_part_count();
+        if (parts > NB_PARTS) parts = NB_PARTS;
+        pguard = 0;
+        while (nb_part_index() + 1 < parts && pguard < NB_PARTS) {
+            send_key(viz, BTRON_KEY_DOWN);
+            dump_nb(dev, viz);
+            pguard++;
+        }
+        if (nb_station_no() >= stations) break;
+        send_key(viz, BTRON_KEY_RIGHT);
+        guard++;
+    }
+
+    /* Eval picture: overlay, then Escape restores the part. */
+    if (nb_port_post("Plot3D[Sin[x]*Cos[y], {x, -6, 6}, {y, -6, 6}]") == 0) {
+        inval_wnd(viz);
+        redraw_all_windows();
+        dump_window_rect(dev, viz, "/tmp/btron_raw_screens/Notebook_Debug.raw");
+        send_key(viz, BTRON_KEY_ESCAPE);
+    } else {
+        fprintf(stderr, "[NOTEBOOK] picture post failed: %s\n", nb_last_error());
+    }
+
+    simulate_menu_click(viz, 1); /* Navigate(N) */
+    redraw_all_windows();
+    dump_window_rect(dev, viz, "/tmp/btron_raw_screens/Notebook_Menu.raw");
+
+    reset_isolation_state(dev);
+    {
+        WND *about = open_notebook_about_window();
+        if (about) {
+            redraw_all_windows();
+            dump_window_rect(dev, about, "/tmp/btron_raw_screens/Notebook_About.raw");
+        }
+    }
+}
+
+static void capture_synth_steps(GDEV *dev) {
+    WND *wnd;
+    const BsfTelemetry *t;
+    int ntracks;
+    int guard;
+
+    reset_isolation_state(dev);
+    wnd = open_synth_window();
+    if (!wnd) {
+        fprintf(stderr, "[SYNTH] window did not open\n");
+        return;
+    }
+    wnd->focused = TRUE;
+    redraw_all_windows();
+    ntracks = bsf_get_track_count();
+    printf("[SYNTH] catalogue %d\n", ntracks);
+    if (ntracks < 1) {
+        dump_window_rect(dev, wnd, "/tmp/btron_raw_screens/Synth_Empty.raw");
+        return;
+    }
+    if (ntracks > 26) ntracks = 26;
+
+    /* Part 1 of track 1, then the rest of that track, then every track. */
+    guard = 0;
+    while (guard < 26) {
+        int pguard;
+        t = bsf_get_telemetry();
+        if (!t) break;
+        pguard = 0;
+        while (t->part_idx != 0 && pguard < 20) {
+            send_key(wnd, BTRON_KEY_UP);
+            t = bsf_get_telemetry();
+            pguard++;
+        }
+        dump_synth(dev, wnd);
+        /* Up/Down is shown in full on the opening track. Later tracks keep part 1. */
+        t = bsf_get_telemetry();
+        if (t && t->track_idx == 0) {
+            pguard = 0;
+            while (t && t->part_idx + 1 < t->part_count && pguard < 20) {
+                send_key(wnd, BTRON_KEY_DOWN);
+                dump_synth(dev, wnd);
+                t = bsf_get_telemetry();
+                pguard++;
+            }
+        }
+        pguard = 0;
+        t = bsf_get_telemetry();
+        while (t && t->part_idx != 0 && pguard < 20) {
+            send_key(wnd, BTRON_KEY_UP);
+            t = bsf_get_telemetry();
+            pguard++;
+        }
+        if (guard + 1 >= ntracks) break;
+        send_key(wnd, BTRON_KEY_RIGHT);
+        guard++;
+    }
+
+    simulate_menu_click(wnd, 0); /* File(F) */
+    redraw_all_windows();
+    dump_window_rect(dev, wnd, "/tmp/btron_raw_screens/Synth_Menu.raw");
+
+    reset_isolation_state(dev);
+    {
+        WND *about = open_synth_about_window();
+        if (about) {
+            redraw_all_windows();
+            dump_window_rect(dev, about, "/tmp/btron_raw_screens/Synth_About.raw");
+        }
+    }
+}
+
+static void capture_hal_twins(GDEV *dev) {
+    printf("==========================================================\n");
+    printf(" Notebook and Synth — one frame per navigation step\n");
+    printf("==========================================================\n");
+    capture_notebook_steps(dev);
+    capture_synth_steps(dev);
+}
+
 int main(int argc, char **argv) {
     int msx_only = 0;
+    int twins_only = 0;
     for (int i = 1; i < argc; i++) {
         if (argv[i] && strcmp(argv[i], "--msx") == 0) msx_only = 1;
+        if (argv[i] && strcmp(argv[i], "--twins") == 0) twins_only = 1;
     }
 
     printf("==========================================================\n");
@@ -511,6 +742,15 @@ int main(int argc, char **argv) {
         return 1;
     }
     init_wnd_mgr(dev);
+
+    if (twins_only) {
+        capture_hal_twins(dev);
+        cls_dev(dev);
+        printf("==========================================================\n");
+        printf(" Captured Notebook and Synth navigation steps.\n");
+        printf("==========================================================\n");
+        return 0;
+    }
 
     if (msx_only) {
         capture_msx_windows(dev);
@@ -1110,6 +1350,8 @@ int main(int argc, char **argv) {
 
         pmc_set_style(WM_STYLE_BEOS);
     }
+
+    capture_hal_twins(dev);
 
     cls_dev(dev);
     printf("==========================================================\n");

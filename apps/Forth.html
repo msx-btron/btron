@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Forth — B-Forth と FCode 仮想機械 | B-System</title>
-  <meta name="description" content="B-System の Forth。一つの IEEE 1275 FCode 仮想機械、FBC1 第7版、デバイスツリー、BTRON 窓、B-Sound、PostScript 前置端、M 式の着地先。同梱の ackermann.fth、mandelbrot.fth、正弦プリミティブ、蛙の鳴き。" >
+  <title>Forth — A-Forth と FCode 仮想機械 | B-System</title>
+  <meta name="description" content="B-System の Forth。一つの IEEE 1275 FCode 仮想機械、FBC1 第7版、デバイスツリー、BTRON 窓、B-Sound、P-Script 前置端、M 式の着地先。同梱の ackermann.fth、mandelbrot.fth、正弦プリミティブ、蛙の鳴き。" >
   <link rel="stylesheet" href="../index.css">
   <link rel="stylesheet" href="../settings/settings.css">
   <link rel="stylesheet" href="apps.css">
@@ -35,10 +35,10 @@
 
   <div class="setting-hero">
     <div class="setting-hero-icon"><img src="../assets/svg/1F4BB.svg" alt="" width="64" height="64"></div>
-    <h1>Forth（B-Forth）</h1>
+    <h1>A-Forth</h1>
     <div class="setting-hero-badge">FBC1 第7版 · IEEE 1275 FCode · 一つの仮想機械 · 16 / 32 / 64 ビットセル</div>
     <div class="subtitle">スタック言語、デバイスツリー、BTRON の窓、DSP ファームウェア、組版の前置端が、同じバイト列に着地する。<br>
-      <span style="font-size:0.9em; opacity:0.85;">"One FCode machine. PostScript, B-Sound, and the window words are prefixes on that machine. Mathematica is an M-expression front end, not a second interpreter."</span>
+      <span style="font-size:0.9em; opacity:0.85;">"One FCode machine. P-Script, B-Sound, and the window words are prefixes on that machine. Mathematica is an M-expression front end, not a second interpreter."</span>
     </div>
     <div class="lang-tag">Language Manual · オペコード全表 · 同梱ソース四本</div>
   </div>
@@ -47,7 +47,7 @@
     <a href="index.html" class="back-link">← アプリケーション一覧 (Applications Index)</a>
 
     <div class="tagline-card">
-      <strong>Forth</strong> — B-System の低水準言語であり、起動ファームウェアのデバイスツリー言語でもあります。ソースはコロン定義です。コンパイラ <code>forthc</code> はそれを FBC1 第7版のイメージに収め、評価器は IEEE 1275 の1バイト FCode を実行します。PostScript と B-Sound は接頭辞 <code>0x07</code> の副オペコードです。BTRON の窓は接頭辞 <code>0x06</code> です。デバイスツリーは接頭辞 <code>0x02</code> です。Mathematica は独自のオペコード帯を持たず、M 式をこの同じ語に下げます。<br>
+      <strong>Forth</strong> — B-System の低水準言語であり、起動ファームウェアのデバイスツリー言語でもあります。ソースはコロン定義です。コンパイラ <code>forthc</code> はそれを FBC1 第7版のイメージに収め、評価器は IEEE 1275 の1バイト FCode を実行します。P-Script と B-Sound は接頭辞 <code>0x07</code> の副オペコードです。BTRON の窓は接頭辞 <code>0x06</code> です。デバイスツリーは接頭辞 <code>0x02</code> です。Mathematica は独自のオペコード帯を持たず、M 式をこの同じ語に下げます。<br>
       <span style="display:block; margin-top:0.45rem; font-size:0.88rem; color:#6b4f7e;">
         "The page that used to be Firmware listed only the device-tree words. Those words are still here, in the ext2 table. The rest of this page is the machine they sit on."
       </span>
@@ -66,7 +66,7 @@
         <a href="#ext2">8. デバイスツリー</a>
         <a href="#btron">9. BTRON の窓</a>
         <a href="#bsf">10. B-Sound</a>
-        <a href="#ps">11. PostScript</a>
+        <a href="#ps">11. P-Script</a>
         <a href="#mx">12. Mathematica の着地</a>
         <a href="#samples">13. 同梱プログラム</a>
         <a href="#sources">14. ソース</a>
@@ -83,7 +83,7 @@
       <h2>1. 一つの機械 (One Machine)</h2>
       <div class="lang-grid">
         <div class="lang-card">
-          <h3>Forth</h3>
+          <h3>A-Forth</h3>
           <p>拡張子 <code>.fth</code>。コロン定義、定数、変数。一般のプログラムと、窓を開く対話です。<code>src/languages/forth/</code>。</p>
         </div>
         <div class="lang-card">
@@ -91,8 +91,8 @@
           <p>拡張子 <code>.bsf</code>。接頭辞 <code>0x07</code>、副番号 <code>0x01</code> から <code>0x39</code>。DSP の量子時間の中で鳴るファームウェアです。<code>src/media/dsp/dsp_bsf.c</code>。</p>
         </div>
         <div class="lang-card">
-          <h3>PostScript</h3>
-          <p>拡張子 <code>.ps</code> と <code>.brf</code>。同じ接頭辞 <code>0x07</code> の <code>0x80</code> から <code>0x9B</code>。組版の前置端です。<code>src/languages/postscript/ps_forth.c</code>。</p>
+          <h3>P-Script</h3>
+          <p>拡張子 <code>.ps</code> と <code>.brf</code>。同じ接頭辞 <code>0x07</code> の <code>0x80</code> から <code>0x9B</code>。組版の前置端です。<code>src/languages/postsctipt/ps_forth.c</code>。</p>
         </div>
         <div class="lang-card">
           <h3>Mathematica</h3>
@@ -100,7 +100,7 @@
         </div>
       </div>
       <div class="lang-en">
-        <b>No second virtual machine.</b> <code>ps_forth.h</code> says the PostScript front end lowers a page to Forth and the colon compiler emits FCode. B-Sound is the same prefix, a lower band of sub-opcodes. Window words are vendor prefix <code>0x06</code>.
+        <b>No second virtual machine.</b> <code>ps_forth.h</code> says the P-Script front end lowers a page to Forth and the colon compiler emits FCode. B-Sound is the same prefix, a lower band of sub-opcodes. Window words are vendor prefix <code>0x06</code>.
       </div>
     </div>
 
@@ -385,12 +385,12 @@ F4 b(lit).8     F5 b(lit).16    FF end1</div>
         </tbody>
       </table>
       <div class="lang-en">
-        The enum in <code>bsf.h</code> is contiguous from <code>BSF_SUB_FMUL = 0x01</code> through <code>BSF_SUB_SAMPLES_FETCH</code>, which is <code>0x39</code>. PostScript begins at <code>0x80</code> on this same prefix, so the two bands do not share a sub-opcode.
+        The enum in <code>bsf.h</code> is contiguous from <code>BSF_SUB_FMUL = 0x01</code> through <code>BSF_SUB_SAMPLES_FETCH</code>, which is <code>0x39</code>. P-Script begins at <code>0x80</code> on this same prefix, so the two bands do not share a sub-opcode.
       </div>
     </div>
 
     <div class="section" id="ps">
-      <h2>11. PostScript（接頭辞 0x07、副 0x80–0x9B）</h2>
+      <h2>11. P-Script（接頭辞 0x07、副 0x80–0x9B）</h2>
       <div class="lang-ja">
         組版の前置端です。頁を Forth に下げ、コロンコンパイラが FCode を出します。経路、フォント、グレーの保存は <code>PsForth</code> の固定配列です。プール 48 KiB、文字列 512、フォント 8、経路点 64、<code>gsave</code> は 8 段、大域 16、局所は 1 フレーム 8 個でフレームは 4 段、トークンバッファ 8192 です。JavaScript の頁エンジンはありません。
       </div>
@@ -418,13 +418,13 @@ F4 b(lit).8     F5 b(lit).16    FF end1</div>
           <tr><td><code>90</code></td><td><code>setfont</code></td><td>現在のフォントにする</td></tr>
           <tr><td><code>91</code></td><td><code>show</code></td><td>文字列を現在点に出す</td></tr>
           <tr><td><code>92</code></td><td><code>showpage</code></td><td>頁を終える</td></tr>
-          <tr><td><code>93</code>–<code>95</code></td><td><code>mul</code> <code>div</code> <code>idiv</code></td><td>PostScript の綴りの算術。Forth の <code>*</code> <code>/</code> とは別の副番号</td></tr>
+          <tr><td><code>93</code>–<code>95</code></td><td><code>mul</code> <code>div</code> <code>idiv</code></td><td>P-Script の綴りの算術。Forth の <code>*</code> <code>/</code> とは別の副番号</td></tr>
           <tr><td><code>96</code>–<code>98</code></td><td><code>enter</code> <code>local</code> <code>leave</code></td><td>局所フレーム。B-Review の束縛</td></tr>
           <tr><td><code>99</code>–<code>9B</code></td><td><code>gset</code> <code>gget</code> <code>cvs</code></td><td>大域の書き読みと、数から文字列</td></tr>
         </tbody>
       </table>
       <div class="lang-note">
-        <code>subs_for</code> が接頭辞 <code>0x07</code> に返す表は <code>k_bsf</code> だけです。PostScript の副番号は、今日の逆アセンブラでは名前の付かない <code>bsf</code> バイトとして見えます。実行するのは <code>ps_forth.c</code> です。第二の仮想機械がある、という意味ではありません。
+        <code>subs_for</code> が接頭辞 <code>0x07</code> に返す表は <code>k_bsf</code> だけです。P-Script の副番号は、今日の逆アセンブラでは名前の付かない <code>bsf</code> バイトとして見えます。実行するのは <code>ps_forth.c</code> です。第二の仮想機械がある、という意味ではありません。
       </div>
     </div>
 
@@ -513,7 +513,7 @@ F4 b(lit).8     F5 b(lit).16    FF end1</div>
         <li><code>include/btron/forth_def.h</code> — トークン、ベンダー副番号、FBC1 第7版、セルプロファイル</li>
         <li><code>include/btron/forth_vm.h</code> — 仮想機械、デバイスノード、評価</li>
         <li><code>include/btron/bsf.h</code> — B-Sound の副番号 <code>0x01</code>–<code>0x39</code> と量子の定数</li>
-        <li><code>include/btron/ps_forth.h</code> — PostScript の副番号 <code>0x80</code>–<code>0x9B</code></li>
+        <li><code>include/btron/ps_forth.h</code> — P-Script の副番号 <code>0x80</code>–<code>0x9B</code></li>
         <li><code>src/languages/forth/forth_compiler.c</code> — 第7版の書き手と読み手</li>
         <li><code>src/languages/forth/forth_disassembler.c</code> — <code>k_op</code> <code>k_ext2</code> <code>k_vendor</code> <code>k_bsf</code></li>
         <li><code>src/languages/forth/forth_vm32.c</code> — 窓のスタック効果と評価器</li>

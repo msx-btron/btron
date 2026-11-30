@@ -66,7 +66,7 @@ endif
         segui-screens tbios-tools tbios-roms test-tbios \
         test-mozc test-editor test-hmi test-tad test-chat test-wylie verify test-fs test-sps test-chokanji test-quake test-replay \
         test-hull test-view test-secret test-render test-drone test-drone-all test-zexall msx-trace \
-        test-mars-capture test-forth-compiler test-forth-ackermann \
+        test-mars-capture test-forth-compiler test-forth-ackermann test-mx \
         run-posix run-qemu run-kernel run-yoko run-yoko4 run-sakamura run-foma run-uefi run-eufi run-uefu run-pc98 run-m68k run-ps2 run-mips debug-virtio debug-gdb clean \
         ps2-cfg ps2-dials \
         pi400 pi400-payload flash-pi400 fetch-pi400-fw \
@@ -208,6 +208,7 @@ CLU_APPS_SRCS = src/apps/clu/fs.c \
                 src/languages/forth/forth_vm32.c \
                 src/languages/forth/forth_devtree.c \
                 src/languages/forth/forth_compiler.c \
+                src/languages/mathematica/mx_forth.c \
                 src/languages/forth/forth_disassembler.c \
                 src/languages/forth/forth_verifier.c \
                 src/rt/common/scalar/mem.c \
@@ -283,6 +284,14 @@ COMMON_SRCS = src/desktop/display/dp_core.c   \
               src/apps/clarity/clarity_book.c   \
               src/apps/browser/pdf_reader.c     \
               src/apps/review/review.c         \
+              src/apps/notebook/notebook_bmf.c \
+              src/apps/notebook/notebook_session.c \
+              src/apps/notebook/notebook_repl.c \
+              src/apps/notebook/notebook_eval.c \
+              src/apps/notebook/notebook_catalog.c \
+              src/apps/notebook/notebook_viz.c \
+              src/apps/notebook/notebook_chat.c \
+              src/apps/notebook/notebook.c \
               src/media/player/audio_player.c  \
               src/rt/common/scalar/fix16.c       \
               src/rt/common/scalar/math.c        \
@@ -675,6 +684,14 @@ ARM64_APPS_SRCS = \
     src/apps/chokanji/launchers.c   \
     src/apps/browser/pdf_reader.c      \
     src/apps/review/review.c          \
+    src/apps/notebook/notebook_bmf.c \
+    src/apps/notebook/notebook_session.c \
+    src/apps/notebook/notebook_repl.c \
+    src/apps/notebook/notebook_eval.c \
+    src/apps/notebook/notebook_catalog.c \
+    src/apps/notebook/notebook_viz.c \
+    src/apps/notebook/notebook_chat.c \
+    src/apps/notebook/notebook.c \
     src/fs/blk_file.c          \
     src/fs/blk_qcow2.c         \
     src/media/sdk/mars.c       \
@@ -964,7 +981,26 @@ $(TEST_FORTH_ACK_BIN): verify/tests/test_forth_ackermann.c $(FORTH_FBC_SRCS)
 test-forth-ackermann: $(TEST_FORTH_ACK_BIN)
 	./$(TEST_FORTH_ACK_BIN)
 
-test-forth: test-clu-forth test-forth-perf test-tfw-forth test-mars-capture test-fbc test-forth-compiler test-forth-ackermann
+TEST_MX_BIN = ./.build/test_mx
+$(TEST_MX_BIN): verify/tests/test_mx.c src/languages/mathematica/mx_forth.c $(FORTH_FBC_SRCS)
+	@mkdir -p ./.build
+	$(CC) $(CFLAGS) $^ -o $@
+
+test-mx: $(TEST_MX_BIN)
+	./$(TEST_MX_BIN)
+
+TEST_NB_BIN = ./.build/test_notebook
+$(TEST_NB_BIN): verify/tests/test_notebook.c src/apps/notebook/notebook_eval.c \
+		src/apps/notebook/notebook_catalog.c src/apps/notebook/notebook_bmf.c \
+		src/apps/notebook/notebook_session.c src/apps/notebook/notebook_repl.c \
+		src/languages/mathematica/mx_forth.c $(FORTH_FBC_SRCS)
+	@mkdir -p ./.build
+	$(CC) $(CFLAGS) -Isrc/apps/notebook $^ -o $@ -lm
+
+test-notebook: $(TEST_NB_BIN)
+	./$(TEST_NB_BIN)
+
+test-forth: test-clu-forth test-forth-perf test-tfw-forth test-mars-capture test-fbc test-forth-compiler test-forth-ackermann test-mx test-notebook
 
 CHOKANJI_GOLDEN   ?= $(if $(wildcard hda.golden),hda.golden,hda.qcow2)
 CHOKANJI_RW_IMAGE  = ./.build/hda.rw.qcow2
@@ -3726,7 +3762,7 @@ test-tbios: $(TEST_TBIOS_DIFF_BIN) $(TEST_TBIOS_CORE_BIN) $(TEST_TBIOS_VIDEO_BIN
 	@./$(TEST_TBIOS_DISK_BIN)
 	@./$(TEST_BMSX_CFG_BIN)
 
-test: test-forth-compiler test-forth-ackermann test-tad test-editor test-chat test-mozc test-wylie test-hmi test-ski test-tracker test-deskclip test-settings test-global-menu test-app-menu test-review test-drivesetup test-virtio-blk test-installer test-storage-images test-fs test-hd64180 test-aurel-vault test-bmsx-cfg test-tbios test-quake test-ps2-softfloat test-arm-aeabi test-hdmi-audio test-usb-audio test-bt-audio test-ps2-gs-pack test-ps2-gs-env test-ps2-gs-rec test-ps2-vu1-geom test-ps2-vu0-kernel test-gscube-nexus test-ps2-gs-poster test-ps2-gs-read test-ps2-gs-tex test-ps2-pointer test-ps2-fused-row test-ps2-gif-ring test-ps2-paintw test-eegs-raster test-eegs-geom test-eegs-present test-picogl-bin test-picogl-raster test-gl-math test-gl-backend-choice test-ps2-fb-order test-grid-map test-xmb-atlas test-ps2-opengl-routing test-gl-context test-nexus-ring test-compositor test-ps2-iso9660 test-demo-paths test-printf-float test-ps2-cdvd-loop
+test: test-forth-compiler test-forth-ackermann test-mx test-tad test-editor test-chat test-mozc test-wylie test-hmi test-ski test-tracker test-deskclip test-settings test-global-menu test-app-menu test-review test-drivesetup test-virtio-blk test-installer test-storage-images test-fs test-hd64180 test-aurel-vault test-bmsx-cfg test-tbios test-quake test-ps2-softfloat test-arm-aeabi test-hdmi-audio test-usb-audio test-bt-audio test-ps2-gs-pack test-ps2-gs-env test-ps2-gs-rec test-ps2-vu1-geom test-ps2-vu0-kernel test-gscube-nexus test-ps2-gs-poster test-ps2-gs-read test-ps2-gs-tex test-ps2-pointer test-ps2-fused-row test-ps2-gif-ring test-ps2-paintw test-eegs-raster test-eegs-geom test-eegs-present test-picogl-bin test-picogl-raster test-gl-math test-gl-backend-choice test-ps2-fb-order test-grid-map test-xmb-atlas test-ps2-opengl-routing test-gl-context test-nexus-ring test-compositor test-ps2-iso9660 test-demo-paths test-printf-float test-ps2-cdvd-loop
 	@echo "=========================================================="
 	@echo " ALL B-SYSTEM TEST SUITES PASSED (100% SUCCESS)!"
 	@echo "=========================================================="
@@ -4033,6 +4069,14 @@ CAPTURE_SCREENS_SRCS = tools/capture_screens.c \
                        src/apps/clarity/clarity_book.c \
                        src/apps/browser/pdf_reader.c \
                        src/apps/review/review.c \
+                       src/apps/notebook/notebook_bmf.c \
+                       src/apps/notebook/notebook_session.c \
+                       src/apps/notebook/notebook_repl.c \
+                       src/apps/notebook/notebook_eval.c \
+                       src/apps/notebook/notebook_catalog.c \
+                       src/apps/notebook/notebook_viz.c \
+                       src/apps/notebook/notebook_chat.c \
+                       src/apps/notebook/notebook.c \
                        src/desktop/font/schrift.c \
                        src/desktop/font/font_mgr.c \
                        src/desktop/graphics/gles/gl_dispatch.c \
@@ -4076,6 +4120,11 @@ screenshots: $(CAPTURE_SCREENS_BIN)
 	@./$(CAPTURE_SCREENS_BIN)
 	@python3 scripts/screen_raw_to_png.py
 	@python3 scripts/screen_populate_doc.py
+
+screenshots-twins: $(CAPTURE_SCREENS_BIN)
+	@mkdir -p img/screens /tmp/btron_raw_screens
+	./$(CAPTURE_SCREENS_BIN) --twins
+	@python3 scripts/screen_raw_to_png.py
 
 sreenshots: screenshots
 

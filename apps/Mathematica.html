@@ -38,9 +38,9 @@
     <h1>Mathematica（M 式）</h1>
     <div class="setting-hero-badge">M-expression · 拡張子 .bmf · 同じ FCode · 窓は 0x06 · 教育は Math</div>
     <div class="subtitle">式の頭と引数で書く言語です。実行は Forth の仮想機械が受け持ちます。<br>
-      <span style="font-size:0.9em; opacity:0.85;">"An M-expression front end onto the FCode machine. Window words are the vendor opcodes already listed on the Forth page. The compiler directory is not in this tree."</span>
+      <span style="font-size:0.9em; opacity:0.85;">"An M-expression front end onto the FCode machine. Window words are the vendor opcodes already listed on the Forth page. mx_forth.c lowers a .bmf file to Forth, and forth_eval emits the FCode."</span>
     </div>
-    <div class="lang-tag">Language Manual · Web MVP · ネイティブの翻訳器は未収録</div>
+    <div class="lang-tag">Language Manual · 翻訳器は mx_forth.c · OpenGL の帯は未収録</div>
   </div>
 
   <div class="setting-content">
@@ -49,7 +49,7 @@
     <div class="tagline-card">
       <strong>Mathematica</strong> — この言語の表面は M 式です。頭 <code>f</code> と引数 <code>a</code>、<code>b</code> は <code>f[a, b]</code> と書き、完全形は <code>f[a, b]</code> そのものです。中置の <code>a + b</code> は入力の糖で、完全形は <code>Plus[a, b]</code> です。下げる先は <a href="Forth.html">Forth</a> の既存オペコードです。第二の仮想機械は作りません。ファイルの拡張子 <code>.bmf</code> は <code>ps_forth.h</code> が、言語フォルダの並びとともに予約しています。<br>
       <span style="display:block; margin-top:0.45rem; font-size:0.88rem; color:#6b4f7e;">
-        "Web first, as with the other desks. The educational series is edu/Math.html. src/languages/mathematica/ does not exist yet, and this page does not pretend that a session can evaluate an M-expression today."
+        "The educational series is edu/Math.html. The three lessons in assets/math run through mx_forth.c. The surface sketch lowers to GL- words that the virtual machine does not execute yet."
       </span>
     </div>
 
@@ -126,13 +126,42 @@ f[x_] := x * x</div>
 WndClear[RGB[255, 248, 240], w]
 WndRect[RGB[190, 24, 93], 16, 16, 80, 48, w]
 WndUpdate[w]</div>
-      <p class="lang-fig">図。教育コースの最初の窓。評価は、翻訳器が収録されてからこの形のまま動きます。今日動く同じ絵は、Forth の <code>wnd-open</code> で書けます。</p>
+      <p class="lang-fig">図。教育コースの最初の窓。<code>assets/math/02_window.bmf</code> がこの四行で、翻訳器は Forth の <code>WND-OPEN</code> に下げます。</p>
+      <div class="lang-ja">
+        曲面は、同じベンダー接頭辞 <code>0x06</code> の空きに置きます。窓の語は <code>0x20</code> から <code>0x2D</code>、アトムと <code>FAR</code> は <code>0x2E</code> から <code>0x31</code> です。その後ろ、<code>0x40</code> から <code>0x51</code> を OpenGL の即時モードに予約します。バイトは <code>forth_def.h</code> にはまだ入れていません。翻訳器が出す Forth の語だけが、今日のソースにあります。色のセルは 0 から 255 の整数で、オペコードが <code>gl_ops_t</code> の浮動小数へ縮めます。<code>Plot3D</code> はオペコードではなく、頂点を繰り返す翻訳側のループです。
+      </div>
+      <table class="market-table">
+        <thead>
+          <tr><th>M 式</th><th>Forth の語</th><th>予約</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>GlViewport[x, y, w, h]</code></td><td><code>GL-VIEWPORT</code></td><td><code>06 40</code></td></tr>
+          <tr><td><code>GlClearColor[r, g, b, a]</code></td><td><code>GL-CLEAR-COLOR</code></td><td><code>06 41</code></td></tr>
+          <tr><td><code>GlClear[mask]</code></td><td><code>GL-CLEAR</code></td><td><code>06 42</code></td></tr>
+          <tr><td><code>GlMatrixMode[mode]</code></td><td><code>GL-MATRIX-MODE</code></td><td><code>06 43</code></td></tr>
+          <tr><td><code>GlLoadIdentity[]</code></td><td><code>GL-LOAD-IDENTITY</code></td><td><code>06 44</code></td></tr>
+          <tr><td><code>GlOrtho[l, r, b, t, n, f]</code></td><td><code>GL-ORTHO</code></td><td><code>06 45</code></td></tr>
+          <tr><td><code>GlFrustum[l, r, b, t, n, f]</code></td><td><code>GL-FRUSTUM</code></td><td><code>06 46</code></td></tr>
+          <tr><td><code>GlTranslate[x, y, z]</code></td><td><code>GL-TRANSLATE</code></td><td><code>06 47</code></td></tr>
+          <tr><td><code>GlRotate[angle, x, y, z]</code></td><td><code>GL-ROTATE</code></td><td><code>06 48</code></td></tr>
+          <tr><td><code>GlScale[x, y, z]</code></td><td><code>GL-SCALE</code></td><td><code>06 49</code></td></tr>
+          <tr><td><code>GlBegin[mode]</code></td><td><code>GL-BEGIN</code></td><td><code>06 4A</code></td></tr>
+          <tr><td><code>GlEnd[]</code></td><td><code>GL-END</code></td><td><code>06 4B</code></td></tr>
+          <tr><td><code>GlVertex[x, y, z]</code></td><td><code>GL-VERTEX</code></td><td><code>06 4C</code></td></tr>
+          <tr><td><code>GlNormal[x, y, z]</code></td><td><code>GL-NORMAL</code></td><td><code>06 4D</code></td></tr>
+          <tr><td><code>GlColor[r, g, b]</code></td><td><code>GL-COLOR</code></td><td><code>06 4E</code></td></tr>
+          <tr><td><code>GlEnable[cap]</code></td><td><code>GL-ENABLE</code></td><td><code>06 4F</code></td></tr>
+          <tr><td><code>GlDisable[cap]</code></td><td><code>GL-DISABLE</code></td><td><code>06 50</code></td></tr>
+          <tr><td><code>GlShadeModel[mode]</code></td><td><code>GL-SHADE-MODEL</code></td><td><code>06 51</code></td></tr>
+        </tbody>
+      </table>
+      <p class="lang-fig">図。曲面に要る即時モードだけです。照明、テクスチャ、ディスプレイリストは <code>gl_ops_t</code> にありますが、最初の絵には使いません。<code>Triangles</code> は 4、<code>Projection</code> は 5889、<code>Modelview</code> は 5888、<code>ColorBuffer</code> は 16384 です。これらは <code>include/graphics/gl.h</code> の値です。</p>
     </div>
 
     <div class="section">
       <h2>教育コース (The Math Series)</h2>
       <div class="lang-ja">
-        ネイティブのアプリケーションより先に、頁を置きます。コースは <a href="../edu/Math.html">Math</a> です。算術、一つの窓、定義、の三課で始まります。コースのソースは M 式で、着地先はこの頁の表です。コース自身は問題と図を持ち、オペコード表はこちらに残します。
+        コースは <a href="../edu/Math.html">Math</a> の三課と、<a href="Notebook.html">Notebook</a> の二つの窓です。Math Visualizer は局を描き、開くと Riemann（VI）です。下の入力は今の部品の式だけを変えます。部品の名前と数は BMF の頭にあり、Eval の窓は <code>In[n]:=</code> と <code>Out[n]=</code> です。<code>Plot</code>、<code>Plot3D</code>、<code>ParametricPlot</code> は Visualizer に絵を渡します。ソースは <code>assets/math/</code> の課程と、<code>assets/math/lib/</code> の二十一局です。算術、窓、定義の三本は、今日の仮想機械が実行します。曲面の下絵 <code>04_surface.bmf</code> は、上の予約帯を待つ下絵です。Visualizer の網は、そのオペコードを待たず GDEV に描きます。
       </div>
       <div class="lang-note">
         シェルに <code>mathematica</code> という動詞はありません。<code>forth</code> と <code>sps</code> だけが、今日の端末から言語前置端を開きます。

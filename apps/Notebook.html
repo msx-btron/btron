@@ -3,11 +3,104 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Notebook – 電子手帳 | B-System Specification</title>
-  <meta name="description" content="電子手帳（Notebook）は、B-Systemの仕様に準拠したC99実装アプリケーション。手書きメモ、テキスト、図形セグメントを混在記録する電子ノートアプレット。">
+  <title>Notebook — 数学帳 | B-System</title>
+  <meta name="description" content="Notebook は二つの窓です。Math Visualizer は Riemann から開き、BMF の @PART を上下で移動し、下欄は今の部品の式だけを編集します。Eval は In[n] と Out[n] で、Plot は同じプロセスから Visualizer に渡します。">
   <link rel="stylesheet" href="../index.css">
   <link rel="stylesheet" href="../settings/settings.css">
   <link rel="stylesheet" href="apps.css">
+  <style>
+    .nb-pair {
+      display: grid;
+      grid-template-columns: minmax(220px, 340px) minmax(0, 1fr);
+      gap: 14px;
+      margin: 1.2rem 0 0.4rem;
+    }
+    .nb-win {
+      background: #050609;
+      border: 1px solid #808080;
+      box-shadow: 1px 1px 0 #404040;
+      min-width: 0;
+      color: #E6E1D6;
+      font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    }
+    .nb-title {
+      height: 22px;
+      line-height: 22px;
+      padding: 0 8px;
+      background: #000080;
+      color: #fff;
+      font-family: "Noto Sans JP", sans-serif;
+      font-size: 12px;
+    }
+    .nb-log { padding: 10px 12px 14px; font-size: 12px; line-height: 1.55; }
+    .nb-log p { margin: 0 0 4px; }
+    .nb-log .in { color: #E8A454; }
+    .nb-log .out { color: #E6E1D6; }
+    .nb-top {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      height: 38px;
+      padding: 0 10px;
+      background: #0A0D13;
+      border-bottom: 1px solid #2E2418;
+      font-size: 11px;
+    }
+    .nb-eye {
+      width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0;
+      background: radial-gradient(circle at 38% 35%, #ffbd9e 0%, #e03a22 46%, #4a0704 100%);
+    }
+    .nb-id { letter-spacing: 0.12em; }
+    .nb-id b { display: block; font-weight: 500; color: #E6E1D6; }
+    .nb-id span { display: block; color: #E8A454; font-size: 10px; }
+    .nb-station { flex: 1; min-width: 0; }
+    .nb-station b, .nb-station span {
+      display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .nb-station span { color: #7FD4CC; }
+    .nb-pills { display: flex; gap: 4px; }
+    .nb-pills i {
+      font-style: normal;
+      padding: 2px 6px;
+      border: 1px solid rgba(230,225,214,0.28);
+      color: #E6E1D6;
+      font-size: 10px;
+      letter-spacing: 0.06em;
+    }
+    .nb-plot {
+      height: 168px;
+      background:
+        linear-gradient(rgba(230,225,214,0.08) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(230,225,214,0.08) 1px, transparent 1px),
+        #050609;
+      background-size: 25% 25%;
+      position: relative;
+    }
+    .nb-plot svg { position: absolute; inset: 12px 16px; width: calc(100% - 32px); height: calc(100% - 24px); }
+    .nb-bot {
+      background: #0A0D13;
+      border-top: 1px solid #2E2418;
+      padding: 6px 10px 8px;
+      font-size: 11px;
+    }
+    .nb-bot .meta { display: flex; justify-content: space-between; gap: 8px; color: #E8A454; }
+    .nb-bot .meta span:last-child { color: #7FD4CC; }
+    .nb-field {
+      margin: 4px 0;
+      padding: 3px 6px;
+      background: #0F131C;
+      border: 1px solid #2E2418;
+      color: #E6E1D6;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+    .nb-caret { display: inline-block; width: 6px; height: 11px; background: #E8A454; vertical-align: -1px; }
+    .nb-bot .formula { color: #E6E1D6; white-space: nowrap; overflow: hidden; }
+    .nb-bot .hint { color: #6B6862; margin-top: 2px; }
+    @media (max-width: 800px) {
+      .nb-pair { grid-template-columns: 1fr; }
+    }
+  </style>
 </head>
 <body>
   <nav class="sticky" aria-label="Site navigation">
@@ -20,7 +113,7 @@
 <li><a href="index.html" class="active">Applications</a></li>
 <li><a href="../devices/index.html">Devices</a></li>
 <li><a href="../doc/index.html">Books</a></li>
-<li><a href=\"https://depot.btron.pro/\">Downloads</a></li>
+<li><a href="https://depot.btron.pro/">Downloads</a></li>
 </ul>
     </div>
   </nav>
@@ -28,121 +121,348 @@
   <nav class="setting-nav">
     <a href="../index.html">B-System</a>
     <span class="sep">/</span>
-    <a href="../index.html#apps-section">Applications</a>
+    <a href="index.html">Applications</a>
     <span class="sep">/</span>
     <span class="current">Notebook</span>
   </nav>
 
   <div class="setting-hero">
-    <div class="setting-hero-icon"><img src="../assets/svg/1F4D3.svg" alt="📓" width="64" height="64"></div>
-    <h1>電子手帳 (Notebook)</h1>
-    <div class="setting-hero-badge">電子手帳 · BTRON3 3.20 準拠 · C99 実装</div>
-    <div class="subtitle">Notebook アプリケーションの機能仕様および内部構造<br><span style="font-size:0.9em; opacity:0.85;">"Functional and architectural specification of the Notebook application component."</span></div>
+    <div class="setting-hero-icon"><img src="../assets/svg/1F4D3.svg" alt="" width="64" height="64"></div>
+    <h1>Notebook（数学帳）</h1>
+    <div class="setting-hero-badge">二つの窓 · 開くと Riemann VI · 部品は BMF の @PART</div>
+    <div class="subtitle">絵は Math Visualizer、数は Eval です。下欄は今の部品の式を受けます。<br>
+      <span style="font-size:0.9em; opacity:0.85;">"Two windows. The visualizer opens on Riemann. Up and Down read the BMF part list. The bar edits that part. Eval posts a plot to the picture."</span>
+    </div>
+    <div class="lang-tag">Notebook · assets/math/lib · src/apps/notebook</div>
   </div>
 
   <div class="setting-content">
-    <a href="../index.html#apps-section" class="back-link">← アプリケーション一覧 (Applications Index)</a>
+    <a href="index.html" class="back-link">← アプリケーション一覧 (Applications Index)</a>
 
     <div class="tagline-card">
-      <strong>電子手帳（Notebook）</strong> — 電子手帳（Notebook）は、B-Systemの仕様に準拠したC99実装アプリケーション。手書きメモ、テキスト、図形セグメントを混在記録する電子ノートアプレット。<br>
-      <span style="display:block; margin-top:0.45rem; font-size:0.88rem; color:#6b4f7e;">
-        "Official technical specification for the Notebook application within the B-System operating environment."
-      </span>
+      <strong>Notebook</strong> — アプリメニューの <code>数学帳</code>、または CLU の <code>notebook</code> が二つの窓を開きます。Eval は (24, 60) に 420×520、Math Visualizer はそのあと (460, 60) に 760×520 で前面に出ます。枠は Synth Visualizer と同じです。メニュー 21、上帯 38、下帯 88、地は <code>#050609</code>、紙は <code>#E6E1D6</code>、琥珀は <code>#E8A454</code>、青緑は <code>#7FD4CC</code> です。開いた絵は第 VI 局 Riemann、部品は <code>3D Strip</code> です。
     </div>
 
-    <div class="section">
-      <h2>概要 (Overview)</h2>
-      <p>
-        電子手帳（Notebook）は、B-Systemの仕様に準拠したC99実装アプリケーション。手書きメモ、テキスト、図形セグメントを混在記録する電子ノートアプレット。<br>
-        <span style="font-size:0.9em; opacity:0.85;">"Official technical specification for the Notebook application within the B-System operating environment."</span>
-      </p>
+    <div class="nb-pair" aria-label="二つの窓">
+      <section class="nb-win">
+        <div class="nb-title">Notebook — Eval</div>
+        <div class="nb-log">
+          <p class="out">Get["assets/math/lib/06_riemann_zeta.bmf"] loads a station.</p>
+          <p class="in">In[1]:= Zeta[2]</p>
+          <p class="out">Out[1]= 1.6449341</p>
+          <p class="in">In[2]:= sq[7]</p>
+          <p class="out">Out[2]= 49</p>
+          <p class="in">In[3]:= Plot3D[Sin[x]*Cos[y], {x, -6, 6}, {y, -6, 6}]</p>
+          <p class="out">Out[3]= picture on the visualizer</p>
+        </div>
+      </section>
+      <section class="nb-win" aria-label="Math Visualizer">
+        <div class="nb-title">HAL 9000 — Math Visualizer</div>
+        <div class="nb-top">
+          <div class="nb-eye" aria-hidden="true"></div>
+          <div class="nb-id"><b>HAL 9000</b><span>MATH</span></div>
+          <div class="nb-station">
+            <b>06/21  Riemann Zeta Function: Critical Strip, Pole and Primes</b>
+            <span>PART 1/4 · 3D Strip</span>
+          </div>
+          <div class="nb-pills" aria-hidden="true"><i>HOLD</i><i>CHAT</i><i>HLR</i><i>EVAL</i></div>
+        </div>
+        <div class="nb-plot" aria-hidden="true">
+          <svg viewBox="0 0 120 70" preserveAspectRatio="none">
+            <path d="M8 48 C 20 46, 28 20, 40 28 S 58 58, 72 36 S 96 18, 112 40" fill="none" stroke="#E6E1D6" stroke-width="0.8"/>
+            <path d="M8 36 C 22 34, 30 50, 44 42 S 66 16, 80 30 S 100 52, 112 28" fill="none" stroke="#E6E1D6" stroke-width="0.8"/>
+            <path d="M60 8 V 62" fill="none" stroke="#7FD4CC" stroke-width="0.9"/>
+          </svg>
+        </div>
+        <div class="nb-bot">
+          <div class="meta"><span>PART  1/4  3D Strip</span><span>x 0..1  y 0..36</span></div>
+          <div class="nb-field">Abs[Zeta[x+I*y]]<span class="nb-caret"></span></div>
+          <div class="formula">zeta(s)=(1-2^(1-s))^(-1)*sum (-1)^(n-1) n^(-s)</div>
+          <div class="hint">Left/Right: Station &nbsp; Up/Down: Part &nbsp; Return: Edit Part &nbsp; F5: Reload BMF</div>
+        </div>
+      </section>
     </div>
+    <p class="lang-fig">図。左が Eval、右が Visualizer です。上は仕様の見取り図です。下の各節の絵は <code>make screenshots-twins</code> が同じ描画関数から切り出したフレームです。青緑の縦線は、式に Zeta があり定義域が 0.5 を含むときの臨界線です。Eval の絵は右の重ね描きになり、副題に DEBUG が付きます。</p>
 
     <div class="section">
-      <h2>1. メニュー構造と操作体系 (Menu Architecture &amp; Operations)</h2>
-      <p>
-        Notebook が提供する標準メニューバー構造および操作体系の仕様。<br>
-        <span style="font-size:0.9em; opacity:0.85;">"Standard menu bar hierarchy and interactive command bindings."</span>
-      </p>
-      <table class="market-table">
-        <thead>
-          <tr>
-            <th>メニュー項目</th>
-            <th>機能説明 (Functional Description)</th>
-            <th>技術仕様・C99実装 (C99 Architecture)</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td><b>ファイル (File)</b></td>
-            <td>新規作成、開く、保存、閉じる</td>
-            <td><code>src/apps/notebook.c</code></td>
-          </tr>
-          <tr>
-            <td><b>編集 (Edit)</b></td>
-            <td>元に戻す、切り取り、コピー、貼り付け</td>
-            <td>クリップボード連携</td>
-          </tr>
-          <tr>
-            <td><b>操作 (Action)</b></td>
-            <td>メイン機能実行、パラメータ設定</td>
-            <td>内部状態ディスパッチ</td>
-          </tr>
-          <tr>
-            <td><b>ヘルプ (Help)</b></td>
-            <td>バージョン情報（Nano About Box 420×170px）</td>
-            <td><code>app_menu_create_about_dialog</code></td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-
-    <div class="section">
-      <h2>2. 機能仕様とアーキテクチャ (Functional &amp; Architecture Specifications)</h2>
-      <p>
-        Notebook アプリケーションの内部構造、データモデル、およびシステムコール仕様。<br>
-        <span style="font-size:0.9em; opacity:0.85;">"Internal architectural components, memory models, and system call bindings."</span>
-      </p>
-      <table class="market-table">
-        <thead>
-          <tr>
-            <th>コンポーネント・機能名</th>
-            <th>動作概要と機能仕様 (Functional Specification)</th>
-            <th>技術仕様・C99構造体 (C99 Implementation)</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td><b>アーキテクチャ</b></td>
-            <td>BTRON3 Specification 3.20に完全準拠したC99クリーンルーム実装。</td>
-            <td><code>src/apps/notebook.c</code></td>
-          </tr>
-          <tr>
-            <td><b>メニューシステム</b></td>
-            <td>3DベベルおよびModern Flat Cardメニューバーに完全対応。</td>
-            <td><code>APP_MENU_BAR</code></td>
-          </tr>
-          <tr>
-            <td><b>メモリ管理</b></td>
-            <td>不変ドキュメントコンテキスト分離とリソースの自動解放。</td>
-            <td><code>user_data</code> コンテキスト</td>
-          </tr>
-          <tr>
-            <td><b>イベント処理</b></td>
-            <td>マウス座標、キーボードショートカット、ウィンドウリサイズイベントの処理。</td>
-            <td><code>event_handler</code></td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-
-    <div class="section">
-      <h2>関連コンポーネント (Related Components)</h2>
-      <div class="related-apps">
-        <a href="Workbench.html">🗄️ ワークベンチ</a>
-        <a href="Cabinet.html">📁 キャビネット</a>
-        <a href="Editor.html">✍️ 文書編集</a>
+      <h2>窓 (Windows)</h2>
+      <div class="lang-ja">
+        Math Visualizer が絵です。網は GDEV にソフトで描きます。曲面は 18×12、曲線は 96 点、軌道は 128 点です。網は絵、窓の大きさ、HLR が変わるまで取り直します。File は About と Close、Navigate は前の局、次の局、前の部品、次の部品、Reload BMF です。
       </div>
+      <div class="lang-ja">
+        上の四つの pill は左から HOLD、CHAT、HLR、EVAL です。HOLD は目のランプで、HELD のあいだ点灯を止めます。開いたときは点いています。CHAT は Eval を開きます。HLR は遠い線から描く順で、開いたときは入っています。EVAL は下欄の式を今の部品に確定します。
+      </div>
+      <div class="lang-ja">
+        Eval は数と定義の窓です。行は <code>In[n]:=</code> と <code>Out[n]=</code> です。File は About と Close です。起動の二行は、局の読み方と、部品名が BMF にあることを示します。ログは 22 行を環にします。この窓は XMPP の Chat アプリケーションとは別です。
+      </div>
+      <table class="market-table">
+        <thead>
+          <tr><th>pill</th><th>開いたとき</th><th>押したあと</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>HOLD</td><td>点灯（HOLD）</td><td>ランプだけを HELD にする</td></tr>
+          <tr><td>CHAT</td><td>Eval は別窓</td><td>Eval を開く、または前面に出す</td></tr>
+          <tr><td>HLR</td><td>入（青緑）</td><td>線の遠近順を切り替える</td></tr>
+          <tr><td>EVAL</td><td>下欄が入力</td><td>今の部品の式を確定する</td></tr>
+        </tbody>
+      </table>
+      <div class="lang-ja">
+        机の切り出しは Eval と Visualizer を一度に含みます。Visualizer 単体は開いた直後で、第 VI 局、部品 1、3D Strip です。About は File の About が開く対話です。
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Notebook_Desk.png" alt="Notebook desk, Eval and Math Visualizer">
+        <p>机。左が Notebook — Eval、右が HAL 9000 — Math Visualizer。開いた絵は第 VI 局、PART 1/4、3D Strip。下欄は Abs[Zeta[x+I*y]]。</p>
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Notebook_Eval.png" alt="Notebook Eval window">
+        <p>Eval。In[n]:= の入力がログの末尾にあります。起動の文は、局の読み方と、部品名が BMF にあることを示します。</p>
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Notebook_About.png" alt="Math Visualizer about dialog">
+        <p>About。Math Visualizer。開くと Riemann。上下は BMF の @PART。下欄はその部品を編集する、という対話です。</p>
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>移動 (Navigation)</h2>
+      <div class="lang-ja">
+        矢印は、どちらの窓にフォーカスがあっても局と部品を動かします。文字と数字と空白は、フォーカスのある入力欄に入ります。Visualizer の欄は下帯、Eval の欄はログの末尾です。
+      </div>
+      <table class="market-table">
+        <thead>
+          <tr><th>操作</th><th>窓</th><th>結果</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Left / Right</td><td>両方</td><td>焼き込んだ目録の前の局 / 次の局。離れた局で変えた式は残さない。重ね絵は消える。部品は 1 に戻る。</td></tr>
+          <tr><td>Up / Down</td><td>両方</td><td>同じ局の前の部品 / 次の部品。名前は BMF の <code>@PART</code>。下欄はその部品の式になる。重ね絵は消える。</td></tr>
+          <tr><td>Return、EVAL</td><td>Visualizer</td><td>下欄を今の部品へ確定する。</td></tr>
+          <tr><td>Escape</td><td>Visualizer</td><td>下欄を部品の式に戻し、重ね絵を消す。</td></tr>
+          <tr><td>F5、Reload BMF</td><td>両方</td><td><code>assets/math/lib/</code> の今の局を読み直す。部品の数と名前はファイルに従う。</td></tr>
+          <tr><td>Return</td><td>Eval</td><td>その一行を評価する。</td></tr>
+          <tr><td>Backspace、Delete</td><td>フォーカスのある欄</td><td>一文字消す。</td></tr>
+        </tbody>
+      </table>
+      <p class="lang-fig">左右は目録のコピーから読みます。ファイル上の部品構成を画面へ入れる操作は、F5 と <code>Get</code> / <code>&lt;&lt;</code> です。左右で届く各局の部品 1 は、目録の節に一枚ずつあります。</p>
+      <div class="lang-ja">
+        下の四枚は、開いた第 VI 局を下へ送った順です。部品名は BMF の <code>@PART</code> です。メニューの切り出しは二十一局を歩き終えたあとなので、絵は第 XXI 局です。開いているのは Navigate です。
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Notebook_06_1.png" alt="Station VI part 1, 3D Strip">
+        <p>第 VI 局、PART 1/4、3D Strip。Abs[Zeta[x+I*y]]、x は 0 から 1、y は 0 から 36。青緑の縦線は σ = 0.5 です。HOLD は点灯、HLR は入っています。</p>
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Notebook_06_2.png" alt="Station VI part 2, 3D Pole">
+        <p>下で送った PART 2/4、3D Pole。同じ局のまま、下欄はその部品の式に替わります。</p>
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Notebook_06_3.png" alt="Station VI part 3, 2D Spiral">
+        <p>PART 3/4、2D Spiral。σ = 0.5 の ParametricPlot で、下欄は Zeta[0.5+I*x] です。</p>
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Notebook_06_4.png" alt="Station VI part 4, 2D Primes">
+        <p>PART 4/4、2D Primes。曲線の定義域は x が 2 から 40 です。</p>
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Notebook_Menu.png" alt="Navigate menu on station XXI">
+        <p>Navigate。Previous Station、Next Station、Previous Part、Next Part、Reload BMF (F5)。このフレームは歩き終えた第 XXI 局の上です。</p>
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>部品と式 (One Part)</h2>
+      <div class="lang-ja">
+        Visualizer が編集できるのは、今の部品の式です。部品の数と名前は BMF にあります。下欄や Eval に <code>@PART</code> または <code>@PARTS</code> を書くと、どちらも <code>part structure is edited in the BMF file</code> を返して、数も名前も変えません。
+      </div>
+      <div class="lang-ja">
+        確定に成功した絵は、今の部品の式、種類、定義域を置き換えます。絵以外で試料に通った式、たとえば <code>Sin[x]</code> は、式だけを置き換え、種類と定義域は残します。空欄は失敗です。Eval から渡した絵は重ね描きで、部品の式も部品数も書き換えません。矢印、確定、Escape がその重ね描きを外します。
+      </div>
+      <table class="market-table">
+        <thead>
+          <tr><th>頭</th><th>形</th><th>種類</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>Plot3D</code></td><td><code>Plot3D[expr, {x, a, b}, {y, c, d}]</code></td><td>曲面</td></tr>
+          <tr><td><code>Plot</code></td><td><code>Plot[expr, {x, a, b}]</code></td><td>曲線。y は −6 から 6</td></tr>
+          <tr><td><code>ParametricPlot</code></td><td><code>ParametricPlot[{Re[expr], Im[expr]}, {x, a, b}]</code></td><td>軌道。実部と虚部</td></tr>
+        </tbody>
+      </table>
+      <p class="lang-fig">一局の部品は 6 までです。式は 192 バイトまでです。ファイルの読み取りは 16 KiB までです。</p>
+    </div>
+
+    <div class="section">
+      <h2>手順 (Protocol)</h2>
+      <div class="lang-ja">
+        二つの窓は一つのプロセスです。Eval が <code>Plot</code>、<code>Plot3D</code>、<code>ParametricPlot</code> を受け取ると、そのプログラムを Visualizer に渡し、Visualizer の窓だけを描き直します。鍵はフォーカスのある前面の窓へ届くので、絵の受け渡しは窓の再描画です。壊れた絵は Eval にエラーとして残り、Visualizer には渡りません。試料に失敗する式でも、形が正しければ渡します。その点は網が飛ばします。
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Notebook_Debug.png" alt="Debug plot overlay on station XXI">
+        <p>Eval から渡した Plot3D[Sin[x]*Cos[y], {x, -6, 6}, {y, -6, 6}] です。歩き終えた第 XXI 局の部品 2 の上に載り、副題は DEBUG です。下欄は部品の式 Sin[2*x]*Cos[3*y] のままです。矢印、確定、Escape がこの重ね描きを外します。</p>
+      </div>
+      <div class="lang-ja">
+        数と定義は Eval に残ります。<code>Zeta[2]</code> は <code>1.6449341</code>、<code>Gamma[1]</code> は <code>1</code>、<code>Gamma[0.5]</code> は √π、<code>Sin[0]</code> は <code>0</code>、<code>Plus[2, 3]</code> は <code>5</code>、<code>BesselJ[0, 0]</code> は <code>1</code>、<code>EllipticK[0]</code> は π/2 です。複素の答えは <code>re + im I</code> です。<code>:=</code> の答えは <code>ok</code> です。起動時に <code>sq[x_] := Power[x, 2]</code> が入るので、<code>sq[7]</code> は <code>49</code> です。整数の課程は <code>mx_eval</code> が一つの FCode 機械へ下げます。曲面の試料は、その機械へ実数を流しません。
+      </div>
+      <div class="lang-ja">
+        読み込みは <code>Get["path"]</code>、<code>&lt;&lt;"path"</code>、<code>&lt;&lt;path</code> です。名前だけなら、先に <code>assets/math/lib/</code>、次に <code>assets/math/</code> を開きます。<code>assets/</code> で始まるパスと絶対パスはそのまま開きます。頭に <code>@PARTS</code> があり、絵の式が一つでもあるファイルは局として Visualizer を切り替えます。<code>@ID</code> が 1 から 21 なら、その番号の局になります。部品は 1 に戻ります。<code>base.bmf</code> や課程の定義は、同じ機械の <code>mx_eval</code> に入ります。ホストのファイルが開けないターゲットでは、F5 と Get は失敗し、左右は焼き込んだ二十一局のまま動きます。
+      </div>
+      <div class="lang-ja">
+        ベンダー帯 <code>06 40</code> から <code>06 51</code> は予約のままです。Visualizer の網は、そのオペコードを待たず GDEV に描きます。<code>assets/math/04_surface.bmf</code> は下絵のままです。
+      </div>
+      <div class="lang-ascii">Plus Times Subtract Divide Power
+Sin Cos Tan Sec Sinh Cosh Tanh Sech Coth
+Exp Log Sqrt Abs Re Im Arg ArcSin ArcCos ArcTan
+Gamma Zeta Erf ExpIntegralE SinIntegral BesselJ AiryAi
+EllipticK EllipticF JacobiSN
+ChebyshevT LegendreP HermiteH LaguerreL Hypergeometric1F1</div>
+      <p class="lang-fig">名前は <code>x</code>、<code>y</code>、<code>I</code>、<code>Pi</code>、<code>E</code> です。演算子は <code>+ - * / ^</code> で、<code>^</code> は右結合です。呼び出しは <code>Head[args]</code> です。空白の暗黙の積はありません。<code>Sin[y]^4</code> は通ります。</p>
+    </div>
+
+    <div class="section">
+      <h2>BMF の頭 (Part Header)</h2>
+      <div class="lang-ja">
+        局のファイルは BSF のトラックと同じ印を、Mathematica の注釈 <code>(* *)</code> の中に書きます。翻訳器は注釈を飛ばすので、課程の機械はこの頭を実行しません。上下の移動は、この名前の列を読みます。
+      </div>
+      <div class="lang-ascii">(* @ID 6 *)
+(* @TITLE Riemann Zeta Function: Critical Strip, Pole and Primes *)
+(* @SUBTITLE VI  RIEMANN ZETA (CH. IV) *)
+(* @CATEGORY SPECIAL FUNCTIONS *)
+(* @PARTS 4 *)
+(* @PART 1 3D Strip *)
+(* @PART 2 3D Pole *)
+(* @PART 3 2D Spiral *)
+(* @PART 4 2D Primes *)
+(* @FORMULA zeta(s)=(1-2^(1-s))^(-1)*sum (-1)^(n-1) n^(-s) *)
+
+(* @PART 1 3D Strip *)
+(* zeta(s)=(1-2^(1-s))^(-1)*sum (-1)^(n-1) n^(-s) *)
+Plot3D[Abs[Zeta[x+I*y]], {x, 0, 1}, {y, 0, 36}]</div>
+      <p class="lang-fig"><code>@PART</code> の番号は 1 始まりです。同じ番号のあとの行が名前を上書きします。名前のない部品は <code>Part k/n</code> になります。<code>@PARTS</code> を超えた絵は無視します。生成は <code>src/apps/notebook/gen_catalog.py</code> です。手で直す場所は <code>assets/math/lib/*.bmf</code> で、直したあとに F5 か <code>Get</code> です。</p>
+    </div>
+
+    <div class="section">
+      <h2>目録 (Twenty-one Stations)</h2>
+      <div class="lang-ja">
+        二十一局、九十四部品は <code>edu/math-engine.js</code> と <code>edu/math-special.js</code> からの移植です。ファイルは <code>assets/math/lib/</code> です。課程の <code>01_arithmetic.bmf</code>、<code>02_window.bmf</code>、<code>03_square.bmf</code> と、下絵の <code>04_surface.bmf</code>、定義の <code>base.bmf</code> は <code>assets/math/</code> に残します。<code>base.bmf</code> は局ではありません。
+      </div>
+      <table class="market-table">
+        <thead>
+          <tr><th>ID</th><th>ファイル</th><th>局</th><th>部品</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>1</td><td><code>01_trigonometric.bmf</code></td><td>I 円関数</td><td>3</td></tr>
+          <tr><td>2</td><td><code>02_hyperbolic.bmf</code></td><td>II 双曲線関数</td><td>3</td></tr>
+          <tr><td>3</td><td><code>03_complex_trig.bmf</code></td><td>III 複素三角</td><td>4</td></tr>
+          <tr><td>4</td><td><code>04_gamma.bmf</code></td><td>IV Gamma</td><td>6</td></tr>
+          <tr><td>5</td><td><code>05_integrals.bmf</code></td><td>V 積分関数</td><td>5</td></tr>
+          <tr><td>6</td><td><code>06_riemann_zeta.bmf</code></td><td>VI Riemann。開いたときの局</td><td>4</td></tr>
+          <tr><td>7</td><td><code>07_elliptic_integrals.bmf</code></td><td>VII 楕円積分</td><td>4</td></tr>
+          <tr><td>8</td><td><code>08_elliptic_functions.bmf</code></td><td>VIII 楕円関数</td><td>6</td></tr>
+          <tr><td>9</td><td><code>09_orthogonal.bmf</code></td><td>IX 直交多項式</td><td>5</td></tr>
+          <tr><td>10</td><td><code>10_spherical.bmf</code></td><td>X 球面と Legendre</td><td>6</td></tr>
+          <tr><td>11</td><td><code>11_bessel.bmf</code></td><td>XI Bessel</td><td>6</td></tr>
+          <tr><td>12</td><td><code>12_mathieu.bmf</code></td><td>XII Mathieu</td><td>4</td></tr>
+          <tr><td>13</td><td><code>13_confluent.bmf</code></td><td>XIII 合流型</td><td>4</td></tr>
+          <tr><td>14</td><td><code>14_physics.bmf</code></td><td>XIV 物理の関数</td><td>6</td></tr>
+          <tr><td>15</td><td><code>15_taylor.bmf</code></td><td>XV Taylor と Laurent</td><td>6</td></tr>
+          <tr><td>16</td><td><code>16_conformal.bmf</code></td><td>XVI 等角写像</td><td>4</td></tr>
+          <tr><td>17</td><td><code>17_logarithms.bmf</code></td><td>XVII 対数</td><td>6</td></tr>
+          <tr><td>18</td><td><code>18_minimal.bmf</code></td><td>XVIII 極小曲面</td><td>3</td></tr>
+          <tr><td>19</td><td><code>19_calabi_yau.bmf</code></td><td>XIX Calabi–Yau</td><td>5</td></tr>
+          <tr><td>20</td><td><code>20_yang_mills.bmf</code></td><td>XX Yang–Mills と Hopf</td><td>2</td></tr>
+          <tr><td>21</td><td><code>21_lie.bmf</code></td><td>XXI Lie</td><td>2</td></tr>
+        </tbody>
+      </table>
+      <p class="lang-fig">第 VI 局の部品は、3D Strip、3D Pole、2D Spiral、2D Primes です。Strip は <code>Plot3D[Abs[Zeta[x+I*y]], {x, 0, 1}, {y, 0, 36}]</code>、Spiral は σ = 0.5 の <code>ParametricPlot</code> です。下は、左右で各局の部品 1 に着いたフレームです。</p>
+      <div class="screen-preview">
+        <img src="../img/screens/Notebook_01_1.png" alt="Station I part 1">
+        <p>I / 01、部品 1/3、3D Wave Relief。Trigonometric Functions。</p>
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Notebook_02_1.png" alt="Station II part 1">
+        <p>II / 02、部品 1/3、3D Saddle。Hyperbolic Functions。</p>
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Notebook_03_1.png" alt="Station III part 1">
+        <p>III / 03、部品 1/4、3D |sin z|。Complex Trigonometric and Hyperbolic Reliefs。</p>
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Notebook_04_1.png" alt="Station IV part 1">
+        <p>IV / 04、部品 1/6、3D |Gamma|。Gamma, Reciprocal Gamma, Digamma and Euler Beta。</p>
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Notebook_05_1.png" alt="Station V part 1">
+        <p>V / 05、部品 1/5、3D |erf|。Ei, li, Si, Ci, Error Function and Fresnel。</p>
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Notebook_06_1.png" alt="Station VI part 1 in the station walk">
+        <p>VI / 06、部品 1/4、3D Strip。開いたときの局です。四部品は移動の節にあります。</p>
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Notebook_07_1.png" alt="Station VII part 1">
+        <p>VII / 07、部品 1/4、3D F(phi,k)。Elliptic Integrals F, E, Pi, K。</p>
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Notebook_08_1.png" alt="Station VIII part 1">
+        <p>VIII / 08、部品 1/6、3D |sn|。Jacobi sn, Weierstrass, Theta and Dedekind eta。</p>
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Notebook_09_1.png" alt="Station IX part 1">
+        <p>IX / 09、部品 1/5、3D |T6|。Chebyshev, Laguerre and Hermite。</p>
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Notebook_10_1.png" alt="Station X part 1">
+        <p>X / 10、部品 1/6、3D Y32。Spherical Harmonics and Legendre Functions。</p>
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Notebook_11_1.png" alt="Station XI part 1">
+        <p>XI / 11、部品 1/6、3D Wavefield。Bessel, Airy, Modified Bessel and Kelvin。</p>
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Notebook_12_1.png" alt="Station XII part 1">
+        <p>XII / 12、部品 1/4、3D Elliptic。Mathieu ce, se and the Ince-Strutt Chart。</p>
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Notebook_13_1.png" alt="Station XIII part 1">
+        <p>XIII / 13、部品 1/4、3D |M|。Kummer M(a,c;z) and Whittaker。</p>
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Notebook_14_1.png" alt="Station XIV part 1">
+        <p>XIV / 14、部品 1/6、3D Planck。Planck, Langevin, Debye and the Heat Kernel。</p>
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Notebook_15_1.png" alt="Station XV part 1">
+        <p>XV / 15、部品 1/6、3D Taylor。Taylor, Laurent, exp(1/z) and Log。</p>
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Notebook_16_1.png" alt="Station XVI part 1">
+        <p>XVI / 16、部品 1/4、3D Joukowski。Joukowski, Blaschke and the Riemann Sphere。</p>
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Notebook_17_1.png" alt="Station XVII part 1">
+        <p>XVII / 17、部品 1/6、3D ln。Complex Log, Polylog, Lambert W and sqrt(z)。</p>
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Notebook_18_1.png" alt="Station XVIII part 1">
+        <p>XVIII / 18、部品 1/3、3D Enneper。Enneper, Klein Bottle and Catenoid-Helicoid。</p>
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Notebook_19_1.png" alt="Station XIX part 1">
+        <p>XIX / 19、部品 1/5、3D Quintic。Quintic, K3, Sextic, Dwork Conifold and Cubic。</p>
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Notebook_20_1.png" alt="Station XX part 1">
+        <p>XX / 20、部品 1/2、3D BPST。BPST Instanton and the Hopf Fibration。</p>
+      </div>
+      <div class="screen-preview">
+        <img src="../img/screens/Notebook_21_1.png" alt="Station XXI part 1">
+        <p>XXI / 21、部品 1/2、3D Dupin。Dupin Cyclide and the Trefoil in SU(2)。</p>
+      </div>
+    </div>
+
+    <div class="related-apps">
+      <a href="Synth.html">Synth</a>
+      <a href="../edu/Math.html">Math コース</a>
+      <a href="Mathematica.html">Mathematica</a>
+      <a href="Forth.html">Forth</a>
     </div>
   </div>
 
@@ -185,6 +505,7 @@
             <li><a href="Cassette.html">Cassette</a></li>
             <li><a href="Paint.html">Paint</a></li>
             <li><a href="Orchestra.html">Orchestra</a></li>
+            <li><a href="Synth.html">Synth</a></li>
             <li><a href="MSX.html">MSX</a></li>
             <li><a href="XMB.html">XMB</a></li>
             <li><a href="SDK.html">SDK</a></li>
