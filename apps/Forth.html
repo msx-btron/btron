@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Forth — B-Forth と FCode 仮想機械 | B-System</title>
+  <meta name="description" content="B-System の Forth。一つの IEEE 1275 FCode 仮想機械、FBC1 第7版、デバイスツリー、BTRON 窓、B-Sound、PostScript 前置端、M 式の着地先。同梱の ackermann.fth、mandelbrot.fth、正弦プリミティブ、蛙の鳴き。" >
+  <link rel="stylesheet" href="../index.css">
+  <link rel="stylesheet" href="../settings/settings.css">
+  <link rel="stylesheet" href="apps.css">
+</head>
+<body>
+  <nav class="sticky" aria-label="Site navigation">
+    <div class="nav-container">
+        <button class="nav-toggle" aria-label="Toggle navigation" onclick="document.querySelector('.nav-links').classList.toggle('open'); this.classList.toggle('open');">
+          <span class="hamburger"></span>
+        </button>
+        <ul class="nav-links">
+<li><a href="../index.html">System</a></li>
+<li><a href="index.html" class="active">Applications</a></li>
+<li><a href="../devices/index.html">Devices</a></li>
+<li><a href="../doc/index.html">Books</a></li>
+<li><a href="https://depot.btron.pro/">Downloads</a></li>
+</ul>
+    </div>
+  </nav>
+
+  <nav class="setting-nav">
+    <a href="../index.html">B-System</a>
+    <span class="sep">/</span>
+    <a href="index.html">Applications</a>
+    <span class="sep">/</span>
+    <span class="current">Forth</span>
+  </nav>
+
+  <div class="setting-hero">
+    <div class="setting-hero-icon"><img src="../assets/svg/1F4BB.svg" alt="" width="64" height="64"></div>
+    <h1>Forth（B-Forth）</h1>
+    <div class="setting-hero-badge">FBC1 第7版 · IEEE 1275 FCode · 一つの仮想機械 · 16 / 32 / 64 ビットセル</div>
+    <div class="subtitle">スタック言語、デバイスツリー、BTRON の窓、DSP ファームウェア、組版の前置端が、同じバイト列に着地する。<br>
+      <span style="font-size:0.9em; opacity:0.85;">"One FCode machine. PostScript, B-Sound, and the window words are prefixes on that machine. Mathematica is an M-expression front end, not a second interpreter."</span>
+    </div>
+    <div class="lang-tag">Language Manual · オペコード全表 · 同梱ソース四本</div>
+  </div>
+
+  <div class="setting-content">
+    <a href="index.html" class="back-link">← アプリケーション一覧 (Applications Index)</a>
+
+    <div class="tagline-card">
+      <strong>Forth</strong> — B-System の低水準言語であり、起動ファームウェアのデバイスツリー言語でもあります。ソースはコロン定義です。コンパイラ <code>forthc</code> はそれを FBC1 第7版のイメージに収め、評価器は IEEE 1275 の1バイト FCode を実行します。PostScript と B-Sound は接頭辞 <code>0x07</code> の副オペコードです。BTRON の窓は接頭辞 <code>0x06</code> です。デバイスツリーは接頭辞 <code>0x02</code> です。Mathematica は独自のオペコード帯を持たず、M 式をこの同じ語に下げます。<br>
+      <span style="display:block; margin-top:0.45rem; font-size:0.88rem; color:#6b4f7e;">
+        "The page that used to be Firmware listed only the device-tree words. Those words are still here, in the ext2 table. The rest of this page is the machine they sit on."
+      </span>
+    </div>
+
+    <div class="section">
+      <h2>この案内の読み方 (How to Read)</h2>
+      <nav class="lang-toc" aria-label="Contents">
+        <a href="#one">1. 一つの機械</a>
+        <a href="#language">2. 言語</a>
+        <a href="#cells">3. セル幅</a>
+        <a href="#fbc">4. FBC1 第7版</a>
+        <a href="#tools">5. 四つの道具</a>
+        <a href="#primary">6. 基本オペコード</a>
+        <a href="#literals">7. リテラルとアトム</a>
+        <a href="#ext2">8. デバイスツリー</a>
+        <a href="#btron">9. BTRON の窓</a>
+        <a href="#bsf">10. B-Sound</a>
+        <a href="#ps">11. PostScript</a>
+        <a href="#mx">12. Mathematica の着地</a>
+        <a href="#samples">13. 同梱プログラム</a>
+        <a href="#sources">14. ソース</a>
+      </nav>
+      <div class="lang-ja">
+        数は、ヘッダと逆アセンブラの表から取っています。<code>include/btron/forth_def.h</code>、<code>include/btron/bsf.h</code>、<code>include/btron/ps_forth.h</code>、そして <code>src/languages/forth/forth_disassembler.c</code> の <code>k_op</code>、<code>k_ext2</code>、<code>k_vendor</code>、<code>k_bsf</code> です。表にないバイトは、逆アセンブラが未知のまま見せます。この頁は未知のバイトに名前を付けません。
+      </div>
+      <div class="lang-en">
+        A name appears here only when a header or the disassembler table already spells it. An unassigned byte stays unnamed.
+      </div>
+    </div>
+
+    <div class="section" id="one">
+      <h2>1. 一つの機械 (One Machine)</h2>
+      <div class="lang-grid">
+        <div class="lang-card">
+          <h3>Forth</h3>
+          <p>拡張子 <code>.fth</code>。コロン定義、定数、変数。一般のプログラムと、窓を開く対話です。<code>src/languages/forth/</code>。</p>
+        </div>
+        <div class="lang-card">
+          <h3>B-Sound</h3>
+          <p>拡張子 <code>.bsf</code>。接頭辞 <code>0x07</code>、副番号 <code>0x01</code> から <code>0x39</code>。DSP の量子時間の中で鳴るファームウェアです。<code>src/media/dsp/dsp_bsf.c</code>。</p>
+        </div>
+        <div class="lang-card">
+          <h3>PostScript</h3>
+          <p>拡張子 <code>.ps</code> と <code>.brf</code>。同じ接頭辞 <code>0x07</code> の <code>0x80</code> から <code>0x9B</code>。組版の前置端です。<code>src/languages/postscript/ps_forth.c</code>。</p>
+        </div>
+        <div class="lang-card">
+          <h3>Mathematica</h3>
+          <p>拡張子 <code>.bmf</code> はヘッダが予約しています。M 式は既存の FCode に下がります。コンパイラのディレクトリは、この木にはまだありません。<a href="Mathematica.html">Mathematica</a>。</p>
+        </div>
+      </div>
+      <div class="lang-en">
+        <b>No second virtual machine.</b> <code>ps_forth.h</code> says the PostScript front end lowers a page to Forth and the colon compiler emits FCode. B-Sound is the same prefix, a lower band of sub-opcodes. Window words are vendor prefix <code>0x06</code>.
+      </div>
+    </div>
+
+    <div class="section" id="language">
+      <h2>2. 言語 (The Language)</h2>
+      <div class="lang-ja">
+        Forth は後置です。引数はデータスタックに置き、語はそれを消費して結果を残します。スタック効果は <code>( 消費前 -- 消費後 )</code> と書きます。右端がトップです。コロン定義 <code>: 名前 … ;</code> は新しい語を辞書に加えます。逆アセンブルでは <code>;</code> は <code>exit</code>（<code>0x33</code>）として並びます。<code>RECURSE</code> は、定義中の語自身を呼びます。
+      </div>
+      <p style="margin-top:0.9rem;">
+        制御はソースでは <code>IF ELSE THEN</code>、<code>BEGIN WHILE REPEAT</code>、<code>BEGIN UNTIL</code>、<code>DO LOOP</code>、<code>+LOOP</code>、<code>CASE OF ENDOF ENDCASE</code> と書きます。FCode ではそれらは分岐オペコードです。<code>bbranch</code> は無条件、<code>b?branch</code> はトップが偽のとき飛びます。<code>b(do)</code> と <code>b(?do)</code> が計数ループを開き、<code>b(loop)</code> と <code>b(+loop)</code> が閉じます。<code>i</code> と <code>j</code> はループ指数です。<code>b(leave)</code> はループを抜けます。分岐の変位はオペコードに続く2バイト、ビッグエンディアンの符号付き相対です。
+      </p>
+      <div class="lang-note">
+        一つの語の中の呼び出しと分岐には、逆アセンブラが括弧の番号を振ります。1 から 9、十番目は 0 です。十一番目の行き先には括弧が付きません。番号は、その語の中だけで有効です。
+      </div>
+      <div class="lang-en">
+        Constants <code>-1</code> <code>0</code> <code>1</code> <code>2</code> <code>3</code> and <code>bl</code> keep those names in a listing. Other numbers print as a mnemonic plus a zero-padded hexadecimal payload. A comment begins with <code>\</code> and runs to the end of the line.
+      </div>
+    </div>
+
+    <div class="section" id="cells">
+      <h2>3. セル幅 (Cell Width)</h2>
+      <p>
+        セル幅はコンパイル時のプロファイルです。ソースの意味は同じで、器の大きさが違います。<code>forth_def.h</code> の三つの枝です。
+      </p>
+      <table class="market-table">
+        <thead>
+          <tr><th>プロファイル</th><th>セル</th><th>データ / リターン</th><th>アリーナ</th><th>条件</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>16-bit</td>
+            <td><code>int16_t</code>（2バイト）</td>
+            <td>128 / 64</td>
+            <td>16 KiB</td>
+            <td><code>FORTH_16BIT</code>、<code>TFW_Z80</code>、IA-16</td>
+          </tr>
+          <tr>
+            <td>32-bit</td>
+            <td><code>int32_t</code>（4バイト）</td>
+            <td>512 / 256</td>
+            <td>128 KiB</td>
+            <td><code>FORTH_32BIT</code>、ARM32、MIPS、i386</td>
+          </tr>
+          <tr>
+            <td>既定</td>
+            <td><code>intptr_t</code></td>
+            <td>512 / 256</td>
+            <td>512 KiB</td>
+            <td>64-bit ホスト、および上に当てはまらない翻訳</td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="lang-ja">
+        16ビットのプロファイルは、MSX の T-FW とマンデルブロのソースが前提にしている器です。32ビットと既定では、リターンスタックが 256 フレームです。<code>assets/forth/ackermann.fth</code> が A(3,4) をそこで止めるのは、その呼び出しが 126 フレームだからです。A(3,6) はその器に入りません。評価器は実行時に <code>malloc</code> でスタックを伸ばしません。器は <code>ForthVMDefaultBuffers</code> か、呼び出し側が渡す <code>ForthVMConfig</code> です。
+      </div>
+      <div class="lang-en">
+        The verifier is a separate pass. It is not called from <code>forth_eval</code>, and it is not called from the B-Sound sample loop. A program that has not been verified still runs, inside the fixed stacks.
+      </div>
+    </div>
+
+    <div class="section" id="fbc">
+      <h2>4. FBC1 第7版 (The Container)</h2>
+      <div class="lang-num-row">
+        <div class="lang-num"><strong>7</strong><span>版バイト。他の版は容器として拒否</span></div>
+        <div class="lang-num"><strong>22</strong><span>ヘッダのバイト数</span></div>
+        <div class="lang-num"><strong>11</strong><span>エクスポート1件</span></div>
+        <div class="lang-num"><strong>64</strong><span>語の上限、輸入も 64</span></div>
+      </div>
+      <div class="lang-ja">
+        マジックは <code>FBC1</code> の4バイトです。5バイト目が版で、書き手は 7 だけを出します。読み手は 7 以外を容器と認めません。ヘッダはビッグエンディアンで、次の22バイトです。
+      </div>
+      <div class="lang-ascii"> 0  F B C 1          magic
+ 4  version          7
+ 5  cell size        2, 4, or the host intptr width
+ 6  nwords           u16, count of exported words
+ 8  entry            u16 index, or FFFF when there is none
+10  prelude          u16, length of the boot bytecode
+12  lead             u32, gap before the first header record
+16  user_base        u16, token of word 0
+18  natoms           u16
+20  nimports         u16</div>
+      <p class="lang-fig">図。FBC1 ヘッダ。オフセットはファイル先頭からのバイトです。</p>
+      <p style="margin-top:0.9rem;">
+        ヘッダの直後、オフセット 22 に32バイトの節ディレクトリが続きます。4節 ×（オフセット u32、長さ u32）です。順は <code>.head</code>、<code>.list</code>、<code>.data</code>、<code>.code</code> です。ファイル上の並びもその順です。<code>.data</code> はアトムだけです。名前のバイト列はエクスポートレコードの中にはコピーしません。
+      </p>
+      <div class="lang-ascii">export, 11 bytes, unaligned, big-endian
+ 0  name_atom   u16     index into the tag-1 atom table
+ 2  list_seg    u8      list window
+ 3  list_off    u16     offset inside that window
+ 5  comp_len    u16     stored length
+ 7  raw_len     u16     length after expansion
+ 9  tail        u16     gap placed after the raw body
+
+import, 6 bytes, after the exports, still inside .head
+ 0  token       u16
+ 2  module      u16     atom
+ 4  name        u16     atom</div>
+      <p class="lang-fig">図。語 i のトークンはレコードに入りません。<code>user_base + i</code> です。一覧は <code>.head export NAME token 0058 list 0:0000 comp 4 raw 4</code> と書き、<code>tail</code> が 0 でないときだけ <code> tail N</code> を足します。</p>
+      <div class="lang-note">
+        <code>user_base</code> が <code>0xFFFF</code> で語数が 0 より大きいイメージは、ローダが拒否します。<code>user_base + i</code> が 16 ビットを超える書き出しも拒否します。tail が 65535 を超える語は、走査の時点と書き出しの時点の両方で失敗します。アトム表は 65535 バイト、索引は 0 から 65534 です。近い呼び出しは、同じリスト窓の中の16ビットです。窓が違う呼び出しは <code>far</code> です。
+      </div>
+    </div>
+
+    <div class="section" id="tools">
+      <h2>5. 四つの道具 (Tools)</h2>
+      <p>
+        シェルの動詞は <code>src/apps/terminal/gterm.c</code> の <code>shell_execute_cmd</code> です。対話のプロンプトは、引数なしの <code>forth</code> で <code>ok </code> に変わります。
+      </p>
+      <table class="market-table">
+        <thead>
+          <tr><th>動詞</th><th>する仕事</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>forth</code>、<code>fcode</code></td><td>対話、または引数にパスを取りそのソースを評価する</td></tr>
+          <tr><td><code>forthc</code></td><td>ソースを FBC1 第7版に翻訳する。B-Sound の経路は <code>bsf_shell_compile</code></td></tr>
+          <tr><td><code>forthdis</code></td><td>イメージを一覧する。外部の <code>.fth</code> を逆アセンブラは開きません</td></tr>
+          <tr><td><code>forthv</code></td><td>検証器を通す。評価器の内側では呼ばれません</td></tr>
+        </tbody>
+      </table>
+      <div class="lang-en">
+        A one-word last line is treated as the word to launch. The Ackermann source says so in its header, and every line of that file is more than one word for that reason. The binary editor's assembler view steps one byte with Left and Right. The hex column is 16 bytes. The address field is 16 digits.
+      </div>
+    </div>
+
+    <div class="section" id="primary">
+      <h2>6. 基本オペコード (Primary FCode)</h2>
+      <div class="lang-ja">
+        接頭辞でない1バイトです。長さは <code>forth_fcode_step</code> の規則です。1バイトの語、相対と <code>b(')</code> は3バイト、<code>b(lit).32</code> は5バイト、<code>b(lit).8</code> は2バイト、<code>b(lit).16</code> は3バイト、<code>b(")</code> はオペコードとカウントと本文、<code>start0</code> から <code>start4</code> は8バイト、利用者接頭辞 <code>0x08</code>–<code>0x0F</code> は2バイトです。表に穴があります。<code>0x5A</code>–<code>0x61</code> のように、列挙に無いバイトは未割当です。
+      </div>
+      <div class="lang-ascii">00 end          01 ext1         02 ext2         03 ext3
+04 ext4         05 ext5         06 vendor       07 bsf
+08 user         09 user         0A user         0B user
+0C user         0D user         0E user         0F user
+10 b(lit).32    11 b(')         12 b(")         13 bbranch
+14 b?branch     15 b(loop)      16 b(+loop)     17 b(do)
+18 b(?do)       19 i            1A j            1B b(leave)
+1C b(of)        1D execute      1E +            1F -
+20 *            21 /            22 mod          23 and
+24 or           25 xor          26 invert       27 lshift
+28 rshift       29 &gt;&gt;a         2A /mod         2B u/mod
+2C negate       2D abs          2E min          2F max
+30 &gt;r           31 r&gt;           32 r@           33 exit
+34 0=           35 0&lt;&gt;          36 0&lt;           37 0&lt;=
+38 0&gt;           39 0&gt;=          3A &lt;            3B &gt;
+3C =            3D &lt;&gt;           3E u&gt;           3F u&lt;=
+40 u&lt;           41 u&gt;=          42 &gt;=           43 &lt;=
+44 between      45 within       46 drop         47 dup
+48 over         49 swap         4A rot          4B -rot
+4C tuck         4D nip          4E pick         4F roll
+50 ?dup         51 depth        52 2drop        53 2dup
+54 2over        55 2swap        56 2rot         57 2/
+58 u2/          59 2*           62 char+        65 cell+
+66 chars        69 cells        6D @            71 c@
+72 !            75 c!           76 +!           8F emit
+90 type         92 cr           9D .            A4 -1
+A5 0            A6 1            A7 2            A8 3
+A9 bl           AD here         AE allot        AF c,
+B2 ,            C4 b(case)      C5 b(endcase)   C6 b(endof)
+F0 start0       F1 start1       F2 start2       F3 start4
+F4 b(lit).8     F5 b(lit).16    FF end1</div>
+      <p class="lang-fig">図。基本オペコード。左がバイト、右が <code>k_op</code> の綴りです。<code>ext1</code> <code>ext3</code> <code>ext4</code> <code>ext5</code> に副表はありません。続くバイトは未知の拡張のままです。</p>
+      <div class="lang-en">
+        User prefixes <code>0x08</code> through <code>0x0F</code> encode a 16-bit token in the range <code>0x800</code>–<code>0xFFF</code> when the compiler chooses that form. A saved image may use a lower <code>user_base</code>, after the primitives. The token is still <code>user_base + index</code>.
+      </div>
+    </div>
+
+    <div class="section" id="literals">
+      <h2>7. リテラルとアトム (Literals and Atoms)</h2>
+      <table class="market-table">
+        <thead>
+          <tr><th>綴り</th><th>符号化</th><th>長さ</th><th>役割</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>b(lit).8</code></td><td><code>F4</code> と int8</td><td>2</td><td>新しい8ビットリテラル。インラインのまま</td></tr>
+          <tr><td><code>b(lit).16</code></td><td><code>F5</code> と int16 BE</td><td>3</td><td>新しい16ビットリテラル。インラインのまま</td></tr>
+          <tr><td><code>b(lit).32</code></td><td><code>10</code> と 4バイト BE</td><td>5</td><td>IEEE の <code>b(lit)</code>。個数が 4 以上でこちらへ</td></tr>
+          <tr><td><code>b(lit).8</code></td><td><code>06 01</code> と int8</td><td>3</td><td>ベンダーの古い8ビット。新規は <code>F4</code></td></tr>
+          <tr><td><code>b(lit).16</code></td><td><code>06 08</code> と int16</td><td>4</td><td>ベンダーの古い16ビット。新規は <code>F5</code></td></tr>
+          <tr><td><code>b(lit).64</code></td><td><code>06 02</code> と 8バイト</td><td>10</td><td>個数が 2 以上でこちらへ</td></tr>
+          <tr><td>atom8</td><td><code>06 2E</code> と索引</td><td>3</td><td>アトム 0–255。<code>LATOM</code> と <code>ATOM8</code> は同じバイト</td></tr>
+          <tr><td>atom16</td><td><code>06 31</code> と索引 BE</td><td>4</td><td>残りのアトム</td></tr>
+          <tr><td><code>far</code></td><td><code>06 30</code> と 3バイト</td><td>5</td><td>別のリスト窓への呼び出し</td></tr>
+        </tbody>
+      </table>
+      <div class="lang-ja">
+        ベンダー副番号 <code>0x2F</code> は空いています。文字列は <code>b(")</code> で、一覧では引用符つきの UTF-8 です。タグ 1 のアトムが 16 バイトを超えると、文字境界で折り返します。絶対番地の <code>b(lit)</code> は、ローダが再配置しません。
+      </div>
+    </div>
+
+    <div class="section" id="ext2">
+      <h2>8. デバイスツリー (ext2, the old Firmware page)</h2>
+      <div class="lang-ja">
+        以前の Firmware の頁が掲げていたのは、この帯です。接頭辞 <code>0x02</code>、IEEE 1275 のデバイスツリーです。T-FW の BIOS も、デスクトップの <code>forth_devtree.c</code> も、同じ語を話します。ノードは名前、親、兄弟、子、最大 8 個のプロパティです。プロパティの鍵は 16 バイト、ノード名も 16 バイトです。根は <code>/</code> です。
+      </div>
+      <div class="lang-ascii">/ 
+├── /cpus/z80@0          or /cpus/cpu@0 .. N
+├── /memory@0
+├── /vdp                 V9938 / V9958, or the display
+├── /psg
+├── /ppi
+└── /slots</div>
+      <p class="lang-fig">図。T-FW が想定する木の形。32ビットと 64ビットでは CPU ノードの名前がコア数に従います。<code>display?</code> は <code>/devices/display</code>、<code>/display</code>、<code>display</code>、<code>/vdp</code> のいずれかを探します。</p>
+      <table class="market-table">
+        <thead>
+          <tr><th>FCode</th><th>語</th><th>スタック</th><th>すること</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>02 03</code></td><td><code>my-self</code></td><td>活性ノード</td><td>いまのパッケージハンドル</td></tr>
+          <tr><td><code>02 10</code></td><td><code>find-device</code></td><td><code>( addr len -- )</code></td><td>パスのノードを活性にする</td></tr>
+          <tr><td><code>02 11</code></td><td><code>peer</code></td><td><code>( phandle -- sibling )</code></td><td>次の兄弟</td></tr>
+          <tr><td><code>02 12</code></td><td><code>child</code></td><td><code>( phandle -- child )</code></td><td>最初の子</td></tr>
+          <tr><td><code>02 13</code></td><td><code>parent</code></td><td><code>( phandle -- parent )</code></td><td>親</td></tr>
+          <tr><td><code>02 14</code></td><td><code>get-property</code></td><td><code>( name-addr len phandle -- )</code></td><td>プロパティを読む</td></tr>
+          <tr><td><code>02 15</code></td><td><code>set-property</code></td><td><code>( val-addr val-len name-addr len phandle -- )</code></td><td>プロパティを書く</td></tr>
+          <tr><td><code>02 16</code></td><td><code>dev-tree</code></td><td>一覧</td><td><code>LS</code> と同じオペコード</td></tr>
+          <tr><td><code>02 17</code></td><td><code>pwd</code></td><td>パス</td><td>活性ノードの道</td></tr>
+          <tr><td><code>02 3E</code></td><td><code>byte-load</code></td><td>FCode を評価</td><td>バイト列をこの機械で実行する</td></tr>
+        </tbody>
+      </table>
+      <div class="lang-en">
+        <code>0x203</code> through <code>0x23E</code> are the token numbers: prefix <code>0x02</code> in the high byte, the sub-opcode in the low byte. The image stores them as two bytes, not as one 16-bit primary opcode.
+      </div>
+    </div>
+
+    <div class="section" id="btron">
+      <h2>9. BTRON の窓と対話 (Vendor prefix 0x06)</h2>
+      <div class="lang-ja">
+        接頭辞 <code>0x06</code> は B-System のベンダー帯です。リテラルの古い形とアトムは第7節に書きました。ここは、対話と窓です。スタック効果は <code>forth_vm32.c</code> がポップする順の逆、つまり右端がトップです。<code>RGB</code> はアルファを <code>0xFF</code> にした 32 ビット色を残します。各成分は下位 8 ビットだけを使います。
+      </div>
+      <table class="market-table">
+        <thead>
+          <tr><th>副</th><th>語</th><th>スタック</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>03</code></td><td><code>2&gt;r</code></td><td>二つのセルをリターンスタックへ</td></tr>
+          <tr><td><code>04</code></td><td><code>2r&gt;</code></td><td>二つのセルを戻す</td></tr>
+          <tr><td><code>05</code></td><td><code>key</code></td><td>一文字を待つ</td></tr>
+          <tr><td><code>06</code></td><td><code>key?</code></td><td>文字が待っているか</td></tr>
+          <tr><td><code>07</code></td><td><code>bye</code></td><td>対話を終える</td></tr>
+          <tr><td><code>10</code></td><td><code>words</code></td><td>辞書を一覧する</td></tr>
+          <tr><td><code>11</code></td><td><code>help</code></td><td><code>?</code> と <code>INFO</code> も同じ副番号</td></tr>
+          <tr><td><code>12</code></td><td><code>.s</code></td><td>データスタックを壊さずに見せる</td></tr>
+          <tr><td><code>20</code></td><td><code>wnd-open</code></td><td><code>( w h -- wnd )</code></td></tr>
+          <tr><td><code>21</code></td><td><code>wnd-close</code></td><td><code>( wnd -- )</code></td></tr>
+          <tr><td><code>22</code></td><td><code>wnd-pixel</code></td><td><code>( color x y wnd -- )</code></td></tr>
+          <tr><td><code>23</code></td><td><code>wnd-vline</code></td><td><code>( color y1 y2 x wnd -- )</code></td></tr>
+          <tr><td><code>24</code></td><td><code>wnd-rect</code></td><td><code>( color x y w h wnd -- )</code></td></tr>
+          <tr><td><code>25</code></td><td><code>wnd-clear</code></td><td><code>( color wnd -- )</code></td></tr>
+          <tr><td><code>26</code></td><td><code>wnd-update</code></td><td><code>( wnd -- )</code></td></tr>
+          <tr><td><code>27</code></td><td><code>wnd-size</code></td><td><code>( wnd -- w h )</code></td></tr>
+          <tr><td><code>28</code></td><td><code>rgb</code></td><td><code>( r g b -- color )</code></td></tr>
+          <tr><td><code>29</code></td><td><code>include</code></td><td><code>( addr len -- )</code> パスは 256 バイト未満</td></tr>
+          <tr><td><code>2A</code></td><td><code>wnd-on-paint</code></td><td><code>( wnd xt -- )</code></td></tr>
+          <tr><td><code>2B</code></td><td><code>ms</code></td><td><code>( ms -- )</code></td></tr>
+          <tr><td><code>2C</code></td><td><code>display?</code></td><td><code>( -- flag )</code> 表示があれば −1、なければ 0</td></tr>
+          <tr><td><code>2D</code></td><td><code>load-file</code></td><td><code>( dst max addr len -- n )</code></td></tr>
+        </tbody>
+      </table>
+      <div class="lang-en">
+        <code>FORTH_ENABLE_WINDOW</code> and <code>FORTH_ENABLE_DEVTREE</code> default to 1. A translation can turn a band off. The dictionary then simply does not contain those names. Undefined vendor bytes abort with <code>Undefined FCode 0x06xx</code>.
+      </div>
+    </div>
+
+    <div class="section" id="bsf">
+      <h2>10. B-Sound（接頭辞 0x07、副 0x01–0x39）</h2>
+      <div class="lang-ja">
+        B-Sound Forth は、DSP ファームウェアのための同じ機械です。実数は <code>fix16</code>、サンプルレートは 44100、量子は 32 サンプル、声は最大 12、部品は最大 20、プリミティブは最大 15、シムは最大 16 です。データスタック 256、リターン 128、1 量子のステップ上限は 32768 です。逆アセンブラの <code>k_bsf</code> が名前を知っているのは、この帯だけです。
+      </div>
+      <table class="market-table">
+        <thead>
+          <tr><th>副</th><th>語</th><th>族</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>01</code>–<code>06</code></td><td><code>f*</code> <code>f/</code> <code>i/</code> <code>*/</code> <code>fmod</code> <code>imod</code></td><td>算術</td></tr>
+          <tr><td><code>07</code>–<code>09</code></td><td><code>clamp</code> <code>clamp01</code> <code>smoothstep</code></td><td>飽和と補間</td></tr>
+          <tr><td><code>0A</code>–<code>0E</code></td><td><code>lshift</code> <code>rshift</code> <code>f16</code> <code>&gt;int</code> <code>quiet</code></td><td>桁と無音。<code>quiet</code> は「音が無い」印</td></tr>
+          <tr><td><code>0F</code>–<code>18</code></td><td><code>pi</code> <code>2pi</code> <code>sin</code> <code>cos</code> <code>exp</code> <code>log2</code> <code>pow2</code> <code>tanh</code> <code>frac</code> <code>floor</code></td><td>定数と関数</td></tr>
+          <tr><td><code>19</code>–<code>1F</code></td><td><code>bit</code> <code>digit</code> <code>diat</code> <code>hz&gt;y</code> <code>y&gt;hz</code> <code>note&gt;y</code> <code>sat</code></td><td>音高。ヘルツと MIDI 番号と内部の y</td></tr>
+          <tr><td><code>20</code>–<code>25</code></td><td><code>ev-seg</code> <code>ev-reset</code> <code>ev</code> <code>ev-slide</code> <code>ev-midi</code> <code>ev@</code></td><td>包絡とイベント</td></tr>
+          <tr><td><code>26</code>–<code>31</code></td><td><code>voice-set</code> <code>voice-freq!</code> <code>voice-mode!</code> <code>voice-amp!</code> <code>voice-pan!</code> <code>voice-on</code> <code>voice-off</code> <code>voice-filter!</code> <code>voice-fm!</code> <code>voice-sat!</code> <code>voice-lfo!</code> <code>voice-am!</code></td><td>声</td></tr>
+          <tr><td><code>32</code>–<code>39</code></td><td><code>reverb!</code> <code>echo!</code> <code>vecho!</code> <code>voices-n!</code> <code>y-out</code> <code>x@</code> <code>part@</code> <code>samples@</code></td><td>効果、出力、部品とサンプルの参照</td></tr>
+        </tbody>
+      </table>
+      <div class="lang-en">
+        The enum in <code>bsf.h</code> is contiguous from <code>BSF_SUB_FMUL = 0x01</code> through <code>BSF_SUB_SAMPLES_FETCH</code>, which is <code>0x39</code>. PostScript begins at <code>0x80</code> on this same prefix, so the two bands do not share a sub-opcode.
+      </div>
+    </div>
+
+    <div class="section" id="ps">
+      <h2>11. PostScript（接頭辞 0x07、副 0x80–0x9B）</h2>
+      <div class="lang-ja">
+        組版の前置端です。頁を Forth に下げ、コロンコンパイラが FCode を出します。経路、フォント、グレーの保存は <code>PsForth</code> の固定配列です。プール 48 KiB、文字列 512、フォント 8、経路点 64、<code>gsave</code> は 8 段、大域 16、局所は 1 フレーム 8 個でフレームは 4 段、トークンバッファ 8192 です。JavaScript の頁エンジンはありません。
+      </div>
+      <table class="market-table">
+        <thead>
+          <tr><th>副</th><th>語</th><th>すること</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>80</code></td><td><code>moveto</code></td><td>現在点を置く</td></tr>
+          <tr><td><code>81</code></td><td><code>lineto</code></td><td>直線を足す</td></tr>
+          <tr><td><code>82</code></td><td><code>rlineto</code></td><td>相対直線</td></tr>
+          <tr><td><code>83</code></td><td><code>curveto</code></td><td>三次曲線</td></tr>
+          <tr><td><code>84</code></td><td><code>closepath</code></td><td>経路を閉じる</td></tr>
+          <tr><td><code>85</code></td><td><code>newpath</code></td><td>経路を空にする</td></tr>
+          <tr><td><code>86</code></td><td><code>stroke</code></td><td>線で描く</td></tr>
+          <tr><td><code>87</code></td><td><code>fill</code></td><td>非ゼロ規則で塗る</td></tr>
+          <tr><td><code>88</code></td><td><code>eofill</code></td><td>偶奇規則で塗る</td></tr>
+          <tr><td><code>89</code></td><td><code>setlinewidth</code></td><td>線幅</td></tr>
+          <tr><td><code>8A</code></td><td><code>setgray</code></td><td>灰色</td></tr>
+          <tr><td><code>8B</code></td><td><code>setrgbcolor</code></td><td>赤、緑、青</td></tr>
+          <tr><td><code>8C</code></td><td><code>gsave</code></td><td>図形状態を積む。深さ 8</td></tr>
+          <tr><td><code>8D</code></td><td><code>grestore</code></td><td>図形状態を戻す</td></tr>
+          <tr><td><code>8E</code></td><td><code>findfont</code></td><td>フォントを名前で探す。名前は 40 バイト</td></tr>
+          <tr><td><code>8F</code></td><td><code>scalefont</code></td><td>サイズを掛ける</td></tr>
+          <tr><td><code>90</code></td><td><code>setfont</code></td><td>現在のフォントにする</td></tr>
+          <tr><td><code>91</code></td><td><code>show</code></td><td>文字列を現在点に出す</td></tr>
+          <tr><td><code>92</code></td><td><code>showpage</code></td><td>頁を終える</td></tr>
+          <tr><td><code>93</code>–<code>95</code></td><td><code>mul</code> <code>div</code> <code>idiv</code></td><td>PostScript の綴りの算術。Forth の <code>*</code> <code>/</code> とは別の副番号</td></tr>
+          <tr><td><code>96</code>–<code>98</code></td><td><code>enter</code> <code>local</code> <code>leave</code></td><td>局所フレーム。B-Review の束縛</td></tr>
+          <tr><td><code>99</code>–<code>9B</code></td><td><code>gset</code> <code>gget</code> <code>cvs</code></td><td>大域の書き読みと、数から文字列</td></tr>
+        </tbody>
+      </table>
+      <div class="lang-note">
+        <code>subs_for</code> が接頭辞 <code>0x07</code> に返す表は <code>k_bsf</code> だけです。PostScript の副番号は、今日の逆アセンブラでは名前の付かない <code>bsf</code> バイトとして見えます。実行するのは <code>ps_forth.c</code> です。第二の仮想機械がある、という意味ではありません。
+      </div>
+    </div>
+
+    <div class="section" id="mx">
+      <h2>12. Mathematica はオペコードを持たない</h2>
+      <div class="lang-ja">
+        M 式の前置端は、この機械に新しい接頭辞を足しません。<code>Plus</code> は <code>+</code>（<code>0x1E</code>）に、<code>WndOpen</code> は <code>wnd-open</code>（<code>06 20</code>）に下がります。実数リテラルが B-Sound を通るときは <code>f16</code> です。指定された畳み込みは一つだけです。<code>Power[x, 0]</code> が 1 になるのは、指数が純粋な整数のときだけです。<code>src/languages/mathematica/</code> は、この木にありません。綴りと教育コースは <a href="Mathematica.html">Mathematica</a> と <a href="../edu/Math.html">Math</a> に分けて書いてあります。
+      </div>
+    </div>
+
+    <div class="section" id="samples">
+      <h2>13. 同梱されている小さなプログラム</h2>
+      <p>
+        四本とも、出荷ツリーのソースです。イメージはここには置きません。翻訳は <code>forthc</code> が第7版を書きます。
+      </p>
+
+      <h3 style="color:DarkMagenta; font-size:1.05rem; margin:1.2rem 0 0.4rem;">アッカーマン</h3>
+      <div class="lang-ja">
+        <code>assets/forth/ackermann.fth</code>。古典の定義です。m が 0 なら n+1、n が 0 なら A(m−1, 1)、そうでなければ A(m−1, A(m, n−1))。<code>CALLCNT</code> が入場を数えます。A(3,4) は 126 フレームで、既定の 256 フレームに収まります。
+      </div>
+      <div class="lang-ascii">VARIABLE CALLCNT
+
+: ACKERMANN ( m n -- u )
+  1 CALLCNT +! OVER 0= IF
+    SWAP DROP 1 +
+  ELSE DUP 0= IF
+    DROP 1 - 1 RECURSE
+  ELSE 2DUP 1 - RECURSE
+    -ROT DROP 1 - SWAP RECURSE
+  THEN THEN ;</div>
+      <p class="lang-fig"><code>assets/forth/ackermann.fth</code> の語そのもの。ファイルは最後の一行を一語にしない、と先頭で断っています。</p>
+
+      <h3 style="color:DarkMagenta; font-size:1.05rem; margin:1.2rem 0 0.4rem;">マンデルブロ</h3>
+      <div class="lang-ja">
+        <code>assets/forth/mandelbrot.fth</code>。16ビットセルで溢れないように書かれています。表示装置が木にあれば BTRON の窓へ、なければ ASCII です。パンは <code>PAN-X</code> と <code>PAN-Y</code> です。
+      </div>
+      <div class="lang-ascii">40 CONSTANT SCREEN-W
+24 CONSTANT SCREEN-H
+15 CONSTANT MAX-ITER
+40 CONSTANT F-SCALE
+160 CONSTANT ESCAPE-LIMIT
+
+: CALC-COLOR ( iter -- color )
+  DUP MAX-ITER = IF
+    DROP 0 0 0 RGB
+  ELSE
+    DUP 15 *
+    OVER 10 *
+    ROT 8 * 100 +</div>
+      <p class="lang-fig">定数と、反復回数を <code>rgb</code> に変える語の冒頭。続きはソースにあります。</p>
+
+      <h3 style="color:DarkMagenta; font-size:1.05rem; margin:1.2rem 0 0.4rem;">正弦</h3>
+      <div class="lang-ja">
+        <code>assets/synth/primitives/01_sine.bsf</code> はファイル全体が四行です。95 Hz 未満では第二倍音を 0.10 混ぜる、と注釈が書いています。語の本体はモードを声に渡すだけです。
+      </div>
+      <div class="lang-ascii">\ w(phi) = sin(phi)  [sub f &lt; 95 Hz: 0.90*sin(phi) + 0.10*sin(2*phi)]
+0 CONSTANT MODE-SINE
+: PRIM-SINE ( y voice -- )
+  SWAP MODE-SINE ROT VOICE-SET ;</div>
+
+      <h3 style="color:DarkMagenta; font-size:1.05rem; margin:1.2rem 0 0.4rem;">蛙</h3>
+      <div class="lang-ja">
+        <code>assets/synth/shims/02_frog_croak.bsf</code>。基音 125.0 Hz、長さ 0.19 秒、ざらつき 32.26 Hz。p = t/dur が 0.75 未満のあいだ音が上がり、その後短く落ちます。区間の外は <code>QUIET</code> です。コロン語の出口は、データ深さが一つに揃い、リターン深さは 0 です。
+      </div>
+      <div class="lang-ascii">125.0  CONSTANT FROG-F0
+0.19   CONSTANT FROG-DUR
+32.26  CONSTANT FROG-AM-HZ
+: SHIM-FROG-Y ( t_local base_f dur -- y )
+  SWAP &gt;R &gt;R
+  DUP 0.0 &gt;= OVER R@ &lt; AND IF
+    R&gt; / DUP 0.75 &lt; IF
+      0.75 / 0.35 * 0.88 +
+    ELSE
+      0.75 - 0.25 / -0.30 * 1.25 +
+    THEN
+    R&gt; * HZ&gt;Y
+  ELSE
+    DROP R&gt; R&gt; 2DROP QUIET
+  THEN ;</div>
+      <p class="lang-fig">音高の語だけ。ざらつきのゲート <code>SHIM-FROG-CROAK</code> は同じファイルに続きます。<code>FRAC</code> と <code>VOICE-OFF</code> と <code>PRIM-AM</code> を使います。</p>
+    </div>
+
+    <div class="section" id="sources">
+      <h2>14. ソース (Where the Words Live)</h2>
+      <ul>
+        <li><code>include/btron/forth_def.h</code> — トークン、ベンダー副番号、FBC1 第7版、セルプロファイル</li>
+        <li><code>include/btron/forth_vm.h</code> — 仮想機械、デバイスノード、評価</li>
+        <li><code>include/btron/bsf.h</code> — B-Sound の副番号 <code>0x01</code>–<code>0x39</code> と量子の定数</li>
+        <li><code>include/btron/ps_forth.h</code> — PostScript の副番号 <code>0x80</code>–<code>0x9B</code></li>
+        <li><code>src/languages/forth/forth_compiler.c</code> — 第7版の書き手と読み手</li>
+        <li><code>src/languages/forth/forth_disassembler.c</code> — <code>k_op</code> <code>k_ext2</code> <code>k_vendor</code> <code>k_bsf</code></li>
+        <li><code>src/languages/forth/forth_vm32.c</code> — 窓のスタック効果と評価器</li>
+        <li><code>src/languages/forth/forth_vm16.c</code> — 16ビットプロファイル</li>
+        <li><code>src/languages/forth/forth_devtree.c</code> — デバイスツリー</li>
+        <li><code>src/languages/forth/forth_verifier.c</code> — 検証。評価の経路からは呼ばれない</li>
+        <li><code>src/languages/postscript/ps_forth.c</code> — 組版の前置端</li>
+        <li><code>src/media/dsp/dsp_bsf.c</code> — B-Sound の実行と <code>forthc</code> のシェル入口</li>
+        <li><code>assets/forth/</code>、<code>assets/synth/primitives/</code>、<code>assets/synth/shims/</code> — 同梱ソース</li>
+      </ul>
+      <div class="related-apps">
+        <a href="Shell.html">Shell</a>
+        <a href="MicroScript.html">MicroScript</a>
+        <a href="Mathematica.html">Mathematica</a>
+        <a href="Alonzo.html">Alonzo</a>
+        <a href="Boot.html">Boot</a>
+        <a href="Orchestra.html">Orchestra</a>
+      </div>
+    </div>
+  </div>
+
+  <footer class="app-footer">
+    <div class="app-footer-top">
+      <a href="../index.html">← B-System</a>
+      <span class="site-name">Applications</span>
+    </div>
+    <div class="app-footer-grid">
+      <div class="app-footer-col">
+        <h4>System</h4>
+        <ul>
+            <li><a href="Workbench.html">Workbench</a></li>
+            <li><a href="Terminal.html">Terminal</a></li>
+            <li><a href="Commander.html">Commander</a></li>
+            <li><a href="Commands.html">Commands</a></li>
+            <li><a href="Calculator.html">Calculator</a></li>
+            <li><a href="Clock.html">Clock</a></li>
+            <li><a href="Mail.html">Mail</a></li>
+            <li><a href="Preferences.html">Preferences</a></li>
+            <li><a href="Boot.html">Boot</a></li>
+            <li><a href="Volumes.html">Volumes</a></li>
+        </ul>
+      </div>
+      <div class="app-footer-col">
+        <h4>TAD</h4>
+        <ul>
+            <li><a href="Cabinet.html">Cabinet</a></li>
+            <li><a href="Editor.html">Editor</a></li>
+            <li><a href="Clarity.html">Clarity</a></li>
+            <li><a href="Browser.html">Browser</a></li>
+            <li><a href="Notebook.html">Notebook</a></li>
+            <li><a href="Review.html">Review</a></li>
+            <li><a href="Chat.html">Chat</a></li>
+        </ul>
+      </div>
+      <div class="app-footer-col">
+        <h4>Media</h4>
+        <ul>
+            <li><a href="Cassette.html">Cassette</a></li>
+            <li><a href="Paint.html">Paint</a></li>
+            <li><a href="Orchestra.html">Orchestra</a></li>
+            <li><a href="MSX.html">MSX</a></li>
+            <li><a href="XMB.html">XMB</a></li>
+            <li><a href="SDK.html">SDK</a></li>
+            <li><a href="Matrix.html">Matrix</a></li>
+            <li><a href="Quake.html">Quake</a></li>
+        </ul>
+      </div>
+      <div class="app-footer-col">
+        <h4>Languages</h4>
+        <ul>
+            <li><a href="Forth.html" class="active">Forth</a></li>
+            <li><a href="MicroScript.html">MicroScript</a></li>
+            <li><a href="Shell.html">Shell</a></li>
+            <li><a href="Mathematica.html">Mathematica</a></li>
+            <li><a href="Alonzo.html">Alonzo</a></li>
+        </ul>
+      </div>
+      <div class="app-footer-col">
+        <h4>Settings</h4>
+        <ul>
+            <li><a href="../settings/Appearance.html">Appearance</a></li>
+            <li><a href="../settings/Desktop.html">Desktop</a></li>
+            <li><a href="../settings/Input.html">Input</a></li>
+            <li><a href="../settings/Language.html">Language</a></li>
+            <li><a href="../settings/Sound.html">Sound</a></li>
+            <li><a href="../settings/Network.html">Network</a></li>
+            <li><a href="../settings/Display.html">Display</a></li>
+            <li><a href="../settings/Media.html">Media</a></li>
+            <li><a href="../settings/System.html">System</a></li>
+            <li><a href="../settings/Security.html">Security</a></li>
+            <li><a href="../settings/Terminal.html">Terminal</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="app-footer-bottom">B-System &nbsp;·&nbsp; Synrc VE OS.1 &nbsp;·&nbsp; Technical Specification</div>
+  </footer>
+</body>
+</html>

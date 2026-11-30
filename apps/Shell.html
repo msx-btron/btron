@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Shell — 机のコマンド言語 | B-System</title>
+  <meta name="description" content="B-System のシェル。一行、一動詞、残りの引数。ファイル、Forth、PostScript、そして机のアプリケーションを同じディスパッチャから開く。">
+  <link rel="stylesheet" href="../index.css">
+  <link rel="stylesheet" href="../settings/settings.css">
+  <link rel="stylesheet" href="apps.css">
+</head>
+<body>
+  <nav class="sticky" aria-label="Site navigation">
+    <div class="nav-container">
+        <button class="nav-toggle" aria-label="Toggle navigation" onclick="document.querySelector('.nav-links').classList.toggle('open'); this.classList.toggle('open');">
+          <span class="hamburger"></span>
+        </button>
+        <ul class="nav-links">
+<li><a href="../index.html">System</a></li>
+<li><a href="index.html" class="active">Applications</a></li>
+<li><a href="../devices/index.html">Devices</a></li>
+<li><a href="../doc/index.html">Books</a></li>
+<li><a href="https://depot.btron.pro/">Downloads</a></li>
+</ul>
+    </div>
+  </nav>
+
+  <nav class="setting-nav">
+    <a href="../index.html">B-System</a>
+    <span class="sep">/</span>
+    <a href="index.html">Applications</a>
+    <span class="sep">/</span>
+    <span class="current">Shell</span>
+  </nav>
+
+  <div class="setting-hero">
+    <div class="setting-hero-icon"><img src="../assets/svg/1F5A5.svg" alt="" width="64" height="64"></div>
+    <h1>Shell（机のコマンド）</h1>
+    <div class="setting-hero-badge">一行 · 一動詞 · 残りの引数 · プロンプト [径]%</div>
+    <div class="subtitle">端末が読む言語です。Forth の下にあり、アプリケーションのメニューの横にあります。<br>
+      <span style="font-size:0.9em; opacity:0.85;">"One verb, then the rest of the line. The same dispatcher runs on the desktop terminal, the ARM64 console, and the PlayStation 2 console."</span>
+    </div>
+    <div class="lang-tag">Language Manual · shell_execute_cmd · パイプは分割しない</div>
+  </div>
+
+  <div class="setting-content">
+    <a href="index.html" class="back-link">← アプリケーション一覧 (Applications Index)</a>
+
+    <div class="tagline-card">
+      <strong>Shell</strong> — B-System のコマンド言語は、端末の一行です。動詞は 63 文字まで、その後ろの空白でない続きが引数で、引数は 255 文字までです。引用符で動詞全体を包んだときは、その引用符を外します。<code>|</code> では切りません。<code>ls | cat</code> は、動詞 <code>ls</code> と引数 <code>| cat</code> です。パイプラインの言語ではありません。<br>
+      <span style="display:block; margin-top:0.45rem; font-size:0.88rem; color:#6b4f7e;">
+        "The Commands application is the catalogue of what a verb does on the desk. This page is the language the terminal accepts."
+      </span>
+    </div>
+
+    <div class="section">
+      <h2>どこで走るか (Where It Runs)</h2>
+      <div class="lang-ja">
+        本体は <code>src/apps/terminal/gterm.c</code> の <code>shell_execute_cmd</code> です。ARM64 のコンソールと PlayStation 2 のコンソールは、同じ関数を呼びます。プロンプトは作業ディレクトリが変わるたびに <code>[径]% </code> と作り直します。引数のない <code>forth</code> は、端末のモードを Forth にし、プロンプトを <code>ok </code> にします。空行は何もしません。
+      </div>
+      <div class="lang-en">
+        <code>src/languages/sh/</code> is the reserved folder beside Forth, MicroScript, and PostScript. It is empty. The live language is the verb table in the terminal, not a second parser in that folder.
+      </div>
+      <div class="lang-num-row">
+        <div class="lang-num"><strong>63</strong><span>動詞の文字数</span></div>
+        <div class="lang-num"><strong>255</strong><span>引数の文字数</span></div>
+        <div class="lang-num"><strong>1</strong><span>空白で切る回数</span></div>
+        <div class="lang-num"><strong>0</strong><span>パイプの段数</span></div>
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>行の形 (The Line)</h2>
+      <div class="lang-ascii">[ /SYS ]% ls
+[ /SYS ]% cd forth
+[ /SYS/forth ]% forthc ackermann.fth
+[ /SYS ]% forth
+ok </div>
+      <p class="lang-fig">図。プロンプト、ディレクトリの移動、Forth コンパイラ、引数なしの Forth。最後の行から先は <a href="Forth.html">Forth</a> の対話です。</p>
+      <div class="lang-ja">
+        動詞の比較は、そのままのバイト列です。大文字と小文字は区別します。<code>LS</code> は <code>ls</code> ではありません。別名は、表に書いたものだけが同じ分岐に入ります。知らない動詞は、その行の残りの処理へ落ちます。この頁は、落ちた先の文言を推測して書きません。
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>ファイルの動詞 (Files)</h2>
+      <p>超漢字の CLU が机に残した綴りです。引数はパス、またはその動詞が読む残りの列です。</p>
+      <table class="market-table">
+        <thead>
+          <tr><th>動詞</th><th>向かう関数</th><th>見るもの</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>ls</code></td><td><code>clu_ls</code></td><td>ディレクトリの名前</td></tr>
+          <tr><td><code>cd</code></td><td><code>clu_cd</code></td><td>作業ディレクトリ。成功するとプロンプトを書き換える</td></tr>
+          <tr><td><code>pwd</code>、<code>dir</code></td><td>端末の分岐</td><td>いまの径、および <code>dir</code> は一覧の別名</td></tr>
+          <tr><td><code>stat</code> <code>finfo</code> <code>info</code></td><td><code>clu_stat</code> <code>clu_finfo</code> <code>clu_info</code></td><td>実身の属性</td></tr>
+          <tr><td><code>tp</code> <code>fs</code> <code>df</code></td><td><code>clu_tp</code> <code>clu_fs_cmd</code> <code>clu_df</code></td><td>巻と空き</td></tr>
+          <tr><td><code>mkf</code> <code>touch</code></td><td><code>clu_mkf</code> <code>clu_touch</code></td><td>実身を作る、時刻を触る</td></tr>
+          <tr><td><code>cp</code> <code>ln</code> <code>rm</code> <code>ren</code></td><td>同名の <code>clu_</code></td><td>複製、リンク、削除、改名</td></tr>
+          <tr><td><code>apd</code> <code>empf</code></td><td><code>clu_apd</code> <code>clu_empf</code></td><td>追記と、空にする</td></tr>
+          <tr><td><code>chmod</code> <code>chtime</code> <code>sync</code></td><td>同名の <code>clu_</code></td><td>許可、時刻、巻を落とす</td></tr>
+          <tr><td><code>cat</code> <code>echo</code></td><td>端末の分岐</td><td>中身を出す、引数を返す</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="section">
+      <h2>言語への入口 (Into the Other Languages)</h2>
+      <table class="market-table">
+        <thead>
+          <tr><th>動詞</th><th>別名</th><th>開くもの</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>forth</code></td><td><code>fcode</code>、<code>bin/forth</code>、<code>./forth</code></td><td><a href="Forth.html">Forth</a>。引数が空なら対話</td></tr>
+          <tr><td><code>forthc</code></td><td><code>bin/forthc</code>、<code>./forthc</code></td><td>FBC1 第7版への翻訳</td></tr>
+          <tr><td><code>forthdis</code></td><td><code>bin/forthdis</code>、<code>./forthdis</code></td><td>イメージの一覧</td></tr>
+          <tr><td><code>forthv</code></td><td><code>bin/forthv</code>、<code>./forthv</code></td><td>検証器</td></tr>
+          <tr><td><code>sps</code></td><td><code>postscript</code>、<code>bin/sps</code>、<code>./sps</code></td><td>PostScript の前置端。オペコードは Forth の頁</td></tr>
+        </tbody>
+      </table>
+      <div class="lang-note">
+        Mathematica と Alonzo の動詞は、このディスパッチャにありません。二つの言語は仕様の頁です。シェルが今日起動できる言語前置端は、Forth と PostScript です。
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>机を開く動詞 (Opening the Desk)</h2>
+      <div class="lang-ja">
+        次の名前は、アプリケーションかコンソールの操作に束縛されています。パス付きの別名（<code>bin/quake</code>、<code>/SYS/quake</code> のようなもの）は、ソースが比べている綴りだけが同じ分岐です。
+      </div>
+      <table class="market-table">
+        <thead>
+          <tr><th>動詞</th><th>別名として同じ分岐</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>sc</code></td><td><code>mc</code>、<code>commander</code>、および <code>bin/sc</code></td></tr>
+          <tr><td><code>tv</code></td><td><code>edit</code>、<code>view</code>、<code>tv-edit</code>、<code>tv-view</code></td></tr>
+          <tr><td><code>be</code></td><td><code>hex</code>、<code>binedit</code></td></tr>
+          <tr><td><code>msx</code></td><td><code>bmsx</code></td></tr>
+          <tr><td><code>quake</code>、<code>mars</code></td><td>各々 <code>bin/</code> と <code>/SYS/</code></td></tr>
+          <tr><td><code>open</code>、<code>apps</code></td><td>なし</td></tr>
+          <tr><td><code>desktop</code></td><td><code>startx</code>、<code>gui</code></td></tr>
+          <tr><td><code>clear</code></td><td><code>cls</code></td></tr>
+          <tr><td><code>exit</code></td><td><code>quit</code></td></tr>
+          <tr><td><code>reboot</code></td><td><code>restart</code>、<code>halt</code></td></tr>
+          <tr><td><code>help</code></td><td><code>?</code></td></tr>
+          <tr><td><code>ver</code></td><td><code>uname</code></td></tr>
+          <tr><td><code>ski</code></td><td><code>bootman</code>、<code>boot</code></td></tr>
+          <tr><td><code>editor</code></td><td><code>edit</code> は手前の <code>tv</code> と同じ分岐に入る</td></tr>
+          <tr><td><code>tad</code></td><td><code>browser</code></td></tr>
+          <tr><td><code>audio</code></td><td><code>player</code>、<code>cassette</code></td></tr>
+          <tr><td><code>cabinet</code></td><td><code>vobjmgr</code></td></tr>
+          <tr><td><code>gterm</code></td><td><code>term</code></td></tr>
+          <tr><td><code>ps</code> <code>date</code> <code>mem</code> <code>mouse</code> <code>devconf</code> <code>vobj</code> <code>chat</code></td><td>各々ひとつの分岐</td></tr>
+        </tbody>
+      </table>
+      <div class="lang-en">
+        <code>gsstat</code> exists only in a PlayStation 2 translation. It prints the Graphics Synthesizer readout through the SIO console, not through the terminal window that accepted the line. <code>view</code> and a leading <code>-v</code> on the <code>tv</code> argument select the view-only editor.
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>Commands の頁との違い</h2>
+      <div class="lang-ja">
+        <a href="Commands.html">Commands</a> は、机の上の命令アプリケーションです。この頁は、端末が一行を動詞と引数に分ける規則と、その動詞の名前です。同じ単語が両方に出ることがあります。言語としての定義はこちら、アプリケーションとしての操作はあちらです。
+      </div>
+      <div class="related-apps">
+        <a href="Forth.html">Forth</a>
+        <a href="Commands.html">Commands</a>
+        <a href="Terminal.html">Terminal</a>
+        <a href="MicroScript.html">MicroScript</a>
+        <a href="Mathematica.html">Mathematica</a>
+        <a href="Alonzo.html">Alonzo</a>
+      </div>
+    </div>
+  </div>
+
+  <footer class="app-footer">
+    <div class="app-footer-top">
+      <a href="../index.html">← B-System</a>
+      <span class="site-name">Applications</span>
+    </div>
+    <div class="app-footer-grid">
+      <div class="app-footer-col">
+        <h4>System</h4>
+        <ul>
+            <li><a href="Workbench.html">Workbench</a></li>
+            <li><a href="Terminal.html">Terminal</a></li>
+            <li><a href="Commander.html">Commander</a></li>
+            <li><a href="Commands.html">Commands</a></li>
+            <li><a href="Calculator.html">Calculator</a></li>
+            <li><a href="Clock.html">Clock</a></li>
+            <li><a href="Mail.html">Mail</a></li>
+            <li><a href="Preferences.html">Preferences</a></li>
+            <li><a href="Boot.html">Boot</a></li>
+            <li><a href="Volumes.html">Volumes</a></li>
+        </ul>
+      </div>
+      <div class="app-footer-col">
+        <h4>TAD</h4>
+        <ul>
+            <li><a href="Cabinet.html">Cabinet</a></li>
+            <li><a href="Editor.html">Editor</a></li>
+            <li><a href="Clarity.html">Clarity</a></li>
+            <li><a href="Browser.html">Browser</a></li>
+            <li><a href="Notebook.html">Notebook</a></li>
+            <li><a href="Review.html">Review</a></li>
+            <li><a href="Chat.html">Chat</a></li>
+        </ul>
+      </div>
+      <div class="app-footer-col">
+        <h4>Media</h4>
+        <ul>
+            <li><a href="Cassette.html">Cassette</a></li>
+            <li><a href="Paint.html">Paint</a></li>
+            <li><a href="Orchestra.html">Orchestra</a></li>
+            <li><a href="MSX.html">MSX</a></li>
+            <li><a href="XMB.html">XMB</a></li>
+            <li><a href="SDK.html">SDK</a></li>
+            <li><a href="Matrix.html">Matrix</a></li>
+            <li><a href="Quake.html">Quake</a></li>
+        </ul>
+      </div>
+      <div class="app-footer-col">
+        <h4>Languages</h4>
+        <ul>
+            <li><a href="Forth.html">Forth</a></li>
+            <li><a href="MicroScript.html">MicroScript</a></li>
+            <li><a href="Shell.html" class="active">Shell</a></li>
+            <li><a href="Mathematica.html">Mathematica</a></li>
+            <li><a href="Alonzo.html">Alonzo</a></li>
+        </ul>
+      </div>
+      <div class="app-footer-col">
+        <h4>Settings</h4>
+        <ul>
+            <li><a href="../settings/Appearance.html">Appearance</a></li>
+            <li><a href="../settings/Desktop.html">Desktop</a></li>
+            <li><a href="../settings/Input.html">Input</a></li>
+            <li><a href="../settings/Language.html">Language</a></li>
+            <li><a href="../settings/Sound.html">Sound</a></li>
+            <li><a href="../settings/Network.html">Network</a></li>
+            <li><a href="../settings/Display.html">Display</a></li>
+            <li><a href="../settings/Media.html">Media</a></li>
+            <li><a href="../settings/System.html">System</a></li>
+            <li><a href="../settings/Security.html">Security</a></li>
+            <li><a href="../settings/Terminal.html">Terminal</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="app-footer-bottom">B-System &nbsp;·&nbsp; Synrc VE OS.1 &nbsp;·&nbsp; Technical Specification</div>
+  </footer>
+</body>
+</html>

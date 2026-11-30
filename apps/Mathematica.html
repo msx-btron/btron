@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mathematica — M 式と BTRON の窓 | B-System</title>
+  <meta name="description" content="B-System の Mathematica。M 式を一つの FCode 仮想機械に下げる前置端。BTRON の窓はベンダーオペコード 0x06。教育コースは edu/Math.html。コンパイラは未収録。">
+  <link rel="stylesheet" href="../index.css">
+  <link rel="stylesheet" href="../settings/settings.css">
+  <link rel="stylesheet" href="apps.css">
+</head>
+<body>
+  <nav class="sticky" aria-label="Site navigation">
+    <div class="nav-container">
+        <button class="nav-toggle" aria-label="Toggle navigation" onclick="document.querySelector('.nav-links').classList.toggle('open'); this.classList.toggle('open');">
+          <span class="hamburger"></span>
+        </button>
+        <ul class="nav-links">
+<li><a href="../index.html">System</a></li>
+<li><a href="index.html" class="active">Applications</a></li>
+<li><a href="../devices/index.html">Devices</a></li>
+<li><a href="../doc/index.html">Books</a></li>
+<li><a href="https://depot.btron.pro/">Downloads</a></li>
+</ul>
+    </div>
+  </nav>
+
+  <nav class="setting-nav">
+    <a href="../index.html">B-System</a>
+    <span class="sep">/</span>
+    <a href="index.html">Applications</a>
+    <span class="sep">/</span>
+    <span class="current">Mathematica</span>
+  </nav>
+
+  <div class="setting-hero">
+    <div class="setting-hero-icon"><img src="../assets/svg/1F4CA.svg" alt="" width="64" height="64"></div>
+    <h1>Mathematica（M 式）</h1>
+    <div class="setting-hero-badge">M-expression · 拡張子 .bmf · 同じ FCode · 窓は 0x06 · 教育は Math</div>
+    <div class="subtitle">式の頭と引数で書く言語です。実行は Forth の仮想機械が受け持ちます。<br>
+      <span style="font-size:0.9em; opacity:0.85;">"An M-expression front end onto the FCode machine. Window words are the vendor opcodes already listed on the Forth page. The compiler directory is not in this tree."</span>
+    </div>
+    <div class="lang-tag">Language Manual · Web MVP · ネイティブの翻訳器は未収録</div>
+  </div>
+
+  <div class="setting-content">
+    <a href="index.html" class="back-link">← アプリケーション一覧 (Applications Index)</a>
+
+    <div class="tagline-card">
+      <strong>Mathematica</strong> — この言語の表面は M 式です。頭 <code>f</code> と引数 <code>a</code>、<code>b</code> は <code>f[a, b]</code> と書き、完全形は <code>f[a, b]</code> そのものです。中置の <code>a + b</code> は入力の糖で、完全形は <code>Plus[a, b]</code> です。下げる先は <a href="Forth.html">Forth</a> の既存オペコードです。第二の仮想機械は作りません。ファイルの拡張子 <code>.bmf</code> は <code>ps_forth.h</code> が、言語フォルダの並びとともに予約しています。<br>
+      <span style="display:block; margin-top:0.45rem; font-size:0.88rem; color:#6b4f7e;">
+        "Web first, as with the other desks. The educational series is edu/Math.html. src/languages/mathematica/ does not exist yet, and this page does not pretend that a session can evaluate an M-expression today."
+      </span>
+    </div>
+
+    <div class="section">
+      <h2>M 式 (M-Expressions)</h2>
+      <div class="lang-ja">
+        式は頭と、角括弧の中の引数です。引数はカンマで区切ります。頭自身が式であってもかまいません。原子は記号、整数、実数リテラル、文字列です。リストは <code>List[a, b, c]</code> で、<code>{a, b, c}</code> はその入力糖です。代入の定義は <code>SetDelayed</code>、即時の代入は <code>Set</code> です。糖は <code>:=</code> と <code>=</code> です。
+      </div>
+      <div class="lang-ascii">Plus[2, 3]
+2 + 3
+
+Times[x, x]
+x * x
+
+Power[x, 2]
+x ^ 2
+
+List[1, 2, 3]
+{1, 2, 3}
+
+SetDelayed[f[x_], Times[x, x]]
+f[x_] := x * x</div>
+      <p class="lang-fig">図。左が完全形、右または次行が、同じ式の入力糖です。<code>x_</code> はパターンで、「任意の x」です。評価器は未収録なので、これは綴りの仕様です。</p>
+      <div class="lang-en">
+        <b>One fold is specified.</b> <code>Power[x, 0]</code> becomes <code>1</code> only when the exponent is a pure integer. A real zero, a symbol, or an expression that might be zero is left as <code>Power</code>. The compiler must not treat every zero-looking exponent as the integer rule.
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>数が着地する場所 (Numbers)</h2>
+      <table class="market-table">
+        <thead>
+          <tr><th>表面</th><th>完全形</th><th>FCode</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>a + b</code>、<code>a - b</code></td><td><code>Plus</code>、<code>Subtract</code></td><td><code>+</code> <code>0x1E</code>、<code>-</code> <code>0x1F</code></td></tr>
+          <tr><td><code>a * b</code>、<code>a / b</code></td><td><code>Times</code>、<code>Divide</code></td><td><code>*</code> <code>0x20</code>、<code>/</code> <code>0x21</code></td></tr>
+          <tr><td>整数リテラル</td><td>原子</td><td>幅に応じて <code>b(lit).8</code> <code>b(lit).16</code> <code>b(lit).32</code></td></tr>
+          <tr><td>実数リテラル</td><td>原子</td><td><code>f16</code>（接頭辞 <code>0x07</code> 副 <code>0x0C</code>）。<code>fix16</code> の 16.16</td></tr>
+          <tr><td><code>Sin</code> <code>Cos</code> <code>Exp</code> <code>Log2</code></td><td>同名の頭</td><td>B-Sound の <code>sin</code> <code>cos</code> <code>exp</code> <code>log2</code></td></tr>
+        </tbody>
+      </table>
+      <div class="lang-ja">
+        セルの整数算術と、B-Sound の固定小数は、Forth の頁に長さごと書いてあります。Mathematica はそれを別名で呼ぶだけです。任意精度のソフトウェア浮動小数は、この仕様に含まれません。教育コースが大きな整数を扱うときは、セル幅のプロファイルが器です。
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>BTRON の拡張 (Windows as M-Expressions)</h2>
+      <div class="lang-ja">
+        机を触る頭は、ベンダー帯 <code>0x06</code> の語へ一対一です。スタック効果は Forth の実装と同じで、M 式では引数の左からがスタックの奥です。つまり <code>WndPixel[color, x, y, wnd]</code> は <code>( color x y wnd -- )</code> です。
+      </div>
+      <table class="market-table">
+        <thead>
+          <tr><th>M 式</th><th>Forth の語</th><th>オペコード</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>WndOpen[w, h]</code></td><td><code>wnd-open</code></td><td><code>06 20</code></td></tr>
+          <tr><td><code>WndClose[wnd]</code></td><td><code>wnd-close</code></td><td><code>06 21</code></td></tr>
+          <tr><td><code>WndPixel[color, x, y, wnd]</code></td><td><code>wnd-pixel</code></td><td><code>06 22</code></td></tr>
+          <tr><td><code>WndVline[color, y1, y2, x, wnd]</code></td><td><code>wnd-vline</code></td><td><code>06 23</code></td></tr>
+          <tr><td><code>WndRect[color, x, y, w, h, wnd]</code></td><td><code>wnd-rect</code></td><td><code>06 24</code></td></tr>
+          <tr><td><code>WndClear[color, wnd]</code></td><td><code>wnd-clear</code></td><td><code>06 25</code></td></tr>
+          <tr><td><code>WndUpdate[wnd]</code></td><td><code>wnd-update</code></td><td><code>06 26</code></td></tr>
+          <tr><td><code>WndSize[wnd]</code></td><td><code>wnd-size</code></td><td><code>06 27</code></td></tr>
+          <tr><td><code>RGB[r, g, b]</code></td><td><code>rgb</code></td><td><code>06 28</code></td></tr>
+          <tr><td><code>WndOnPaint[wnd, xt]</code></td><td><code>wnd-on-paint</code></td><td><code>06 2A</code></td></tr>
+          <tr><td><code>Pause[ms]</code></td><td><code>ms</code></td><td><code>06 2B</code></td></tr>
+          <tr><td><code>DisplayQ[]</code></td><td><code>display?</code></td><td><code>06 2C</code></td></tr>
+          <tr><td><code>LoadFile[dst, max, addr, len]</code></td><td><code>load-file</code></td><td><code>06 2D</code></td></tr>
+        </tbody>
+      </table>
+      <div class="lang-ascii">w = WndOpen[320, 240]
+WndClear[RGB[255, 248, 240], w]
+WndRect[RGB[190, 24, 93], 16, 16, 80, 48, w]
+WndUpdate[w]</div>
+      <p class="lang-fig">図。教育コースの最初の窓。評価は、翻訳器が収録されてからこの形のまま動きます。今日動く同じ絵は、Forth の <code>wnd-open</code> で書けます。</p>
+    </div>
+
+    <div class="section">
+      <h2>教育コース (The Math Series)</h2>
+      <div class="lang-ja">
+        ネイティブのアプリケーションより先に、頁を置きます。コースは <a href="../edu/Math.html">Math</a> です。算術、一つの窓、定義、の三課で始まります。コースのソースは M 式で、着地先はこの頁の表です。コース自身は問題と図を持ち、オペコード表はこちらに残します。
+      </div>
+      <div class="lang-note">
+        シェルに <code>mathematica</code> という動詞はありません。<code>forth</code> と <code>sps</code> だけが、今日の端末から言語前置端を開きます。
+      </div>
+      <div class="related-apps">
+        <a href="../edu/Math.html">Math コース</a>
+        <a href="Forth.html">Forth</a>
+        <a href="Alonzo.html">Alonzo</a>
+        <a href="Shell.html">Shell</a>
+        <a href="MicroScript.html">MicroScript</a>
+      </div>
+    </div>
+  </div>
+
+  <footer class="app-footer">
+    <div class="app-footer-top">
+      <a href="../index.html">← B-System</a>
+      <span class="site-name">Applications</span>
+    </div>
+    <div class="app-footer-grid">
+      <div class="app-footer-col">
+        <h4>System</h4>
+        <ul>
+            <li><a href="Workbench.html">Workbench</a></li>
+            <li><a href="Terminal.html">Terminal</a></li>
+            <li><a href="Commander.html">Commander</a></li>
+            <li><a href="Commands.html">Commands</a></li>
+            <li><a href="Calculator.html">Calculator</a></li>
+            <li><a href="Clock.html">Clock</a></li>
+            <li><a href="Mail.html">Mail</a></li>
+            <li><a href="Preferences.html">Preferences</a></li>
+            <li><a href="Boot.html">Boot</a></li>
+            <li><a href="Volumes.html">Volumes</a></li>
+        </ul>
+      </div>
+      <div class="app-footer-col">
+        <h4>TAD</h4>
+        <ul>
+            <li><a href="Cabinet.html">Cabinet</a></li>
+            <li><a href="Editor.html">Editor</a></li>
+            <li><a href="Clarity.html">Clarity</a></li>
+            <li><a href="Browser.html">Browser</a></li>
+            <li><a href="Notebook.html">Notebook</a></li>
+            <li><a href="Review.html">Review</a></li>
+            <li><a href="Chat.html">Chat</a></li>
+        </ul>
+      </div>
+      <div class="app-footer-col">
+        <h4>Media</h4>
+        <ul>
+            <li><a href="Cassette.html">Cassette</a></li>
+            <li><a href="Paint.html">Paint</a></li>
+            <li><a href="Orchestra.html">Orchestra</a></li>
+            <li><a href="MSX.html">MSX</a></li>
+            <li><a href="XMB.html">XMB</a></li>
+            <li><a href="SDK.html">SDK</a></li>
+            <li><a href="Matrix.html">Matrix</a></li>
+            <li><a href="Quake.html">Quake</a></li>
+        </ul>
+      </div>
+      <div class="app-footer-col">
+        <h4>Languages</h4>
+        <ul>
+            <li><a href="Forth.html">Forth</a></li>
+            <li><a href="MicroScript.html">MicroScript</a></li>
+            <li><a href="Shell.html">Shell</a></li>
+            <li><a href="Mathematica.html" class="active">Mathematica</a></li>
+            <li><a href="Alonzo.html">Alonzo</a></li>
+        </ul>
+      </div>
+      <div class="app-footer-col">
+        <h4>Settings</h4>
+        <ul>
+            <li><a href="../settings/Appearance.html">Appearance</a></li>
+            <li><a href="../settings/Desktop.html">Desktop</a></li>
+            <li><a href="../settings/Input.html">Input</a></li>
+            <li><a href="../settings/Language.html">Language</a></li>
+            <li><a href="../settings/Sound.html">Sound</a></li>
+            <li><a href="../settings/Network.html">Network</a></li>
+            <li><a href="../settings/Display.html">Display</a></li>
+            <li><a href="../settings/Media.html">Media</a></li>
+            <li><a href="../settings/System.html">System</a></li>
+            <li><a href="../settings/Security.html">Security</a></li>
+            <li><a href="../settings/Terminal.html">Terminal</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="app-footer-bottom">B-System &nbsp;·&nbsp; Synrc VE OS.1 &nbsp;·&nbsp; Technical Specification</div>
+  </footer>
+</body>
+</html>
