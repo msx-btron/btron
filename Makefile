@@ -904,13 +904,6 @@ $(FORTH_BIN): $(FORTH_FBC_SRCS)
 
 forth: $(FORTH_BIN)
 
-FORTH16_BIN = ./.build/btron-forth16
-$(FORTH16_BIN): src/languages/forth/forth_vm16.c $(FORTH_FBC_SRCS)
-	@mkdir -p ./.build
-	$(CC) $(CFLAGS) -DFORTH_16BIT=1 $^ -o $@
-
-forth-16: $(FORTH16_BIN)
-
 TEST_CLU_FORTH_BIN = ./.build/test_clu_forth
 $(TEST_CLU_FORTH_BIN): verify/tests/test_clu_forth.c $(FORTH_FBC_SRCS)
 	@mkdir -p ./.build
@@ -918,14 +911,6 @@ $(TEST_CLU_FORTH_BIN): verify/tests/test_clu_forth.c $(FORTH_FBC_SRCS)
 
 test-clu-forth: $(TEST_CLU_FORTH_BIN)
 	./$(TEST_CLU_FORTH_BIN)
-
-TEST_FORTH16_BIN = ./.build/test_forth16
-$(TEST_FORTH16_BIN): verify/tests/test_forth16.c $(FORTH_FBC_SRCS)
-	@mkdir -p ./.build
-	$(CC) $(CFLAGS) -DFORTH_16BIT=1 $^ -o $@
-
-test-forth16: $(TEST_FORTH16_BIN)
-	./$(TEST_FORTH16_BIN)
 
 TEST_FORTH_PERF_BIN = ./.build/test_forth_perf
 $(TEST_FORTH_PERF_BIN): verify/tests/test_forth_perf.c $(FORTH_FBC_SRCS)
@@ -979,7 +964,7 @@ $(TEST_FORTH_ACK_BIN): verify/tests/test_forth_ackermann.c $(FORTH_FBC_SRCS)
 test-forth-ackermann: $(TEST_FORTH_ACK_BIN)
 	./$(TEST_FORTH_ACK_BIN)
 
-test-forth: test-clu-forth test-forth16 test-forth-perf test-tfw-forth test-mars-capture test-fbc test-forth-compiler test-forth-ackermann
+test-forth: test-clu-forth test-forth-perf test-tfw-forth test-mars-capture test-fbc test-forth-compiler test-forth-ackermann
 
 CHOKANJI_GOLDEN   ?= $(if $(wildcard hda.golden),hda.golden,hda.qcow2)
 CHOKANJI_RW_IMAGE  = ./.build/hda.rw.qcow2
