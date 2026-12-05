@@ -37,6 +37,9 @@ WND* open_t_editor_window(void)             { return NULL; }
 WND* open_gterm_window(void)                { return NULL; }
 WND* open_audio_player_window(void)         { return NULL; }
 WND* open_orchestra_window(void)            { return NULL; }
+WND* open_synth_window(void)                { return NULL; }
+WND* open_notebook_window(void)             { return NULL; }
+WND* open_matrix_window(void)               { return NULL; }
 WND* open_display_settings_window(void)     { return NULL; }
 WND* open_drivesetup_window(void)           { return NULL; }
 WND* open_installer_window(void)            { return NULL; }

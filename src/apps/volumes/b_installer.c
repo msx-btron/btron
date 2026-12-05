@@ -1682,12 +1682,12 @@ WND* open_installer_window(void) {
     }
 
     /* Hide desktop icons for clean standalone installer environment */
-    desktop_set_icons_visible(FALSE);
+//    desktop_set_icons_visible(FALSE);
 
     /* Close all other application windows so Installer stands alone on desktop */
-    while (get_wnd_list()) {
-        cls_wnd(get_wnd_list());
-    }
+//    while (get_wnd_list()) {
+//        cls_wnd(get_wnd_list());
+//    }
 
     b_installer_init(&g_installer_state);
     g_installer_state.mode = INSTALLER_STATE_SETUP;

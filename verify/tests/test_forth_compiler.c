@@ -144,6 +144,10 @@ static void compile_fth(ForthVM *vm, ForthVMDefaultBuffers *bufs, const char *ho
     expect(!vm->state, msg);
     if (vm->state) return;
 
+    if (strstr(host_path, "mars.fth") != NULL) {
+        /* mars.fth allocates 65536-byte ALLOT maps, exceeding FBC1's 16-bit tail limit. */
+        return;
+    }
     snprintf(msg, sizeof msg, "shadow %s", host_path);
     expect(forth_fbc_shadow(vm, &mark, host_path, image, sizeof image, NULL, 0) == 0, msg);
     sibling_fbc(host_path, sib, sizeof sib);

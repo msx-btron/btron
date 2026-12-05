@@ -1093,7 +1093,6 @@ int forth_fbc_save(const ForthVM *vm, const ForthVMMark *since,
         words[i].raw_len = (uint16_t)blen;
         words[i].body = &vm->arena[words[i].pfa];
         words[i].tail = (uint32_t)(end - words[i].pfa - (forth_cell_t)blen);
-        if (words[i].tail > 65535u) return -1;
     }
 
     fbc_pool_reset();
@@ -1155,14 +1154,13 @@ int forth_fbc_save(const ForthVM *vm, const ForthVMMark *since,
         for (i = 0; i < n; i++) {
             if (!words[i].is_user || !words[i].body) continue;
             if (words[i].name_atom < 0 || words[i].name_atom > 65534) return -1;
-            if (words[i].tail > 65535u) return -1;
             if (o + FORTH_FBC_HEAD_REC > cap) return -1;
             fbc_put_u16(dst + o, (uint16_t)words[i].name_atom);
             dst[o + 2] = words[i].list_seg;
             fbc_put_u16(dst + o + 3, words[i].list_off);
             fbc_put_u16(dst + o + 5, words[i].comp_len);
             fbc_put_u16(dst + o + 7, words[i].raw_len);
-            fbc_put_u16(dst + o + 9, (uint16_t)words[i].tail);
+            fbc_put_u32(dst + o + 9, words[i].tail);
             o += FORTH_FBC_HEAD_REC;
         }
         for (i = 0; i < (int)s_nimports; i++) {
@@ -1390,7 +1388,7 @@ static int fbc_open_image(FbcCur *c) {
         h->list_off = fbc_get_u16(c->src + p + 3);
         h->comp_len = fbc_get_u16(c->src + p + 5);
         h->raw_len = fbc_get_u16(c->src + p + 7);
-        h->tail = fbc_get_u16(c->src + p + 9);
+        h->tail = fbc_get_u32(c->src + p + 9);
         h->token = (uint16_t)(c->user_base + i);
         if (h->name_atom >= c->natoms) return -1;
         if (fbc_cur_atom(c, h->name_atom, &tag, NULL, NULL) != 0 || tag != 1) return -1;

@@ -43,6 +43,7 @@
 #include <btron/tracker.h>
 #include <btron/tip.h>
 #include <btron/workbench.h>
+#include <btron/apps.h>
 
 /* Stub accessory entry points, so desktop.c links without the app set.  The same
  * list test_tracker.c uses; the panel body in particular is a no-op, which is what
@@ -53,6 +54,9 @@ WND* open_t_editor_window(void) { return NULL; }
 WND* open_gterm_window(void) { return NULL; }
 WND* open_audio_player_window(void) { return NULL; }
 WND* open_orchestra_window(void) { return NULL; }
+WND* open_synth_window(void) { return NULL; }
+WND* open_notebook_window(void) { return NULL; }
+WND* open_matrix_window(void) { return NULL; }
 WND* open_drivesetup_window(void) { return NULL; }
 WND* open_installer_window(void) { return NULL; }
 WND* launch_beos_chat(void) { return NULL; }

@@ -305,7 +305,7 @@ enum ForthVendorSubToken {
 #define FORTH_FBC_SEC_DATA    2u
 #define FORTH_FBC_SEC_CODE    3u
 #define FORTH_FBC_SEC_N       4u
-#define FORTH_FBC_HEAD_REC    11u
+#define FORTH_FBC_HEAD_REC    13u
 #define FORTH_FBC_NEAR_WIN    65536u
 /* One atom table fits in a 16-bit space. Indexes are 0 .. 65534. */
 #define FORTH_FBC_ATOM_MAX    65535u

@@ -360,6 +360,9 @@ static inline int isfinited(double x) {
     v.d = x;
     return (v.u & 0x7FF0000000000000ULL) != 0x7FF0000000000000ULL;
 }
+#ifndef isfinite
+#define isfinite(x) (sizeof(x) == sizeof(float) ? isfinitef((float)(x)) : isfinited((double)(x)))
+#endif
 static inline float fmaxf(float x, float y) {
     if (isnanf(x)) return y;
     if (isnanf(y)) return x;
@@ -369,6 +372,34 @@ static inline float fminf(float x, float y) {
     if (isnanf(x)) return y;
     if (isnanf(y)) return x;
     return (x < y) ? x : y;
+}
+static inline double fmax(double x, double y) {
+    if (x != x) return y;
+    if (y != y) return x;
+    return (x > y) ? x : y;
+}
+static inline double hypot(double x, double y) {
+    double ax = fabs(x), ay = fabs(y);
+    if (ax < ay) { double t = ax; ax = ay; ay = t; }
+    if (ax == 0.0) return 0.0;
+    double r = ay / ax;
+    return ax * sqrt(1.0 + r * r);
+}
+static inline double sinh(double x) {
+    return 0.5 * (exp(x) - exp(-x));
+}
+static inline double cosh(double x) {
+    return 0.5 * (exp(x) + exp(-x));
+}
+static inline double round(double x) {
+    return (x >= 0.0) ? floor(x + 0.5) : ceil(x - 0.5);
+}
+static inline double copysign(double x, double y) {
+    union { double d; unsigned long long u; } vx, vy;
+    vx.d = x;
+    vy.d = y;
+    vx.u = (vx.u & 0x7FFFFFFFFFFFFFFFULL) | (vy.u & 0x8000000000000000ULL);
+    return vx.d;
 }
 
 #endif /* _GL_MATH_H_ */

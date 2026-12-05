@@ -22,6 +22,7 @@
 #include <btron/app_menu.h>
 #include <btron/chokanji.h>
 #include <btron/desktop.h>
+#include <btron/apps.h>
 
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((weak, weak_import)) BTRON_DESKTOP* get_btron_desktop(void);

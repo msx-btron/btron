@@ -106,8 +106,10 @@
 
 /* backend_tinygl.c's banner lines and gl_dispatch.c's bracketing clock; this link has no core, and
  * dp_core.c's weak defaults are not in it.  Both answers are the ones a host build gives. */
+#include <stdint.h>
 void uart_puts_raw(const char *s) { (void)s; }
 unsigned btron_render_perf_us(void) { return 0u; }
+const uint8_t* get_glyph_bitmap(uint16_t code, int16_t *w, int16_t *h) { (void)code; if (w) *w = 0; if (h) *h = 0; return NULL; }
 
 static int g_total, g_failed;
 

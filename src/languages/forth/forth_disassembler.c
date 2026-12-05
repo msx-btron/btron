@@ -1051,7 +1051,7 @@ static void fbc_region_text(const uint8_t *image, size_t len, char *out, size_t 
 static int fbc_head_get(const uint8_t *image, const FbcMap *m, uint16_t i,
                         uint16_t *name_atom, uint16_t *token,
                         uint8_t *seg, uint16_t *loff, uint16_t *comp,
-                        uint16_t *raw, uint16_t *tail) {
+                        uint16_t *raw, uint32_t *tail) {
     size_t p;
     uint32_t tok;
     if (!image || !m || i >= m->nwords) return -1;
@@ -1064,7 +1064,7 @@ static int fbc_head_get(const uint8_t *image, const FbcMap *m, uint16_t i,
     if (loff) *loff = read_u16(image + p + 3);
     if (comp) *comp = read_u16(image + p + 5);
     if (raw) *raw = read_u16(image + p + 7);
-    if (tail) *tail = read_u16(image + p + 9);
+    if (tail) *tail = read_u32(image + p + 9);
     return 0;
 }
 
@@ -1262,7 +1262,8 @@ static int fbc_span_body(const uint8_t *image, size_t len, size_t at,
         rec = m.off[FORTH_FBC_SEC_HEAD] + (rel / FORTH_FBC_HEAD_REC) * FORTH_FBC_HEAD_REC;
         {
         uint16_t i = (uint16_t)(rel / FORTH_FBC_HEAD_REC);
-        uint16_t name_atom, token, comp, raw, tail, loff;
+        uint16_t name_atom, token, comp, raw, loff;
+        uint32_t tail;
         uint8_t seg;
         char name[32];
         *out_len = (rec + FORTH_FBC_HEAD_REC) - at;

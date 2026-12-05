@@ -67,7 +67,9 @@ void uart_puts_raw(const char *s)
     if (strstr(s, "last window surface closed")) s_n_last++;
 }
 
+#include <stdint.h>
 unsigned btron_render_perf_us(void) { return 0u; }
+const uint8_t* get_glyph_bitmap(uint16_t code, int16_t *w, int16_t *h) { (void)code; if (w) *w = 0; if (h) *h = 0; return NULL; }
 
 static int s_fail;
 

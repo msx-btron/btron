@@ -194,7 +194,7 @@ static void test_about_dialog(void) {
 
     /* Open Header 3: ヘルプ(H) */
     ev.type = EV_BUT_DOWN;
-    ev.pos.x = wnd->client.left + 280;
+    ev.pos.x = wnd->client.left + 310;
     ev.pos.y = wnd->client.top + 10;
     wnd->event_handler(wnd, &ev);
     TEST_ASSERT(wnd->menu_open(wnd) == TRUE, "Help menu opened");
