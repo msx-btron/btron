@@ -61,6 +61,14 @@ int  vfs_read_file(const char *path, char *buf, size_t max_bytes, size_t *out_by
  */
 int  vfs_read_blob(const char *path, void *buf, size_t cap, size_t *out_bytes);
 
+/*
+ * Record-aware Chokanji / BTRON3 TAD reader: extracts RT_TADDATA (type 1)
+ * bytes into buf and collects RT_LINK (type 0) target FIDs into link_fids[].
+ * Falls back to non-link records when a body has no RT_TADDATA record.
+ */
+int  vfs_read_tad_record(const char *path, void *buf, size_t cap, size_t *out_bytes,
+                         int *link_fids, int max_links, int *out_nlinks);
+
 /* Write file from buffer (returns 0 on success, <0 on error) */
 int  vfs_write_file(const char *path, const char *buf, size_t bytes);
 

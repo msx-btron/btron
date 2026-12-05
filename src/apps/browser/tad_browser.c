@@ -15,6 +15,12 @@ __attribute__((weak)) int vfs_read_blob(const char *path, void *buf, size_t cap,
     (void)path; (void)buf; (void)cap; (void)out_bytes;
     return -1;
 }
+__attribute__((weak)) int vfs_read_tad_record(const char *path, void *buf, size_t cap, size_t *out_bytes,
+                                              int *link_fids, int max_links, int *out_nlinks) {
+    (void)path; (void)buf; (void)cap; (void)out_bytes;
+    (void)link_fids; (void)max_links; (void)out_nlinks;
+    return -1;
+}
 #if BTRON_HOSTED
 #include <zlib.h>
 #include <dirent.h>
@@ -231,17 +237,759 @@ static void parse_text_tad_lines(TAD_BROWSER *tb, const char *text, UW len) {
     }
 }
 
+/* ── Chokanji / BTRON3 Binary Standard LE TAD Parser & TS_IMAGE Decoder ─────── */
+
+static UH tb_rd_le16(const UB *p) {
+    return (UH)((UH)p[0] | ((UH)p[1] << 8));
+}
+
+static UW tb_rd_le32(const UB *p) {
+    return (UW)p[0] | ((UW)p[1] << 8) | ((UW)p[2] << 16) | ((UW)p[3] << 24);
+}
+
+static const UW s_btron_std_cmap[16] = {
+    0xFFFFFFu, 0x00009Fu, 0x00EF00u, 0x00EFEFu,
+    0xFF0000u, 0xEF00FFu, 0xDFDF00u, 0x7F7F9Fu,
+    0xDFDFDFu, 0x7F9FFFu, 0xBFFFAFu, 0xCFFFFFu,
+    0xFF6F6Fu, 0xEF8FFFu, 0xEFFF9Fu, 0x000000u
+};
+
+static COLOR tb_decode_btron_color(UW raw, const COLOR *pal, int npal) {
+    UW mode = (raw >> 28) & 7u;
+    if (mode == 1u) {
+        return (COLOR)(0xFF000000u | (raw & 0x00FFFFFFu));
+    }
+    if (mode == 0u) {
+        UW idx = raw & 0x0FFFFFFFu;
+        if (pal && idx < (UW)npal && pal[idx] != 0) return pal[idx];
+        if (idx < 16u) return (COLOR)(0xFF000000u | s_btron_std_cmap[idx]);
+    }
+    return COLOR_BLACK;
+}
+
+/* Inline decoded TS_IMAGE (0xFFE5) pixel store (bounded static, JPL Rule 3) */
+#define TAD_INLINE_IMG_MAX_W 512
+#define TAD_INLINE_IMG_MAX_H 512
+#define TAD_INLINE_IMG_SLOTS 4
+
+typedef struct {
+    int   used;
+    int   w;
+    int   h;
+    COLOR pixels[TAD_INLINE_IMG_MAX_W * TAD_INLINE_IMG_MAX_H];
+} TAD_INLINE_IMG;
+
+static TAD_INLINE_IMG s_inline_imgs[TAD_INLINE_IMG_SLOTS];
+
+static void tb_clear_inline_imgs(void) {
+    for (int i = 0; i < TAD_INLINE_IMG_SLOTS; i++) {
+        s_inline_imgs[i].used = 0;
+        s_inline_imgs[i].w = 0;
+        s_inline_imgs[i].h = 0;
+    }
+}
+
+/* CCITT T.4 1D MH (Modified Huffman) decoder for BTRON3 TS_IMAGE (compac = 1..3) */
+typedef struct {
+    UH code;
+    UB bits;
+    UH run;
+} TAD_MH_ENT;
+
+static const TAD_MH_ENT s_mh_white[] = {
+    {0x35,8,0},{0x07,6,1},{0x07,4,2},{0x08,4,3},{0x0B,4,4},{0x0C,4,5},{0x0E,4,6},{0x0F,4,7},
+    {0x13,5,8},{0x14,5,9},{0x07,5,10},{0x08,5,11},{0x08,6,12},{0x03,6,13},{0x34,6,14},{0x35,6,15},
+    {0x2A,6,16},{0x2B,6,17},{0x27,7,18},{0x0C,7,19},{0x08,7,20},{0x17,7,21},{0x03,7,22},{0x04,7,23},
+    {0x28,7,24},{0x2B,7,25},{0x13,7,26},{0x24,7,27},{0x18,7,28},{0x02,8,29},{0x03,8,30},{0x1A,8,31},
+    {0x1B,8,32},{0x12,8,33},{0x13,8,34},{0x14,8,35},{0x15,8,36},{0x16,8,37},{0x17,8,38},{0x28,8,39},
+    {0x29,8,40},{0x2A,8,41},{0x2B,8,42},{0x2C,8,43},{0x2D,8,44},{0x04,8,45},{0x05,8,46},{0x0A,8,47},
+    {0x0B,8,48},{0x52,8,49},{0x53,8,50},{0x54,8,51},{0x55,8,52},{0x24,8,53},{0x25,8,54},{0x58,8,55},
+    {0x59,8,56},{0x5A,8,57},{0x5B,8,58},{0x4A,8,59},{0x4B,8,60},{0x32,8,61},{0x33,8,62},{0x34,8,63},
+    /* Make-up codes */
+    {0x1B,5,64},{0x12,5,128},{0x17,6,192},{0x37,7,256},{0x36,8,320},{0x37,8,384},{0x64,8,448},{0x65,8,512},
+    {0x68,8,576},{0x67,8,640},{0xCC,9,704},{0xCD,9,768},{0xD2,9,832},{0xD3,9,896},{0xD4,9,960},{0xD5,9,1024},
+    {0xD6,9,1088},{0xD7,9,1152},{0xD8,9,1216},{0xD9,9,1280},{0xDA,9,1344},{0xDB,9,1408},{0x98,9,1472},{0x99,9,1536},
+    {0x9A,9,1600},{0x18,6,1664},{0x9B,9,1728}
+};
+
+static const TAD_MH_ENT s_mh_black[] = {
+    {0x37,10,0},{0x02,3,1},{0x03,2,2},{0x02,2,3},{0x03,3,4},{0x03,4,5},{0x02,4,6},{0x03,5,7},
+    {0x05,6,8},{0x04,6,9},{0x04,7,10},{0x05,7,11},{0x07,7,12},{0x04,8,13},{0x07,8,14},{0x18,9,15},
+    {0x17,10,16},{0x18,10,17},{0x08,10,18},{0x67,11,19},{0x68,11,20},{0x6C,11,21},{0x37,11,22},{0x28,11,23},
+    {0x17,11,24},{0x18,11,25},{0xCA,12,26},{0xCB,12,27},{0xCC,12,28},{0xCD,12,29},{0x68,12,30},{0x69,12,31},
+    {0x6A,12,32},{0x6B,12,33},{0xD2,12,34},{0xD3,12,35},{0xD4,12,36},{0xD5,12,37},{0xD6,12,38},{0xD7,12,39},
+    {0x6C,12,40},{0x6D,12,41},{0xDA,12,42},{0xDB,12,43},{0x54,12,44},{0x55,12,45},{0x56,12,46},{0x57,12,47},
+    {0x64,12,48},{0x65,12,49},{0x52,12,50},{0x53,12,51},{0x24,12,52},{0x37,12,53},{0x38,12,54},{0x27,12,55},
+    {0x28,12,56},{0x58,12,57},{0x59,12,58},{0x2B,12,59},{0x2C,12,60},{0x5A,12,61},{0x66,12,62},{0x67,12,63},
+    /* Make-up codes */
+    {0x0F,10,64},{0xC8,12,128},{0xC9,12,192},{0x5B,12,256},{0x33,12,320},{0x34,12,384},{0x35,12,448},{0x6C,13,512},
+    {0x6D,13,576},{0x4A,13,640},{0x4B,13,704},{0x4C,13,768},{0x4D,13,832},{0x72,13,896},{0x73,13,960},{0x74,13,1024},
+    {0x75,13,1088},{0x76,13,1152},{0x77,13,1216},{0x52,13,1280},{0x53,13,1344},{0x54,13,1408},{0x55,13,1472},{0x5A,13,1536},
+    {0x5B,13,1600},{0x64,13,1664},{0x65,13,1728}
+};
+
+typedef struct {
+    const UB *in;
+    UW        inlen;
+    UW        bitpos;
+} TAD_BITR;
+
+static int tb_get_bit(TAD_BITR *r) {
+    UW byte_idx = r->bitpos >> 3;
+    if (byte_idx >= r->inlen) return -1;
+    int b = (r->in[byte_idx] >> (7u - (r->bitpos & 7u))) & 1;
+    r->bitpos++;
+    return b;
+}
+
+static int tb_mh_run(TAD_BITR *r, int is_black) {
+    const TAD_MH_ENT *tbl = is_black ? s_mh_black : s_mh_white;
+    int ntbl = is_black ? (int)(sizeof(s_mh_black) / sizeof(s_mh_black[0]))
+                        : (int)(sizeof(s_mh_white) / sizeof(s_mh_white[0]));
+    int total = 0;
+    for (int iter = 0; iter < 16; iter++) {
+        UW acc = 0;
+        int matched = -1;
+        for (int bits = 1; bits <= 13; bits++) {
+            int b = tb_get_bit(r);
+            if (b < 0) return total;
+            acc = (acc << 1) | (UW)b;
+            for (int i = 0; i < ntbl; i++) {
+                if (tbl[i].bits == bits && tbl[i].code == acc) {
+                    matched = (int)tbl[i].run;
+                    break;
+                }
+            }
+            if (matched >= 0) break;
+        }
+        if (matched < 0) return -1;
+        total += matched;
+        if (matched < 64) return total;
+    }
+    return total;
+}
+
+static void tb_skip_eol(TAD_BITR *r) {
+    int zeros = 0;
+    for (int guard = 0; guard < 64; guard++) {
+        int b = tb_get_bit(r);
+        if (b < 0) return;
+        if (b == 0) zeros++;
+        else {
+            if (zeros >= 11) return;
+            zeros = 0;
+        }
+    }
+}
+
+/* Decode a BTRON3 TS_IMAGE (0xFFE5) segment into an inline slot. Returns slot index or -1. */
+static int tb_decode_ts_image(const UB *seg, UW slen, const COLOR *pal, int npal, int *out_w, int *out_h) {
+    /* Standard BTRON3 TS_IMAGE header:
+     * +0  RECT bounds (8B: left, top, right, bottom)
+     * +8  UH   pixbits (1, 4, 8, 16, 24, 32)
+     * +10 UH   rowbytes
+     * +12 UH   compac (0=raw, 1=MH, 2=MR2, 3=MR4)
+     * +14 UH   planes (usually 1)
+     * +16 ...  bitmap data */
+    if (slen < 16u) return -1;
+    H l = (H)tb_rd_le16(seg + 0);
+    H t = (H)tb_rd_le16(seg + 2);
+    H r = (H)tb_rd_le16(seg + 4);
+    H b = (H)tb_rd_le16(seg + 6);
+    int w = (int)(r - l);
+    int h = (int)(b - t);
+    UH pixbits  = tb_rd_le16(seg + 8);
+    UH rowbytes = tb_rd_le16(seg + 10);
+    UH compac   = tb_rd_le16(seg + 12);
+    if (w <= 0 || h <= 0) return -1;
+    if (w > TAD_INLINE_IMG_MAX_W) w = TAD_INLINE_IMG_MAX_W;
+    if (h > TAD_INLINE_IMG_MAX_H) h = TAD_INLINE_IMG_MAX_H;
+    if (pixbits == 0) pixbits = 1;
+    if (rowbytes == 0) rowbytes = (UH)((w * pixbits + 7) / 8);
+
+    int slot = -1;
+    for (int i = 0; i < TAD_INLINE_IMG_SLOTS; i++) {
+        if (!s_inline_imgs[i].used) { slot = i; break; }
+    }
+    if (slot < 0) return -1;
+
+    TAD_INLINE_IMG *img = &s_inline_imgs[slot];
+    img->used = 1;
+    img->w = w;
+    img->h = h;
+    for (int i = 0; i < w * h; i++) img->pixels[i] = COLOR_WHITE;
+
+    const UB *data = seg + 16;
+    UW dlen = slen - 16u;
+
+    if (compac == 0u) {
+        /* Raw uncompressed bitmap */
+        for (int y = 0; y < h; y++) {
+            UW roff = (UW)y * (UW)rowbytes;
+            if (roff >= dlen) break;
+            for (int x = 0; x < w; x++) {
+                COLOR c = COLOR_WHITE;
+                if (pixbits == 1u) {
+                    UW bo = roff + (UW)(x >> 3);
+                    if (bo < dlen) {
+                        int bit = (data[bo] >> (7 - (x & 7))) & 1;
+                        c = bit ? COLOR_BLACK : COLOR_WHITE;
+                    }
+                } else if (pixbits == 4u) {
+                    UW bo = roff + (UW)(x >> 1);
+                    if (bo < dlen) {
+                        UB idx = (x & 1) ? (data[bo] & 0x0Fu) : ((data[bo] >> 4) & 0x0Fu);
+                        c = tb_decode_btron_color(idx, pal, npal);
+                    }
+                } else if (pixbits == 8u) {
+                    UW bo = roff + (UW)x;
+                    if (bo < dlen) {
+                        c = tb_decode_btron_color(data[bo], pal, npal);
+                    }
+                } else if (pixbits == 24u) {
+                    UW bo = roff + (UW)(x * 3);
+                    if (bo + 2u < dlen) {
+                        c = (COLOR)(0xFF000000u | ((UW)data[bo] << 16) | ((UW)data[bo + 1] << 8) | data[bo + 2]);
+                    }
+                }
+                img->pixels[y * w + x] = c;
+            }
+        }
+    } else if (compac == 1u || compac == 2u || compac == 3u) {
+        /* CCITT T.4 1D MH (and 1D lines in MR2/MR4) */
+        TAD_BITR br = { data, dlen, 0 };
+        for (int y = 0; y < h; y++) {
+            if (compac >= 2u) {
+                /* MR tag bit: 1 = 1D MH line, 0 = 2D (copy previous row fallback) */
+                int tag = tb_get_bit(&br);
+                if (tag <= 0) {
+                    if (y > 0) {
+                        memcpy(&img->pixels[y * w], &img->pixels[(y - 1) * w], (size_t)w * sizeof(COLOR));
+                    }
+                    tb_skip_eol(&br);
+                    continue;
+                }
+            }
+            int x = 0;
+            int is_black = 0;
+            while (x < w) {
+                int run = tb_mh_run(&br, is_black);
+                if (run < 0) break;
+                COLOR c = is_black ? COLOR_BLACK : COLOR_WHITE;
+                for (int k = 0; k < run && x < w; k++, x++) {
+                    img->pixels[y * w + x] = c;
+                }
+                is_black ^= 1;
+            }
+            tb_skip_eol(&br);
+        }
+    }
+
+    if (out_w) *out_w = w;
+    if (out_h) *out_h = h;
+    return slot;
+}
+
+/* Locate the LE Binary Standard TAD stream start (0 for pure RT_TADDATA,
+ * or after leading BPK EXEC_FUSEN + BPK_LINKREC records). Populates vobj_link_fids[]. */
+static int tb_detect_chokanji_tad(TAD_BROWSER *tb, const UB *p, UW len) {
+    if (len < 4u) return -1;
+    UH w0 = tb_rd_le16(p);
+    if (w0 == 0xFFE0u || w0 == 0xFFE1u || w0 == 0xFFE3u) return 0;
+
+    UW at = 0;
+    int guard = 0;
+    while (at + 96u <= len && guard++ < 16) {
+        UH a0 = tb_rd_le16(p + at + 0x18u);
+        UH a2 = tb_rd_le16(p + at + 0x1Cu);
+        UH dlen = tb_rd_le16(p + at + 0x5Eu);
+        if ((a0 & 0x8000u) != 0u && (a2 & 0x8000u) != 0u) {
+            UW adv = 96u + (UW)dlen;
+            if (adv & 1u) adv++;
+            if (at + adv <= len) {
+                at += adv;
+                continue;
+            }
+        }
+        break;
+    }
+    if (at == 0u) return -1;
+
+    /* Scan optional 52-byte BPK_LINKREC entries immediately preceding TS_INFO */
+    for (UW k = 0; k < TAD_MAX_LINKS && at + k * 52u + 4u <= len; k++) {
+        UW probe = at + k * 52u;
+        UH w = tb_rd_le16(p + probe);
+        if (w == 0xFFE0u || w == 0xFFE1u || w == 0xFFE3u) {
+            /* Capture the k link records found between `at` and `probe` */
+            for (UW li = 0; li < k && tb->vobj_link_fid_count < TAD_MAX_LINKS; li++) {
+                UW loff = at + li * 52u;
+                UH fid = tb_rd_le16(p + loff + 40u);
+                tb->vobj_link_fids[tb->vobj_link_fid_count++] = (ID)fid;
+            }
+            return (int)probe;
+        }
+    }
+    return -1;
+}
+
+/* Resolve a BPK link FID (000N_*.tad) in the same directory as tb->file_path */
+static void tb_resolve_bpk_link_fid(const TAD_BROWSER *tb, ID fid, char *out_path, size_t max_len,
+                                    char *out_label, size_t lbl_max) {
+    if (!out_path || max_len == 0) return;
+    out_path[0] = '\0';
+    if (fid < 0) return;
+
+#if BTRON_HOSTED
+    const char *slash = strrchr(tb->file_path, '/');
+    char dir[256];
+    if (slash && (size_t)(slash - tb->file_path) < sizeof(dir) - 1) {
+        size_t dlen = (size_t)(slash - tb->file_path);
+        memcpy(dir, tb->file_path, dlen);
+        dir[dlen] = '\0';
+    } else {
+        strncpy(dir, "btron_store/extracted", sizeof(dir) - 1);
+        dir[sizeof(dir) - 1] = '\0';
+    }
+
+    char prefix[16];
+    snprintf(prefix, sizeof(prefix), "%04d_", (int)fid);
+    DIR *d = opendir(dir);
+    if (d) {
+        struct dirent *ent;
+        char best[256] = {0};
+        while ((ent = readdir(d)) != NULL) {
+            if (strncmp(ent->d_name, prefix, 5) == 0) {
+                /* Prefer 2版 or non-mojibake UTF-8 filename */
+                if (!best[0] || strstr(ent->d_name, "2版") != NULL ||
+                    strstr(ent->d_name, "SCRIPT") != NULL) {
+                    strncpy(best, ent->d_name, sizeof(best) - 1);
+                    best[sizeof(best) - 1] = '\0';
+                }
+            }
+        }
+        closedir(d);
+        if (best[0]) {
+            snprintf(out_path, max_len, "%s/%s", dir, best);
+            if (out_label && lbl_max > 0 && out_label[0] == '\0') {
+                snprintf(out_label, lbl_max, "%s", best);
+            }
+            return;
+        }
+    }
+#endif
+    /* Volume FID fallback */
+    snprintf(out_path, max_len, "#%d", (int)fid);
+}
+
+static void tb_flush_le_line(TAD_BROWSER *tb, char *lbuf, int *llen, const TAD_STYLE *cur_style,
+                             BOOL in_fig, const RECT *text_rect) {
+    if (*llen <= 0 && in_fig) return;
+    if (tb->span_count >= TAD_MAX_SPANS) {
+        *llen = 0;
+        lbuf[0] = '\0';
+        return;
+    }
+    int sp_idx = tb->span_count++;
+    TAD_SPAN *span = &tb->spans[sp_idx];
+    memset(span, 0, sizeof(TAD_SPAN));
+    span->style = *cur_style;
+    if (*llen > 0) {
+        int cp = (*llen < (int)sizeof(span->text) - 1) ? *llen : (int)sizeof(span->text) - 1;
+        memcpy(span->text, lbuf, (size_t)cp);
+        span->text[cp] = '\0';
+    }
+    if (in_fig && text_rect && tb->fig_prim_count < TAD_FIG_MAX_PRIMS) {
+        TAD_FIG_PRIM *pr = &tb->fig_prims[tb->fig_prim_count++];
+        memset(pr, 0, sizeof(*pr));
+        pr->kind = TAD_FPRIM_TEXT;
+        pr->x1 = text_rect->left;
+        pr->y1 = text_rect->top;
+        pr->x2 = text_rect->right;
+        pr->y2 = text_rect->bottom;
+        pr->stroke_col = cur_style->color ? cur_style->color : COLOR_BLACK;
+        pr->span_idx = (UH)sp_idx;
+    }
+    *llen = 0;
+    lbuf[0] = '\0';
+}
+
+static BOOL tb_show_hsb(const TAD_BROWSER *tb) {
+    return (tb && (!tb->wrap_text || tb->is_figure_tad)) ? TRUE : FALSE;
+}
+
+static int tb_fig_scale_coord(const TAD_BROWSER *tb, int delta) {
+    int base = (tb && tb->fig_scale_pct > 0) ? tb->fig_scale_pct : 100;
+    int zoom = (tb && tb->zoom_percent >= 25 && tb->zoom_percent <= 400) ? tb->zoom_percent : 100;
+    return (int)(((long long)delta * (long long)base * (long long)zoom) / 10000LL);
+}
+
+static void parse_chokanji_tad_le(TAD_BROWSER *tb, const UB *p, UW len, UW start) {
+    tb->is_binary_tad = TRUE;
+    tb->is_figure_tad = FALSE;
+    tb->fig_prim_count = 0;
+    tb->fig_pal_count = 16;
+    tb->fig_bg = COLOR_WHITE;
+    tb->fig_scale_pct = 100;
+    memset(&tb->fig_bounds, 0, sizeof(tb->fig_bounds));
+    for (int i = 0; i < 16; i++) {
+        tb->fig_pal[i] = (COLOR)(0xFF000000u | s_btron_std_cmap[i]);
+    }
+
+    TAD_STYLE cur_style;
+    memset(&cur_style, 0, sizeof(cur_style));
+    cur_style.font_id = 0;
+    cur_style.font_size = 12;
+    cur_style.weight = 400;
+    cur_style.color = COLOR_BLACK;
+    cur_style.line_pitch = 20;
+    cur_style.indent = 10;
+
+    UW pos = start;
+    int plane = 1;
+    int vobj_seq = 0;
+    BOOL in_fig = FALSE;
+    BOOL in_nested_text = FALSE;
+    RECT cur_text_rect = { 0, 0, 0, 0 };
+    int cur_text_lines = 1;
+    long fig_line_h_sum = 0;
+    int  fig_line_h_cnt = 0;
+    char lbuf[2048];
+    int llen = 0;
+    lbuf[0] = '\0';
+
+    while (pos + 2u <= len) {
+        UH w = tb_rd_le16(p + pos);
+        if (w == 0u) break;
+
+        if (w < 0xFF00u) {
+            pos += 2u;
+            if ((w >= 0xFE21u && w <= 0xFE7Eu) || (w >= 0xFE80u && w <= 0xFEFEu)) {
+                plane = (int)(w - 0xFE21u + 1u);
+                continue;
+            }
+            if (w == 0x000Au || w == 0x000Du) {
+                if (in_nested_text) {
+                    /* Preserve explicit newlines inside figure text frames */
+                    cur_text_lines++;
+                    if (llen + 1 < (int)sizeof(lbuf) - 1) {
+                        lbuf[llen++] = '\n';
+                        lbuf[llen] = '\0';
+                    }
+                } else {
+                    tb_flush_le_line(tb, lbuf, &llen, &cur_style, FALSE, NULL);
+                }
+                continue;
+            }
+            if (w == 0x0009u) {
+                if (llen + 2 < (int)sizeof(lbuf) - 1) {
+                    lbuf[llen++] = ' ';
+                    lbuf[llen++] = ' ';
+                    lbuf[llen] = '\0';
+                }
+                continue;
+            }
+            char u8[8];
+            int n = btron_tron_plane_to_utf8(w, &plane, u8, (int)sizeof(u8));
+            if (n > 0) {
+                if (llen + n >= (int)sizeof(lbuf) - 1) {
+                    tb_flush_le_line(tb, lbuf, &llen, &cur_style, in_fig, in_nested_text ? &cur_text_rect : NULL);
+                }
+                memcpy(lbuf + llen, u8, (size_t)n);
+                llen += n;
+                lbuf[llen] = '\0';
+            }
+            continue;
+        }
+
+        pos += 2u;
+        if (w == 0xFFFEu) continue; /* TS_EXT */
+        if (pos + 2u > len) break;
+        UW slen = (UW)tb_rd_le16(p + pos);
+        pos += 2u;
+        if (slen == 0xFFFFu) {
+            if (pos + 4u > len) break;
+            slen = tb_rd_le32(p + pos);
+            pos += 4u;
+        }
+        if (pos + slen > len) break;
+
+        const UB *seg = p + pos;
+        UB sub = (slen >= 2u && w >= 0xFFA0u && w <= 0xFFBFu) ? seg[1] : 0u;
+
+        switch (w) {
+            case 0xFFE3u: /* TS_FIG: 2D figure canvas start */
+                if (slen >= 20u) {
+                    tb->is_figure_tad = TRUE;
+                    in_fig = TRUE;
+                    tb->fig_bounds.left   = (H)tb_rd_le16(seg + 0);
+                    tb->fig_bounds.top    = (H)tb_rd_le16(seg + 2);
+                    tb->fig_bounds.right  = (H)tb_rd_le16(seg + 4);
+                    tb->fig_bounds.bottom = (H)tb_rd_le16(seg + 6);
+                }
+                break;
+
+            case 0xFFE4u: /* TS_FIGEND */
+                in_fig = FALSE;
+                break;
+
+            case 0xFFE1u: /* TS_TEXT */
+                if (in_fig && slen >= 8u) {
+                    in_nested_text = TRUE;
+                    cur_text_lines = 1;
+                    cur_text_rect.left   = (H)tb_rd_le16(seg + 0);
+                    cur_text_rect.top    = (H)tb_rd_le16(seg + 2);
+                    cur_text_rect.right  = (H)tb_rd_le16(seg + 4);
+                    cur_text_rect.bottom = (H)tb_rd_le16(seg + 6);
+                }
+                break;
+
+            case 0xFFE2u: /* TS_TEXTEND */
+                if (in_nested_text) {
+                    int bh = (int)(cur_text_rect.bottom - cur_text_rect.top);
+                    if (bh > 0 && cur_text_lines > 0) {
+                        int per_line = (bh * 10) / cur_text_lines; /* tenths of a unit */
+                        if (per_line >= 30 && per_line <= 300) {
+                            fig_line_h_sum += per_line;
+                            fig_line_h_cnt++;
+                        }
+                    }
+                }
+                if (llen > 0) {
+                    tb_flush_le_line(tb, lbuf, &llen, &cur_style, in_fig, in_nested_text ? &cur_text_rect : NULL);
+                }
+                in_nested_text = FALSE;
+                break;
+
+            case 0xFFA2u: /* TS_TFONT */
+                if (sub == 2u && slen >= 4u) {
+                    UH chsz = tb_rd_le16(seg + 2);
+                    int pt = (chsz & 0x8000u) ? (int)((chsz & 0x7FFFu) / 12u) : (int)chsz;
+                    if (pt >= 8 && pt <= 32) {
+                        cur_style.font_size = (UH)pt;
+                        cur_style.line_pitch = (UH)(pt + 8);
+                    }
+                } else if (sub == 3u && slen >= 6u) {
+                    UH val = tb_rd_le16(seg + 4);
+                    cur_style.weight = (val & 0x0100u) ? 700 : 400;
+                } else if (sub == 6u && slen >= 6u) {
+                    UW raw_col = tb_rd_le32(seg + 2);
+                    cur_style.color = tb_decode_btron_color(raw_col, tb->fig_pal, tb->fig_pal_count);
+                }
+                break;
+
+            case 0xFFE6u: /* TS_VOBJ: Virtual Body Link */
+                if (llen > 0) {
+                    tb_flush_le_line(tb, lbuf, &llen, &cur_style, in_fig, in_nested_text ? &cur_text_rect : NULL);
+                }
+                if (tb->span_count < TAD_MAX_SPANS) {
+                    int sp_idx = tb->span_count++;
+                    TAD_SPAN *span = &tb->spans[sp_idx];
+                    memset(span, 0, sizeof(TAD_SPAN));
+                    span->style = cur_style;
+                    span->style.is_vobj = TRUE;
+                    span->is_link = TRUE;
+                    span->style.line_pitch = 22;
+                    span->style.indent = 20;
+
+                    ID target_fid = (vobj_seq < tb->vobj_link_fid_count) ? tb->vobj_link_fids[vobj_seq] : (ID)(vobj_seq + 1);
+                    span->style.target_robj = target_fid;
+                    vobj_seq++;
+
+                    /* Try resolving sibling file / label from BPK link FID */
+                    tb_resolve_bpk_link_fid(tb, target_fid,
+                                            span->style.vobj_path, sizeof(span->style.vobj_path),
+                                            span->style.vobj_label, sizeof(span->style.vobj_label));
+                    if (!span->style.vobj_label[0]) {
+                        snprintf(span->style.vobj_label, sizeof(span->style.vobj_label),
+                                 "実身 #%d", (int)target_fid);
+                    }
+                    snprintf(span->text, sizeof(span->text), "[仮身] %s", span->style.vobj_label);
+
+                    if (in_fig && slen >= 8u && tb->fig_prim_count < TAD_FIG_MAX_PRIMS) {
+                        TAD_FIG_PRIM *pr = &tb->fig_prims[tb->fig_prim_count++];
+                        memset(pr, 0, sizeof(*pr));
+                        pr->kind = TAD_FPRIM_VOBJ;
+                        pr->has_fill = 1;
+                        pr->has_stroke = 1;
+                        pr->x1 = (H)tb_rd_le16(seg + 0);
+                        pr->y1 = (H)tb_rd_le16(seg + 2);
+                        pr->x2 = (H)tb_rd_le16(seg + 4);
+                        pr->y2 = (H)tb_rd_le16(seg + 6);
+                        pr->stroke_col = COLOR_NAVY;
+                        pr->fill_col = (slen >= 28u) ? tb_decode_btron_color(tb_rd_le32(seg + 24), tb->fig_pal, tb->fig_pal_count) : COLOR_WHITE;
+                        pr->span_idx = (UH)sp_idx;
+                    }
+                }
+                break;
+
+            case 0xFFB1u: /* TS_FDEF: Pattern / Color Definition */
+                if (sub == 2u && slen >= 14u) {
+                    UH pat_id = tb_rd_le16(seg + 2);
+                    UW raw_col = tb_rd_le32(seg + 10);
+                    if (pat_id < TAD_FIG_MAX_PAL) {
+                        tb->fig_pal[pat_id] = tb_decode_btron_color(raw_col, tb->fig_pal, tb->fig_pal_count);
+                        if ((int)pat_id + 1 > tb->fig_pal_count) tb->fig_pal_count = (int)pat_id + 1;
+                    }
+                }
+                break;
+
+            case 0xFFB0u: /* TS_FPRIM: BTRON3 Figure Primitives */
+                if (!in_fig || tb->fig_prim_count >= TAD_FIG_MAX_PRIMS) break;
+                if ((sub == 0u || sub == 2u) && slen >= 18u) {
+                    /* Rectangle (sub 0) or Oval (sub 2) */
+                    UH l_pat = tb_rd_le16(seg + 4);
+                    UH f_pat = tb_rd_le16(seg + 6);
+                    TAD_FIG_PRIM *pr = &tb->fig_prims[tb->fig_prim_count++];
+                    memset(pr, 0, sizeof(*pr));
+                    pr->kind = (sub == 2u) ? TAD_FPRIM_OVAL : TAD_FPRIM_RECT;
+                    pr->has_stroke = (l_pat != 0u) ? 1 : 0;
+                    pr->has_fill   = (f_pat != 0u) ? 1 : 0;
+                    pr->stroke_col = (l_pat < TAD_FIG_MAX_PAL && tb->fig_pal[l_pat]) ? tb->fig_pal[l_pat] : COLOR_BLACK;
+                    pr->fill_col   = (f_pat < TAD_FIG_MAX_PAL && tb->fig_pal[f_pat]) ? tb->fig_pal[f_pat] : COLOR_WHITE;
+                    pr->x1 = (H)tb_rd_le16(seg + 10);
+                    pr->y1 = (H)tb_rd_le16(seg + 12);
+                    pr->x2 = (H)tb_rd_le16(seg + 14);
+                    pr->y2 = (H)tb_rd_le16(seg + 16);
+                } else if (sub == 1u && slen >= 22u) {
+                    /* Rounded Rectangle */
+                    UH l_pat = tb_rd_le16(seg + 4);
+                    UH f_pat = tb_rd_le16(seg + 6);
+                    TAD_FIG_PRIM *pr = &tb->fig_prims[tb->fig_prim_count++];
+                    memset(pr, 0, sizeof(*pr));
+                    pr->kind = TAD_FPRIM_RRECT;
+                    pr->has_stroke = (l_pat != 0u) ? 1 : 0;
+                    pr->has_fill   = (f_pat != 0u) ? 1 : 0;
+                    pr->stroke_col = (l_pat < TAD_FIG_MAX_PAL && tb->fig_pal[l_pat]) ? tb->fig_pal[l_pat] : COLOR_BLACK;
+                    pr->fill_col   = (f_pat < TAD_FIG_MAX_PAL && tb->fig_pal[f_pat]) ? tb->fig_pal[f_pat] : COLOR_WHITE;
+                    pr->x1 = (H)tb_rd_le16(seg + 14);
+                    pr->y1 = (H)tb_rd_le16(seg + 16);
+                    pr->x2 = (H)tb_rd_le16(seg + 18);
+                    pr->y2 = (H)tb_rd_le16(seg + 20);
+                } else if (sub == 6u && slen >= 14u) {
+                    /* Line */
+                    UH l_pat = tb_rd_le16(seg + 4);
+                    TAD_FIG_PRIM *pr = &tb->fig_prims[tb->fig_prim_count++];
+                    memset(pr, 0, sizeof(*pr));
+                    pr->kind = TAD_FPRIM_LINE;
+                    pr->has_stroke = 1;
+                    pr->stroke_col = (l_pat < TAD_FIG_MAX_PAL && tb->fig_pal[l_pat]) ? tb->fig_pal[l_pat] : COLOR_BLACK;
+                    pr->x1 = (H)tb_rd_le16(seg + 6);
+                    pr->y1 = (H)tb_rd_le16(seg + 8);
+                    pr->x2 = (H)tb_rd_le16(seg + 10);
+                    pr->y2 = (H)tb_rd_le16(seg + 12);
+                } else if (sub == 5u && slen >= 16u) {
+                    /* Polygon: compute bounding box (most Chokanji handbook polygons are filled boxes) */
+                    UH l_pat = tb_rd_le16(seg + 4);
+                    UH f_pat = tb_rd_le16(seg + 6);
+                    UH npts  = tb_rd_le16(seg + 10);
+                    if (npts >= 2u && 12u + (UW)npts * 4u <= slen) {
+                        H minx = 32767, miny = 32767, maxx = -32768, maxy = -32768;
+                        for (UH pi = 0; pi < npts; pi++) {
+                            H px = (H)tb_rd_le16(seg + 12u + pi * 4u);
+                            H py = (H)tb_rd_le16(seg + 14u + pi * 4u);
+                            if (px < minx) minx = px;
+                            if (py < miny) miny = py;
+                            if (px > maxx) maxx = px;
+                            if (py > maxy) maxy = py;
+                        }
+                        TAD_FIG_PRIM *pr = &tb->fig_prims[tb->fig_prim_count++];
+                        memset(pr, 0, sizeof(*pr));
+                        pr->kind = TAD_FPRIM_RECT;
+                        pr->has_stroke = (l_pat != 0u) ? 1 : 0;
+                        pr->has_fill   = (f_pat != 0u) ? 1 : 0;
+                        pr->stroke_col = (l_pat < TAD_FIG_MAX_PAL && tb->fig_pal[l_pat]) ? tb->fig_pal[l_pat] : COLOR_BLACK;
+                        pr->fill_col   = (f_pat < TAD_FIG_MAX_PAL && tb->fig_pal[f_pat]) ? tb->fig_pal[f_pat] : COLOR_WHITE;
+                        pr->x1 = minx; pr->y1 = miny; pr->x2 = maxx; pr->y2 = maxy;
+                    }
+                } else if (sub == 8u && slen >= 14u) {
+                    /* Polyline */
+                    UH l_pat = tb_rd_le16(seg + 4);
+                    UH npts  = tb_rd_le16(seg + 8);
+                    COLOR scol = (l_pat < TAD_FIG_MAX_PAL && tb->fig_pal[l_pat]) ? tb->fig_pal[l_pat] : COLOR_BLACK;
+                    if (npts >= 2u && 10u + (UW)npts * 4u <= slen) {
+                        for (UH pi = 0; pi + 1u < npts && tb->fig_prim_count < TAD_FIG_MAX_PRIMS; pi++) {
+                            TAD_FIG_PRIM *pr = &tb->fig_prims[tb->fig_prim_count++];
+                            memset(pr, 0, sizeof(*pr));
+                            pr->kind = TAD_FPRIM_LINE;
+                            pr->has_stroke = 1;
+                            pr->stroke_col = scol;
+                            pr->x1 = (H)tb_rd_le16(seg + 10u + pi * 4u);
+                            pr->y1 = (H)tb_rd_le16(seg + 12u + pi * 4u);
+                            pr->x2 = (H)tb_rd_le16(seg + 14u + pi * 4u);
+                            pr->y2 = (H)tb_rd_le16(seg + 16u + pi * 4u);
+                        }
+                    }
+                }
+                break;
+
+            case 0xFFE5u: /* TS_IMAGE: Embedded raster bitmap (raw or CCITT MH/MR) */
+                {
+                    int iw = 0, ih = 0;
+                    int slot = tb_decode_ts_image(seg, slen, tb->fig_pal, tb->fig_pal_count, &iw, &ih);
+                    if (slot >= 0 && tb->span_count < TAD_MAX_SPANS) {
+                        int sp_idx = tb->span_count++;
+                        TAD_SPAN *span = &tb->spans[sp_idx];
+                        memset(span, 0, sizeof(TAD_SPAN));
+                        span->style = cur_style;
+                        span->style.is_image = TRUE;
+                        span->style.img_w = (H)iw;
+                        span->style.img_h = (H)ih;
+                        snprintf(span->style.img_src, sizeof(span->style.img_src), "@inline:%d", slot);
+                        snprintf(span->style.img_caption, sizeof(span->style.img_caption), "BTRON3 Image (%dx%d)", iw, ih);
+                        snprintf(span->text, sizeof(span->text), "[画像] %dx%d", iw, ih);
+                        if (in_fig && slen >= 8u && tb->fig_prim_count < TAD_FIG_MAX_PRIMS) {
+                            TAD_FIG_PRIM *pr = &tb->fig_prims[tb->fig_prim_count++];
+                            memset(pr, 0, sizeof(*pr));
+                            pr->kind = TAD_FPRIM_IMAGE;
+                            pr->x1 = (H)tb_rd_le16(seg + 0);
+                            pr->y1 = (H)tb_rd_le16(seg + 2);
+                            pr->x2 = (H)tb_rd_le16(seg + 4);
+                            pr->y2 = (H)tb_rd_le16(seg + 6);
+                            pr->span_idx = (UH)sp_idx;
+                        }
+                    }
+                }
+                break;
+
+            default:
+                break;
+        }
+        pos += slen;
+    }
+
+    if (llen > 0) {
+        tb_flush_le_line(tb, lbuf, &llen, &cur_style, in_fig, in_nested_text ? &cur_text_rect : NULL);
+    }
+
+    /* Auto-calibrate 2D Figure Canvas base scale so typical text lines match our 16px bitmap font */
+    if (tb->is_figure_tad) {
+        if (fig_line_h_cnt > 0) {
+            int avg_tenths = (int)(fig_line_h_sum / fig_line_h_cnt); /* e.g. 50 = 5.0 units */
+            int pct = (17000) / (avg_tenths > 10 ? avg_tenths : 50); /* 17px / avg_line_h */
+            if (pct < 80) pct = 80;
+            if (pct > 360) pct = 360;
+            tb->fig_scale_pct = pct;
+        } else {
+            tb->fig_scale_pct = 100;
+        }
+    }
+}
+
 ER tad_browser_load_buffer(TAD_BROWSER *tb, const void *buf, UW len, const char *doc_title) {
     if (!tb || !buf || len == 0) return E_PAR;
     tb->span_count = 0;
     tb->hovered_link_idx = -1;
     tb->active_link_idx = -1;
+    tb->is_figure_tad = FALSE;
+    tb->fig_prim_count = 0;
+    tb->vobj_link_fid_count = 0;
+    tb_clear_inline_imgs();
     if (doc_title) strncpy(tb->doc_title, doc_title, sizeof(tb->doc_title) - 1);
     tb->total_bytes = len;
 
     const unsigned char *p = (const unsigned char*)buf;
 
-    /* Check if binary TAD (starts with Record Type 1: 0x00 0x01) */
+    /* Check if compiled B-System binary TAD (starts with Record Type 1: 0x00 0x01) */
     if (len >= 6 && p[0] == 0x00 && p[1] == 0x01) {
         tb->is_binary_tad = TRUE;
         UW offset = 6; /* Skip record header and length */
@@ -474,9 +1222,14 @@ ER tad_browser_load_buffer(TAD_BROWSER *tb, const void *buf, UW len, const char 
             }
         }
     } else {
-        /* Fallback text TAD parser */
-        tb->is_binary_tad = FALSE;
-        parse_text_tad_lines(tb, (const char*)buf, len);
+        int le_off = tb_detect_chokanji_tad(tb, p, len);
+        if (le_off >= 0) {
+            parse_chokanji_tad_le(tb, p, len, (UW)le_off);
+        } else {
+            /* Fallback text TAD parser */
+            tb->is_binary_tad = FALSE;
+            parse_text_tad_lines(tb, (const char*)buf, len);
+        }
     }
 
     tad_browser_layout(tb, 640);
@@ -519,19 +1272,43 @@ ER tad_browser_load_file(TAD_BROWSER *tb, const char *filepath) {
     }
     vfs_path[sizeof(vfs_path) - 1] = '\0';
 
-    size_t cap = 256 * 1024;
+    size_t cap = 512 * 1024;
     char *vbuf = (char*)malloc(cap + 1);
     if (!vbuf) return E_NOMEM;
 
     size_t out_bytes = 0;
-    int rc = vfs_read_blob(vfs_path, vbuf, cap, &out_bytes);
+    int vol_links[TAD_MAX_LINKS];
+    int vol_nlinks = 0;
+    int rc = vfs_read_tad_record(vfs_path, vbuf, cap, &out_bytes, vol_links, TAD_MAX_LINKS, &vol_nlinks);
     if (rc != 0 && filepath[0] != '/') {
-        rc = vfs_read_blob(filepath, vbuf, cap, &out_bytes);
+        rc = vfs_read_tad_record(filepath, vbuf, cap, &out_bytes, vol_links, TAD_MAX_LINKS, &vol_nlinks);
+    }
+    if (rc != 0) {
+        vol_nlinks = 0;
+        rc = vfs_read_blob(vfs_path, vbuf, cap, &out_bytes);
+        if (rc != 0 && filepath[0] != '/') {
+            rc = vfs_read_blob(filepath, vbuf, cap, &out_bytes);
+        }
     }
 
     if (rc == 0 && out_bytes > 0) {
         vbuf[out_bytes] = '\0';
         ER er = tad_browser_load_buffer(tb, vbuf, (UW)out_bytes, vfs_path);
+        if (er == E_OK && vol_nlinks > 0 && tb->vobj_link_fid_count == 0) {
+            int n = (vol_nlinks < TAD_MAX_LINKS) ? vol_nlinks : TAD_MAX_LINKS;
+            for (int i = 0; i < n; i++) tb->vobj_link_fids[i] = (ID)vol_links[i];
+            tb->vobj_link_fid_count = n;
+            /* Bind RT_LINK FIDs onto VOBJ spans */
+            int vidx = 0;
+            for (int i = 0; i < tb->span_count && vidx < n; i++) {
+                if (tb->spans[i].style.is_vobj) {
+                    tb->spans[i].style.target_robj = (ID)vol_links[vidx];
+                    snprintf(tb->spans[i].style.vobj_path, sizeof(tb->spans[i].style.vobj_path),
+                             "#%d", vol_links[vidx]);
+                    vidx++;
+                }
+            }
+        }
         free(vbuf);
         return er;
     }
@@ -566,6 +1343,37 @@ static void tad_measure_wrap_cb(const char *line_str, int line_len, H line_w, in
 void tad_browser_layout(TAD_BROWSER *tb, int view_width) {
     if (!tb) return;
     tb->doc_width = (view_width > 200) ? view_width : 640;
+
+    if (tb->is_figure_tad) {
+        /* 2D Figure Canvas Layout (auto-calibrated to 16px bitmap font * zoom_percent) */
+        int fw = (int)(tb->fig_bounds.right - tb->fig_bounds.left);
+        int fh = (int)(tb->fig_bounds.bottom - tb->fig_bounds.top);
+        if (fw <= 0) fw = 640;
+        if (fh <= 0) fh = 480;
+        int scaled_w = tb_fig_scale_coord(tb, fw);
+        int scaled_h = tb_fig_scale_coord(tb, fh);
+        if (scaled_w < 200) scaled_w = 200;
+        if (scaled_h < 200) scaled_h = 200;
+
+        /* Position VOBJ and text spans in document space for hit-testing */
+        for (int i = 0; i < tb->fig_prim_count; i++) {
+            const TAD_FIG_PRIM *pr = &tb->fig_prims[i];
+            if ((pr->kind == TAD_FPRIM_VOBJ || pr->kind == TAD_FPRIM_TEXT) && pr->span_idx < (UH)tb->span_count) {
+                TAD_SPAN *s = &tb->spans[pr->span_idx];
+                int ox = 16;
+                int oy = 56;
+                s->bounds.left   = (H)(ox + tb_fig_scale_coord(tb, (int)(pr->x1 - tb->fig_bounds.left)));
+                s->bounds.top    = (H)(oy + tb_fig_scale_coord(tb, (int)(pr->y1 - tb->fig_bounds.top)));
+                s->bounds.right  = (H)(ox + tb_fig_scale_coord(tb, (int)(pr->x2 - tb->fig_bounds.left)));
+                s->bounds.bottom = (H)(oy + tb_fig_scale_coord(tb, (int)(pr->y2 - tb->fig_bounds.top)));
+                if (s->bounds.right <= s->bounds.left + 16) s->bounds.right = s->bounds.left + 80;
+                if (s->bounds.bottom <= s->bounds.top + 16) s->bounds.bottom = s->bounds.top + 20;
+            }
+        }
+        tb->max_content_width = (scaled_w + 48 > tb->doc_width) ? (scaled_w + 48) : tb->doc_width;
+        tb->doc_height = scaled_h + 80;
+        return;
+    }
 
     int max_w = tb->doc_width;
     int cur_y = 36; /* Start below the 32px navigation toolbar */
@@ -1363,12 +2171,39 @@ static int decode_and_draw_image(GDEV *dev, const char *filepath, int dst_x, int
     return decode_and_draw_gif(dev, filepath, dst_x, dst_y, max_w, max_h);
 }
 
+static int tb_blit_inline_img(GDEV *dev, int slot, int dst_x, int dst_y, int max_w, int max_h) {
+    if (!dev || !dev->pixels || slot < 0 || slot >= TAD_INLINE_IMG_SLOTS) return -1;
+    const TAD_INLINE_IMG *img = &s_inline_imgs[slot];
+    if (!img->used || img->w <= 0 || img->h <= 0) return -1;
+    int draw_w = (max_w > 0 && img->w > max_w) ? max_w : img->w;
+    int draw_h = (max_h > 0 && img->h > max_h) ? max_h : img->h;
+    for (int y = 0; y < draw_h; y++) {
+        int py = dst_y + y;
+        if (py < dev->clip.top || py >= dev->clip.bottom) continue;
+        int sy = (y * img->h) / draw_h;
+        for (int x = 0; x < draw_w; x++) {
+            int px = dst_x + x;
+            if (px < dev->clip.left || px >= dev->clip.right) continue;
+            int sx = (x * img->w) / draw_w;
+            dev->pixels[py * dev->width + px] = img->pixels[sy * img->w + sx];
+        }
+    }
+    return 0;
+}
+
 static int resolve_and_draw_image(const TAD_BROWSER *tb, GDEV *dev, const TAD_SPAN *s, const RECT *cvs) {
     if (!dev || !s || !cvs || s->style.img_src[0] == '\0') return -1;
 
-    char candidate[256];
     int max_w = cvs->right - cvs->left;
     int max_h = cvs->bottom - cvs->top;
+
+    /* 0. Inline decoded TS_IMAGE (0xFFE5) bitmap slot */
+    if (strncmp(s->style.img_src, "@inline:", 8) == 0) {
+        int slot = atoi(s->style.img_src + 8);
+        return tb_blit_inline_img(dev, slot, cvs->left + 2, cvs->top + 2, max_w - 4, max_h - 4);
+    }
+
+    char candidate[256];
 
     /* 1. Direct path as specified */
     if (decode_and_draw_image(dev, s->style.img_src, cvs->left + 2, cvs->top + 2, max_w - 4, max_h - 4) == 0) {
@@ -1565,7 +2400,7 @@ typedef struct {
 
 static void tad_sbar_layout(TAD_BROWSER *tb, GDEV *dev, tad_sbar_t *sb) {
     int bar_top = TAD_SB_TOP;
-    int bar_bot = dev->height - 22 - (tb->wrap_text ? 0 : TAD_HSB_H);
+    int bar_bot = dev->height - 22 - (tb_show_hsb(tb) ? TAD_HSB_H : 0);
     sb->bar.left = dev->width - TAD_SB_W;   sb->bar.top = bar_top;
     sb->bar.right = dev->width;             sb->bar.bottom = bar_bot;
     sb->up_btn.left = sb->bar.left; sb->up_btn.right = sb->bar.right;
@@ -1754,7 +2589,7 @@ void tad_browser_paint(TAD_BROWSER *tb, GDEV *dev, const RECT *client_rect) {
     RECT bg = { 0, 0, dev->width, dev->height };
     fill_rec(dev, &bg, COLOR_WHITE);
 
-    int content_bot = dev->height - 22 - (tb->wrap_text ? 0 : TAD_HSB_H);
+    int content_bot = dev->height - 22 - (tb_show_hsb(tb) ? TAD_HSB_H : 0);
     tb->page_height = content_bot - 48; /* Account for Menu Bar, Toolbar & status bar */
     tb->page_width = dev->width - TAD_SB_W;
 
@@ -1765,7 +2600,7 @@ void tad_browser_paint(TAD_BROWSER *tb, GDEV *dev, const RECT *client_rect) {
 
     int max_hscroll = tb->max_content_width - tb->page_width;
     if (max_hscroll < 0) max_hscroll = 0;
-    if (tb->wrap_text) {
+    if (tb->wrap_text && !tb->is_figure_tad) {
         tb->scroll_x = 0;
     } else {
         if (tb->scroll_x > max_hscroll) tb->scroll_x = max_hscroll;
@@ -1777,7 +2612,98 @@ void tad_browser_paint(TAD_BROWSER *tb, GDEV *dev, const RECT *client_rect) {
     RECT content_clip = { 0, 48, dev->width - TAD_SB_W, content_bot };
     set_clip(dev, &content_clip);
 
-    for (int i = 0; i < tb->span_count; i++) {
+    if (tb->is_figure_tad) {
+        /* ── 2D Figure Canvas Renderer (Chokanji TS_FIG / TS_FPRIM / TS_FDEF) ── */
+        int ox = 16 - tb->scroll_x;
+        int oy = 56 - tb->scroll_y;
+        int fw = (int)(tb->fig_bounds.right - tb->fig_bounds.left);
+        int fh = (int)(tb->fig_bounds.bottom - tb->fig_bounds.top);
+        if (fw <= 0) fw = 640;
+        if (fh <= 0) fh = 480;
+        RECT sheet = {
+            (H)ox, (H)oy,
+            (H)(ox + tb_fig_scale_coord(tb, fw)),
+            (H)(oy + tb_fig_scale_coord(tb, fh))
+        };
+        fill_rec(dev, &sheet, tb->fig_bg ? tb->fig_bg : COLOR_WHITE);
+        set_col(dev, COLOR_GRAY, COLOR_WHITE);
+        drw_rec(dev, &sheet);
+
+        for (int i = 0; i < tb->fig_prim_count; i++) {
+            const TAD_FIG_PRIM *pr = &tb->fig_prims[i];
+            int sx1 = ox + tb_fig_scale_coord(tb, (int)(pr->x1 - tb->fig_bounds.left));
+            int sy1 = oy + tb_fig_scale_coord(tb, (int)(pr->y1 - tb->fig_bounds.top));
+            int sx2 = ox + tb_fig_scale_coord(tb, (int)(pr->x2 - tb->fig_bounds.left));
+            int sy2 = oy + tb_fig_scale_coord(tb, (int)(pr->y2 - tb->fig_bounds.top));
+
+            if (pr->kind == TAD_FPRIM_LINE) {
+                if ((sy1 < 48 && sy2 < 48) || (sy1 >= content_bot && sy2 >= content_bot)) continue;
+                if ((sx1 < 0 && sx2 < 0) || (sx1 >= content_clip.right && sx2 >= content_clip.right)) continue;
+                set_col(dev, pr->stroke_col ? pr->stroke_col : COLOR_BLACK, COLOR_WHITE);
+                drw_lin(dev, (H)sx1, (H)sy1, (H)sx2, (H)sy2);
+            } else {
+                if (sy2 < 48 || sy1 >= content_bot) continue;
+                if (sx2 < 0 || sx1 >= content_clip.right) continue;
+                RECT r = { (H)sx1, (H)sy1, (H)sx2, (H)sy2 };
+                if (pr->kind == TAD_FPRIM_OVAL) {
+                    if (pr->has_fill) fill_ovl(dev, &r, pr->fill_col);
+                    if (pr->has_stroke) { set_col(dev, pr->stroke_col, COLOR_WHITE); drw_ovl(dev, &r); }
+                } else if (pr->kind == TAD_FPRIM_RECT || pr->kind == TAD_FPRIM_RRECT) {
+                    if (pr->has_fill) fill_rec(dev, &r, pr->fill_col);
+                    if (pr->has_stroke) { set_col(dev, pr->stroke_col, COLOR_WHITE); drw_rec(dev, &r); }
+                } else if (pr->kind == TAD_FPRIM_TEXT && pr->span_idx < (UH)tb->span_count) {
+                    const TAD_SPAN *s = &tb->spans[pr->span_idx];
+                    if (s->text[0] != '\0') {
+                        /* Clip strictly to the text frame bounds intersected with content_clip */
+                        RECT tclip;
+                        tclip.left   = (sx1 > content_clip.left) ? (H)sx1 : content_clip.left;
+                        tclip.top    = (sy1 > content_clip.top)  ? (H)sy1 : content_clip.top;
+                        tclip.right  = (sx2 + 4 < content_clip.right) ? (H)(sx2 + 4) : content_clip.right;
+                        tclip.bottom = (sy2 + 4 < content_clip.bottom) ? (H)(sy2 + 4) : content_clip.bottom;
+                        if (tclip.right > tclip.left && tclip.bottom > tclip.top) {
+                            set_clip(dev, &tclip);
+                            COLOR tc = s->style.color ? s->style.color : COLOR_BLACK;
+                            /* Count lines to distribute cleanly inside the text box */
+                            int nlines = 1;
+                            for (const char *q = s->text; *q; q++) if (*q == '\n') nlines++;
+                            int box_h = sy2 - sy1;
+                            int lstep = (nlines > 1 && box_h > 0) ? (box_h / nlines) : 17;
+                            if (lstep < 15) lstep = 15;
+                            const char *lp = s->text;
+                            int ly = sy1;
+                            while (*lp && ly < tclip.bottom) {
+                                const char *le = strchr(lp, '\n');
+                                int llen = le ? (int)(le - lp) : (int)strlen(lp);
+                                char line_tmp[512];
+                                if (llen > (int)sizeof(line_tmp) - 1) llen = (int)sizeof(line_tmp) - 1;
+                                memcpy(line_tmp, lp, (size_t)llen);
+                                line_tmp[llen] = '\0';
+                                if (llen > 0) {
+                                    drw_tc_string(dev, (H)sx1, (H)ly, line_tmp, tc, 0x00000000);
+                                }
+                                ly += lstep;
+                                if (!le) break;
+                                lp = le + 1;
+                            }
+                            set_clip(dev, &content_clip);
+                        }
+                    }
+                } else if (pr->kind == TAD_FPRIM_VOBJ && pr->span_idx < (UH)tb->span_count) {
+                    const TAD_SPAN *s = &tb->spans[pr->span_idx];
+                    if (r.right <= r.left + 16) r.right = r.left + 80;
+                    if (r.bottom <= r.top + 16) r.bottom = r.top + 20;
+                    fill_rec(dev, &r, (tb->hovered_link_idx == (int)pr->span_idx) ? COLOR_LTGRAY : pr->fill_col);
+                    set_col(dev, COLOR_NAVY, COLOR_WHITE);
+                    drw_rec(dev, &r);
+                    drw_tc_string(dev, r.left + 4, r.top + 2, s->text, COLOR_BLUE, 0x00000000);
+                } else if (pr->kind == TAD_FPRIM_IMAGE && pr->span_idx < (UH)tb->span_count) {
+                    const TAD_SPAN *s = &tb->spans[pr->span_idx];
+                    resolve_and_draw_image(tb, dev, s, &r);
+                }
+            }
+        }
+        set_col(dev, COLOR_BLACK, COLOR_WHITE);
+    } else for (int i = 0; i < tb->span_count; i++) {
         TAD_SPAN *s = &tb->spans[i];
         int vy = s->bounds.top - tb->scroll_y;
         int vx = s->bounds.left - (tb->wrap_text ? 0 : tb->scroll_x);
@@ -1934,7 +2860,7 @@ void tad_browser_paint(TAD_BROWSER *tb, GDEV *dev, const RECT *client_rect) {
 
     /* ── 3. Windows 95 scrollbars (right gutter and optional bottom gutter) ── */
     tad_draw_scrollbar(tb, dev);
-    if (!tb->wrap_text) {
+    if (tb_show_hsb(tb)) {
         tad_draw_hscrollbar(tb, dev);
     }
 
@@ -2060,6 +2986,8 @@ void tad_browser_resolve_path(const char *current_path, const char *target, char
     while (strncmp(rel_target, "./", 2) == 0)  rel_target += 2;
 
     const char *prefixes[] = {
+        "btron_store/extracted/",
+        "btron_store/",
         "tad_bin/",
         "tad_bin/b-book/",
         "tad_bin/b-media/",
@@ -2201,7 +3129,7 @@ BOOL tad_browser_handle_mouse(TAD_BROWSER *tb, int mouse_x, int mouse_y, BOOL is
 
     /* Document span clicks / hovers */
     int doc_y = mouse_y + tb->scroll_y;
-    int doc_x = mouse_x + (tb->wrap_text ? 0 : tb->scroll_x);
+    int doc_x = mouse_x + (tb_show_hsb(tb) ? tb->scroll_x : 0);
     tb->hovered_link_idx = -1;
 
     for (int i = 0; i < tb->span_count; i++) {
@@ -2322,7 +3250,7 @@ void handle_tad_browser_event(WND *wnd, const EVT *evt) {
         }
 
         /* Windows 95 horizontal thumb drag: proportional to pointer travel */
-        if (tb->hsb_dragging && wnd->dev && !tb->wrap_text) {
+        if (tb->hsb_dragging && wnd->dev && tb_show_hsb(tb)) {
             tad_hsbar_t hsb;
             tad_hsbar_layout(tb, wnd->dev, &hsb);
             int max_scroll = tb->max_content_width - tb->page_width;
@@ -2436,7 +3364,7 @@ void handle_tad_browser_event(WND *wnd, const EVT *evt) {
         }
 
         /* Horizontal scrollbar (when unwrapped): arrows step, track pages, thumb drags */
-        if (!tb->wrap_text && wnd->dev) {
+        if (tb_show_hsb(tb) && wnd->dev) {
             tad_hsbar_t hsb;
             tad_hsbar_layout(tb, wnd->dev, &hsb);
             if (rel_x >= hsb.bar.left && rel_x < hsb.bar.right &&
@@ -2612,12 +3540,12 @@ void handle_tad_browser_event(WND *wnd, const EVT *evt) {
             tad_browser_scroll(tb, tb->page_height - 40);
             inval_wnd(wnd);
         } else if (key == BTRON_KEY_LEFT) {
-            if (!tb->wrap_text) {
+            if (tb_show_hsb(tb)) {
                 tad_set_hscroll_clamped(tb, tb->scroll_x - 32);
                 inval_wnd(wnd);
             }
         } else if (key == BTRON_KEY_RIGHT) {
-            if (!tb->wrap_text) {
+            if (tb_show_hsb(tb)) {
                 tad_set_hscroll_clamped(tb, tb->scroll_x + 32);
                 inval_wnd(wnd);
             }

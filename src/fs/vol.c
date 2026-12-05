@@ -78,12 +78,17 @@ static inline void wr_u32(int is_le, unsigned char *p, UW val) {
 }
 
 /* ── TRON Code <-> UTF-8 conversion helpers for B-right/V ──────── */
+#include <btron/jis0208_ucs_table.inc>
+
 void btr_tcode_to_utf8(const UH *tc, int max_tcs, char *utf8, int max_bytes)
 {
     if (!tc || !utf8 || max_bytes <= 0) return;
     int di = 0;
     for (int i = 0; i < max_tcs && tc[i] != 0 && di < max_bytes - 4; i++) {
         UH c = tc[i];
+        if ((c >= 0xFE21 && c <= 0xFE7E) || (c >= 0xFE80 && c <= 0xFEFE)) {
+            continue; /* plane switch */
+        }
         if (c >= 0x2341 && c <= 0x235A) {
             utf8[di++] = (char)('A' + (c - 0x2341));
         } else if (c >= 0x2361 && c <= 0x237A) {
@@ -103,21 +108,11 @@ void btr_tcode_to_utf8(const UH *tc, int max_tcs, char *utf8, int max_bytes)
         } else if (c >= 0x20 && c <= 0x7E) {
             utf8[di++] = (char)c;
         } else {
-            /* Decode Plane 1 / Multi-byte T-Code (Kana & CJK) */
-            UW high = (c >> 8) & 0xFF;
-            UW low  = c & 0xFF;
-            UW cp = 0;
-            if (high == 0x24 && low >= 0x21 && low <= 0x73) {
-                cp = 0x3040 + (low - 0x20); /* Hiragana */
-            } else if (high == 0x25 && low >= 0x21 && low <= 0x76) {
-                cp = 0x30A0 + (low - 0x20); /* Katakana */
-            } else if (high >= 0x30 && high <= 0x85) {
-                UW offset = ((high - 0x30) << 8) | low;
-                cp = 0x4E00 + offset;
-                if (cp > 0x9FFF) cp = 0;
-            }
-
-            if (cp > 0 && cp <= 0x7FF) {
+            /* Authentic Plane 1 JIS X 0208 -> UCS-2 */
+            UW cp = (UW)jis0208_plane1_to_ucs((uint16_t)c);
+            if (cp > 0 && cp < 0x80) {
+                utf8[di++] = (char)cp;
+            } else if (cp >= 0x80 && cp <= 0x7FF) {
                 utf8[di++] = (char)(0xC0 | ((cp >> 6) & 0x1F));
                 utf8[di++] = (char)(0x80 | (cp & 0x3F));
             } else if (cp > 0x7FF && cp <= 0xFFFF) {

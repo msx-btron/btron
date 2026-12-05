@@ -14,6 +14,89 @@
 
 #include "tad_parser.h"
 #include <stddef.h>
+#include <btron/jis0208_ucs_table.inc>
+
+static uint16_t rd_le16(const uint8_t *p)
+{
+    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+
+static uint32_t rd_le32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static int tp_ucs_to_utf8(uint32_t cp, char *out)
+{
+    if (cp < 0x80u) {
+        out[0] = (char)cp;
+        return 1;
+    }
+    if (cp < 0x800u) {
+        out[0] = (char)(0xC0u | ((cp >> 6) & 0x1Fu));
+        out[1] = (char)(0x80u | (cp & 0x3Fu));
+        return 2;
+    }
+    if (cp < 0x10000u) {
+        out[0] = (char)(0xE0u | ((cp >> 12) & 0x0Fu));
+        out[1] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+        out[2] = (char)(0x80u | (cp & 0x3Fu));
+        return 3;
+    }
+    return 0;
+}
+
+static int tp_zone_linear(unsigned int hi, unsigned int lo)
+{
+    if (hi >= 0x21u && hi <= 0x7Eu && lo >= 0x21u && lo <= 0x7Eu)
+        return (int)((hi - 0x21u) * 94u + (lo - 0x21u));
+    if (hi >= 0x80u && hi <= 0xFDu && lo >= 0x21u && lo <= 0x7Eu)
+        return (int)(8836u + (hi - 0x80u) * 94u + (lo - 0x21u));
+    if (hi >= 0x21u && hi <= 0x7Eu && lo >= 0x80u && lo <= 0xFDu)
+        return (int)(20680u + (hi - 0x21u) * 126u + (lo - 0x80u));
+    if (hi >= 0x80u && hi <= 0xFDu && lo >= 0x80u && lo <= 0xFDu)
+        return (int)(32524u + (hi - 0x80u) * 126u + (lo - 0x80u));
+    return -1;
+}
+
+/* Detect pure LE Binary Standard TAD or BPK-extracted TAD (EXEC_FUSEN/LINKREC prefix + TS_INFO).
+ * Returns byte offset where the LE TAD stream begins, or -1 if not LE TAD. */
+static int find_chokanji_tad_offset(const uint8_t *p, uint32_t len)
+{
+    uint32_t at = 0;
+    if (len < 4u) return -1;
+    uint16_t w0 = rd_le16(p);
+    if (w0 == 0xFFE0u || w0 == 0xFFE1u || w0 == 0xFFE3u) return 0;
+
+    /* Skip leading BPK 実行機能付箋 (96-byte header + even-padded dlen) */
+    int guard = 0;
+    while (at + 96u <= len && guard++ < 16) {
+        uint16_t a0 = rd_le16(p + at + 0x18u);
+        uint16_t a2 = rd_le16(p + at + 0x1Cu);
+        uint16_t dlen = rd_le16(p + at + 0x5Eu);
+        if ((a0 & 0x8000u) != 0u && (a2 & 0x8000u) != 0u) {
+            uint32_t adv = 96u + (uint32_t)dlen;
+            if (adv & 1u) adv++;
+            if (at + adv <= len) {
+                at += adv;
+                continue;
+            }
+        }
+        break;
+    }
+    if (at == 0u) return -1;
+
+    /* Skip optional 52-byte BPK_LINKREC records immediately preceding TS_INFO */
+    for (uint32_t k = 0; k < 128u && at + k * 52u + 4u <= len; k++) {
+        uint32_t probe = at + k * 52u;
+        uint16_t w = rd_le16(p + probe);
+        if (w == 0xFFE0u || w == 0xFFE1u || w == 0xFFE3u) {
+            return (int)probe;
+        }
+    }
+    return -1;
+}
 
 static int utf8_char_len(uint8_t b)
 {
@@ -206,6 +289,82 @@ static void parse_binary_tad(TAD_VIEW *view, const uint8_t *p, uint32_t len, int
     }
 }
 
+static void parse_chokanji_tad_le(TAD_VIEW *view, const uint8_t *p, uint32_t len, uint32_t start, int max_cols)
+{
+    uint32_t pos = start;
+    int plane = 1;
+    char lbuf[256];
+    int llen = 0;
+
+    while (pos + 2u <= len && view->n_lines < view->max_lines) {
+        uint16_t w = rd_le16(p + pos);
+        if (w == 0u) break;
+        if (w < 0xFF00u) {
+            pos += 2u;
+            if ((w >= 0xFE21u && w <= 0xFE7Eu) || (w >= 0xFE80u && w <= 0xFEFEu)) {
+                plane = (int)(w - 0xFE21u + 1u);
+                continue;
+            }
+            if (w == 0x000Au || w == 0x000Du) {
+                if (llen == 0) emit_line(view, "", 0);
+                else { emit_wrapped_utf8(view, lbuf, llen, max_cols, 0); llen = 0; }
+                continue;
+            }
+            if (w == 0x0009u) {
+                if (llen + 2 < (int)sizeof(lbuf)) { lbuf[llen++] = ' '; lbuf[llen++] = ' '; }
+                continue;
+            }
+            uint32_t cp = 0;
+            if (w >= 0x0020u && w <= 0x007Eu) {
+                cp = w;
+            } else if (plane == 1) {
+                cp = jis0208_plane1_to_ucs(w);
+            } else if (plane == 16 || plane == 17) {
+                int lin = tp_zone_linear((w >> 8) & 0xFFu, w & 0xFFu);
+                if (lin >= 0) cp = (uint32_t)((plane - 16) * 44032 + lin);
+            }
+            if (cp > 0u && cp <= 0xFFFFu) {
+                char u8[4];
+                int n = tp_ucs_to_utf8(cp, u8);
+                if (llen + n >= (int)sizeof(lbuf) - 1) {
+                    emit_wrapped_utf8(view, lbuf, llen, max_cols, 0);
+                    llen = 0;
+                }
+                for (int k = 0; k < n; k++) lbuf[llen++] = u8[k];
+            }
+            continue;
+        }
+        pos += 2u;
+        if (w == 0xFFFEu) continue;
+        if (pos + 2u > len) break;
+        uint32_t slen = rd_le16(p + pos);
+        pos += 2u;
+        if (slen == 0xFFFFu) {
+            if (pos + 4u > len) break;
+            slen = rd_le32(p + pos);
+            pos += 4u;
+        }
+        if (pos + slen > len) break;
+
+        if (w == 0xFFE2u) { /* TS_TEXTEND: flush line */
+            if (llen > 0) {
+                emit_wrapped_utf8(view, lbuf, llen, max_cols, 0);
+                llen = 0;
+            }
+        } else if (w == 0xFFE6u) { /* TS_VOBJ */
+            if (llen > 0) {
+                emit_wrapped_utf8(view, lbuf, llen, max_cols, 0);
+                llen = 0;
+            }
+            emit_line(view, "> [VOBJ]", 8);
+        }
+        pos += slen;
+    }
+    if (llen > 0 && view->n_lines < view->max_lines) {
+        emit_wrapped_utf8(view, lbuf, llen, max_cols, 0);
+    }
+}
+
 void tad_parse_stream(TAD_VIEW *view, const uint8_t *src, uint32_t len, int max_cols)
 {
     uint32_t off = 0;
@@ -219,6 +378,13 @@ void tad_parse_stream(TAD_VIEW *view, const uint8_t *src, uint32_t len, int max_
     /* Auto-detect compiled BTRON3 binary TAD format */
     if (len >= 6u && src[0] == 0x00u && src[1] == 0x01u) {
         parse_binary_tad(view, src, len, max_cols);
+        return;
+    }
+
+    /* Auto-detect Chokanji / BTRON3 Binary Standard LE TAD (pure or BPK-extracted) */
+    int le_off = find_chokanji_tad_offset(src, len);
+    if (le_off >= 0) {
+        parse_chokanji_tad_le(view, src, len, (uint32_t)le_off, max_cols);
         return;
     }
 

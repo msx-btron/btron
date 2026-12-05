@@ -193,7 +193,9 @@ static ER unpack_extract_all(void) {
 
         FILE *out = fopen(out_path, "wb");
         if (out) {
+            /* Emit clean Binary Standard TAD (BPK_RT_TAD) records when present */
             for (int r = 0; r < a.file[i].nrec; r++) {
+                if (a.file[i].ntad > 0 && a.file[i].rec[r].type != BPK_RT_TAD) continue;
                 if (a.file[i].rec[r].size > 0 && a.file[i].rec[r].data) {
                     fwrite(a.file[i].rec[r].data, 1, a.file[i].rec[r].size, out);
                 }

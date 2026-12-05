@@ -36,6 +36,10 @@ int utf8_to_tc_string(const char *utf8_in, TC *tc_out, int max_chars);
 int tc_to_utf8(TC code, char *utf8_buf, int max_len);
 int tc_to_utf8_string(const TC *tc_in, int tc_len, char *utf8_out, int max_bytes);
 
+/* Authentic BTRON3 / Chokanji TRON Code Plane 1 (JIS X 0208) & Plane 16/17 BMP decoding */
+UH  btron_jis0208_to_ucs(UH code);
+int btron_tron_plane_to_utf8(UH code, int *plane, char *utf8_out, int max_len);
+
 /* Render TRON Code text string onto Display Primitive Device */
 ER drw_tc_string(GDEV *dev, H x, H y, const char *text, COLOR fg_col, COLOR bg_col);
 

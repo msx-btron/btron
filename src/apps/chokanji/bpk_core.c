@@ -711,15 +711,9 @@ LOCAL INT plane1( UINT hi, UINT lo, UINT out[2] )
 		out[0] = lo;
 		return 1;
 	}
-	char u8[8];
-	int n = tc_to_utf8((TC)((hi << 8) | lo), u8, sizeof(u8));
-	if ( n > 0 ) {
-		UINT cp = 0;
-		if ( n == 1 ) cp = (UB)u8[0];
-		else if ( n == 2 ) cp = (((UB)u8[0] & 0x1F) << 6) | ((UB)u8[1] & 0x3F);
-		else if ( n == 3 ) cp = (((UB)u8[0] & 0x0F) << 12) | (((UB)u8[1] & 0x3F) << 6) | ((UB)u8[2] & 0x3F);
-		else if ( n == 4 ) cp = (((UB)u8[0] & 0x07) << 18) | (((UB)u8[1] & 0x3F) << 12) | (((UB)u8[2] & 0x3F) << 6) | ((UB)u8[3] & 0x3F);
-		out[0] = cp;
+	UH ucs = btron_jis0208_to_ucs((UH)((hi << 8) | lo));
+	if ( ucs != 0 ) {
+		out[0] = (UINT)ucs;
 		out[1] = 0;
 		return 1;
 	}

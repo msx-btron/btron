@@ -18,14 +18,39 @@ extern "C" {
 #endif
 
 #if defined(BTRON_PS2_TARGET) || defined(_RPI_BCM283x_)
-#define TAD_MAX_SPANS   128
+#define TAD_MAX_SPANS     128
+#define TAD_FIG_MAX_PRIMS 256
 #else
-#define TAD_MAX_SPANS   1024
+#define TAD_MAX_SPANS     1024
+#define TAD_FIG_MAX_PRIMS 4096
 #endif
-#define TAD_MAX_LINKS   128
-#define TAD_MAX_TITLE   128
-#define TAD_MAX_PATH    256
-#define TAD_MAX_HISTORY 32
+#define TAD_FIG_MAX_PAL   256
+#define TAD_MAX_LINKS     128
+#define TAD_MAX_TITLE     128
+#define TAD_MAX_PATH      256
+#define TAD_MAX_HISTORY   32
+
+/* 2D Figure Canvas Primitive Kinds (BTRON3 TAD TS_FIG / TS_FPRIM) */
+enum {
+    TAD_FPRIM_RECT = 0,
+    TAD_FPRIM_RRECT,
+    TAD_FPRIM_OVAL,
+    TAD_FPRIM_LINE,
+    TAD_FPRIM_TEXT,
+    TAD_FPRIM_VOBJ,
+    TAD_FPRIM_IMAGE
+};
+
+typedef struct {
+    UB    kind;       /* TAD_FPRIM_* */
+    UB    has_fill;   /* 1 if fill_col is solid */
+    UB    has_stroke; /* 1 if stroke_col is drawn */
+    UB    reserved;
+    H     x1, y1, x2, y2;
+    COLOR stroke_col;
+    COLOR fill_col;
+    UH    span_idx;   /* associated TAD_SPAN index for TEXT/VOBJ/IMAGE */
+} TAD_FIG_PRIM;
 
 /* TAD Browser Menu Command IDs (also used in test harnesses) */
 enum {
@@ -121,7 +146,21 @@ typedef struct {
     int history_idx;
 
     BOOL is_binary_tad;     /* TRUE if parsed from binary TAD stream */
+    BOOL is_figure_tad;     /* TRUE if Chokanji / BTRON3 TS_FIG 2D figure canvas */
     UW total_bytes;         /* Document byte size */
+
+    /* 2D Figure Canvas state (TS_FIG / TS_FPRIM / TS_FDEF) */
+    RECT         fig_bounds;
+    COLOR        fig_bg;
+    int          fig_scale_pct; /* Auto-computed base scale % so text fits 16px bitmap font */
+    COLOR        fig_pal[TAD_FIG_MAX_PAL];
+    int          fig_pal_count;
+    TAD_FIG_PRIM fig_prims[TAD_FIG_MAX_PRIMS];
+    int          fig_prim_count;
+
+    /* Chokanji / BPK Link Record FID table (RT_LINK -> TS_VOBJ binding) */
+    ID           vobj_link_fids[TAD_MAX_LINKS];
+    int          vobj_link_fid_count;
 
     /* In-Window Application Menu State */
     int active_menu;        /* -1 = closed, 0=File, 1=View, 2=VObj, 3=Help */

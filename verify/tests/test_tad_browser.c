@@ -1387,6 +1387,117 @@ static void test_font_glyphs_and_sanskrit(void) {
     }
 }
 
+/* ── Test 21: Chokanji / BTRON3 Binary Standard LE TAD, Figures & TS_IMAGE ── */
+static void test_chokanji_binary_standard_tad(void) {
+    printf("\n[TEST GROUP 21] Chokanji / BTRON3 Binary Standard TAD (BPK Extracted & Figures)\n");
+
+    /* 1. Verify JIS X 0208 Plane 1 -> UCS-2 mapping (no mojibake) */
+    TEST_ASSERT(btron_jis0208_to_ucs(0x255D) == 0x30DD, "JIS 0x255D decodes to ポ (U+30DD)");
+    TEST_ASSERT(btron_jis0208_to_ucs(0x213F) == 0xFF0F, "JIS 0x213F decodes to ／ (U+FF0F)");
+    TEST_ASSERT(btron_jis0208_to_ucs(0x4847) == 0x7248, "JIS 0x4847 decodes to 版 (U+7248)");
+    TEST_ASSERT(btron_jis0208_to_ucs(0x3470) == 0x57FA, "JIS 0x3470 decodes to 基 (U+57FA)");
+
+    static TAD_BROWSER tb;
+
+    /* 2. Open extracted Text TAD with EXEC_FUSEN + 6x BPK_LINKREC + TS_VOBJ */
+    const char *p0 = "btron_store/extracted/0000_ポケット版TAD仕様書公開版／2版.tad";
+    FILE *f0 = fopen(p0, "rb");
+    if (f0) {
+        fclose(f0);
+        tad_browser_init(&tb);
+        ER er = tad_browser_load_file(&tb, p0);
+        TEST_ASSERT(er == E_OK, "Opened 0000_ポケット版TAD仕様書公開版／2版.tad");
+        TEST_ASSERT(tb.is_binary_tad == TRUE, "Detected Chokanji LE Binary Standard TAD");
+        TEST_ASSERT(tb.is_figure_tad == FALSE, "0000 is Text TAD (not Figure)");
+        TEST_ASSERT(tb.span_count >= 10, "Decoded text + VOBJ spans from 0000");
+        TEST_ASSERT(tb.vobj_link_fid_count == 6, "Captured all 6 BPK_LINKREC FIDs from prefix");
+        BOOL found_title = FALSE;
+        int vobj_cnt = 0;
+        for (int i = 0; i < tb.span_count; i++) {
+            if (strstr(tb.spans[i].text, "ポケット版TAD仕様書公開版") != NULL) found_title = TRUE;
+            if (tb.spans[i].style.is_vobj) vobj_cnt++;
+        }
+        TEST_ASSERT(found_title, "Decoded authentic Japanese title ポケット版TAD仕様書公開版");
+        TEST_ASSERT(vobj_cnt == 6, "Created all 6 clickable TS_VOBJ link spans");
+    } else {
+        TEST_SKIP("0000 extracted TAD", "asset not present");
+    }
+
+    /* 3. Open extracted 182KB Figure TAD (カラー版TAD手帳／2版.tad) & paint to GDEV */
+    const char *p2 = "btron_store/extracted/0002_カラー版TAD手帳／2版.tad";
+    FILE *f2 = fopen(p2, "rb");
+    if (f2) {
+        fclose(f2);
+        tad_browser_init(&tb);
+        ER er = tad_browser_load_file(&tb, p2);
+        TEST_ASSERT(er == E_OK, "Opened 0002_カラー版TAD手帳／2版.tad (182KB Figure TAD)");
+        TEST_ASSERT(tb.is_binary_tad == TRUE, "Detected 0002 as Binary Standard TAD");
+        TEST_ASSERT(tb.is_figure_tad == TRUE, "Detected 0002 as 2D Figure Canvas (TS_FIG)");
+        TEST_ASSERT(tb.fig_prim_count > 100, "Parsed >100 figure primitives (TS_FPRIM)");
+        TEST_ASSERT(tb.fig_pal_count > 16, "Parsed custom TS_FDEF color palette entries");
+        TEST_ASSERT(tb.span_count > 20, "Extracted nested TS_TEXT frames inside TS_FIG");
+
+        GDEV *dev = opn_dev(640, 480);
+        TEST_ASSERT(dev != NULL, "Created 640x480 GDEV for Figure TAD paint test");
+        if (dev) {
+            RECT cr = { 0, 0, 640, 480 };
+            tad_browser_paint(&tb, dev, &cr);
+            int non_white = 0;
+            for (int y = 56; y < 440; y++) {
+                for (int x = 16; x < 620; x++) {
+                    if (dev->pixels[y * 640 + x] != COLOR_WHITE) non_white++;
+                }
+            }
+            TEST_ASSERT(non_white > 100, "2D Figure Canvas painted visible primitives to GDEV");
+            cls_dev(dev);
+        }
+    } else {
+        TEST_SKIP("0002 Figure TAD", "asset not present");
+    }
+
+    /* 4. Open Figure TAD with VOBJ link (0005_バナー印刷／1版.tad -> FID 6) */
+    const char *p5 = "btron_store/extracted/0005_バナー印刷／1版.tad";
+    FILE *f5 = fopen(p5, "rb");
+    if (f5) {
+        fclose(f5);
+        tad_browser_init(&tb);
+        ER er = tad_browser_load_file(&tb, p5);
+        TEST_ASSERT(er == E_OK, "Opened 0005_バナー印刷／1版.tad");
+        TEST_ASSERT(tb.is_figure_tad == TRUE, "0005 detected as Figure TAD");
+        TEST_ASSERT(tb.vobj_link_fid_count == 1 && tb.vobj_link_fids[0] == 6,
+                    "0005 captured LINKREC target FID 6 (0006_SCRIPT.tad)");
+    } else {
+        TEST_SKIP("0005 Figure+VOBJ TAD", "asset not present");
+    }
+
+    /* 5. Pure LE Binary Standard TAD with inline TS_IMAGE (0xFFE5, 1bpp raw) */
+    unsigned char img_tad[128];
+    int pos = 0;
+    /* TS_INFO (0xFFE0, len=4) */
+    img_tad[pos++] = 0xE0; img_tad[pos++] = 0xFF; img_tad[pos++] = 0x04; img_tad[pos++] = 0x00;
+    img_tad[pos++] = 0x00; img_tad[pos++] = 0x00; img_tad[pos++] = 0x02; img_tad[pos++] = 0x00;
+    /* TS_TEXT (0xFFE1, len=0) */
+    img_tad[pos++] = 0xE1; img_tad[pos++] = 0xFF; img_tad[pos++] = 0x00; img_tad[pos++] = 0x00;
+    /* TS_IMAGE (0xFFE5, len=20: 16B header + 4B 8x4 1bpp bitmap) */
+    img_tad[pos++] = 0xE5; img_tad[pos++] = 0xFF; img_tad[pos++] = 20;   img_tad[pos++] = 0x00;
+    img_tad[pos++] = 0; img_tad[pos++] = 0; img_tad[pos++] = 0; img_tad[pos++] = 0; /* l=0,t=0 */
+    img_tad[pos++] = 8; img_tad[pos++] = 0; img_tad[pos++] = 4; img_tad[pos++] = 0; /* r=8,b=4 */
+    img_tad[pos++] = 1; img_tad[pos++] = 0; /* pixbits=1 */
+    img_tad[pos++] = 1; img_tad[pos++] = 0; /* rowbytes=1 */
+    img_tad[pos++] = 0; img_tad[pos++] = 0; /* compac=0 (raw) */
+    img_tad[pos++] = 1; img_tad[pos++] = 0; /* planes=1 */
+    img_tad[pos++] = 0xFF; img_tad[pos++] = 0xAA; img_tad[pos++] = 0x55; img_tad[pos++] = 0xFF;
+    /* TS_TEXTEND (0xFFE2, len=0) */
+    img_tad[pos++] = 0xE2; img_tad[pos++] = 0xFF; img_tad[pos++] = 0x00; img_tad[pos++] = 0x00;
+
+    tad_browser_init(&tb);
+    ER er_img = tad_browser_load_buffer(&tb, img_tad, (UW)pos, "Inline TS_IMAGE Test");
+    TEST_ASSERT(er_img == E_OK, "Loaded pure LE TAD with inline TS_IMAGE");
+    TEST_ASSERT(tb.span_count == 1 && tb.spans[0].style.is_image &&
+                strncmp(tb.spans[0].style.img_src, "@inline:", 8) == 0,
+                "Decoded inline TS_IMAGE into @inline: slot");
+}
+
 int main(void) {
     printf("==========================================================\n");
     printf(" B-System Native TAD Document Browser & Cabinet Test Suite\n");
@@ -1413,6 +1524,7 @@ int main(void) {
     test_address_bar_and_ascii_spacing_alignment();
     test_word_wrap_and_hscrollbar();
     test_font_glyphs_and_sanskrit();
+    test_chokanji_binary_standard_tad();
 
     printf("\n==========================================================\n");
     printf(" TEST RESULTS: %d / %d tests passed (%.1f%%)",

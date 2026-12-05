@@ -66,6 +66,12 @@ static void cab_open_path(const char *path, const char *name) {
 
 #define MAX_CABINET_ITEMS 2048
 #define CAB_MAX_HISTORY   64
+#define CAB_SEL_MEM_MAX   32
+
+typedef struct {
+    char dir[128];
+    char sel_path[128];
+} CAB_SEL_MEM;
 
 typedef enum {
     CAB_VIEW_LIST = 0,
@@ -94,8 +100,11 @@ typedef struct {
     char current_dir[128];  /* "" = Cabinet root book folders */
     char current_label[64];
     char history[CAB_MAX_HISTORY][128];
+    char history_sel[CAB_MAX_HISTORY][128];
     int history_idx;        /* -1 when uninitialized */
     int history_count;
+    CAB_SEL_MEM sel_mem[CAB_SEL_MEM_MAX];
+    int sel_mem_count;
     char status_msg[128];
 
     /* In-Window Application Menu State */
@@ -722,6 +731,82 @@ static void cabinet_add_folder_item(CABINET_EXPLORER *cab, const char *label, co
     it->category = "folder/";
 }
 
+static void cabinet_sel_mem_save(CABINET_EXPLORER *cab, const char *dir, const char *sel_path) {
+    if (!cab || !sel_path || sel_path[0] == '\0') return;
+    const char *norm_dir = dir ? dir : "";
+    for (int i = 0; i < cab->sel_mem_count; i++) {
+        if (strcmp(cab->sel_mem[i].dir, norm_dir) == 0) {
+            strncpy(cab->sel_mem[i].sel_path, sel_path, sizeof(cab->sel_mem[i].sel_path) - 1);
+            cab->sel_mem[i].sel_path[sizeof(cab->sel_mem[i].sel_path) - 1] = '\0';
+            return;
+        }
+    }
+    if (cab->sel_mem_count >= CAB_SEL_MEM_MAX) {
+        for (int i = 1; i < CAB_SEL_MEM_MAX; i++) {
+            cab->sel_mem[i - 1] = cab->sel_mem[i];
+        }
+        cab->sel_mem_count = CAB_SEL_MEM_MAX - 1;
+    }
+    CAB_SEL_MEM *m = &cab->sel_mem[cab->sel_mem_count++];
+    strncpy(m->dir, norm_dir, sizeof(m->dir) - 1);
+    m->dir[sizeof(m->dir) - 1] = '\0';
+    strncpy(m->sel_path, sel_path, sizeof(m->sel_path) - 1);
+    m->sel_path[sizeof(m->sel_path) - 1] = '\0';
+}
+
+static const char *cabinet_sel_mem_lookup(const CABINET_EXPLORER *cab, const char *dir) {
+    if (!cab) return NULL;
+    const char *norm_dir = dir ? dir : "";
+    for (int i = 0; i < cab->sel_mem_count; i++) {
+        if (strcmp(cab->sel_mem[i].dir, norm_dir) == 0) {
+            return cab->sel_mem[i].sel_path[0] ? cab->sel_mem[i].sel_path : NULL;
+        }
+    }
+    return NULL;
+}
+
+static void cabinet_save_current_selection(CABINET_EXPLORER *cab) {
+    if (!cab || cab->selected_idx < 0 || cab->selected_idx >= cab->item_count) return;
+    const CABINET_ITEM *it = &cab->items[cab->selected_idx];
+    if (strcmp(it->name, "..") == 0 || it->path[0] == '\0') return;
+    cabinet_sel_mem_save(cab, cab->current_dir, it->path);
+    if (cab->history_idx >= 0 && cab->history_idx < cab->history_count) {
+        strncpy(cab->history_sel[cab->history_idx], it->path, sizeof(cab->history_sel[0]) - 1);
+        cab->history_sel[cab->history_idx][sizeof(cab->history_sel[0]) - 1] = '\0';
+    }
+}
+
+static BOOL cabinet_is_child_of(const char *child_dir, const char *parent_dir) {
+    if (!child_dir || child_dir[0] == '\0') return FALSE;
+    if (!parent_dir || parent_dir[0] == '\0') return TRUE;
+    size_t plen = strlen(parent_dir);
+    return (strncmp(child_dir, parent_dir, plen) == 0 && child_dir[plen] == '/') ? TRUE : FALSE;
+}
+
+static void cabinet_restore_selection(CABINET_EXPLORER *cab, const char *prefer_path) {
+    if (!cab || cab->item_count <= 0) return;
+    const char *target = (prefer_path && prefer_path[0] != '\0')
+                           ? prefer_path
+                           : cabinet_sel_mem_lookup(cab, cab->current_dir);
+    if (!target || target[0] == '\0') {
+        cab->selected_idx = 0;
+        return;
+    }
+    for (int i = 0; i < cab->item_count; i++) {
+        if (strcmp(cab->items[i].path, target) == 0) {
+            cab->selected_idx = i;
+            if (cab->view_mode == CAB_VIEW_GRID) {
+                cab_grid_keep_visible(560, 360);
+            } else {
+                if (i >= 10) cab->scroll_offset = i - 3;
+                else cab->scroll_offset = 0;
+            }
+            return;
+        }
+    }
+    cab->selected_idx = 0;
+}
+
 static void cabinet_history_record(CABINET_EXPLORER *cab, const char *dir_path) {
     if (!cab) return;
     const char *norm = dir_path ? dir_path : "";
@@ -732,17 +817,24 @@ static void cabinet_history_record(CABINET_EXPLORER *cab, const char *dir_path) 
     if (cab->history_idx + 1 >= CAB_MAX_HISTORY) {
         for (int i = 1; i < CAB_MAX_HISTORY; i++) {
             memcpy(cab->history[i - 1], cab->history[i], sizeof(cab->history[0]));
+            memcpy(cab->history_sel[i - 1], cab->history_sel[i], sizeof(cab->history_sel[0]));
         }
         cab->history_idx = CAB_MAX_HISTORY - 2;
     }
     cab->history_idx++;
     strncpy(cab->history[cab->history_idx], norm, sizeof(cab->history[0]) - 1);
     cab->history[cab->history_idx][sizeof(cab->history[0]) - 1] = '\0';
+    cab->history_sel[cab->history_idx][0] = '\0';
     cab->history_count = cab->history_idx + 1;
 }
 
 /* Open Cabinet root: show the five canonical books + document shelves as folders */
 static void cabinet_open_root_ex(CABINET_EXPLORER *cab, BOOL record_history) {
+    char prev_dir[128];
+    strncpy(prev_dir, cab->current_dir, sizeof(prev_dir) - 1);
+    prev_dir[sizeof(prev_dir) - 1] = '\0';
+    cabinet_save_current_selection(cab);
+
     cab->item_count = 0;
     cab->selected_idx = 0;
     cab->hovered_idx = -1;
@@ -764,6 +856,15 @@ static void cabinet_open_root_ex(CABINET_EXPLORER *cab, BOOL record_history) {
     if (record_history) {
         cabinet_history_record(cab, "");
     }
+    const char *prefer = NULL;
+    if (record_history && prev_dir[0] != '\0') {
+        prefer = prev_dir;
+        cabinet_sel_mem_save(cab, "", prev_dir);
+    } else if (!record_history && cab->history_idx >= 0 && cab->history_idx < cab->history_count) {
+        prefer = cab->history_sel[cab->history_idx];
+    }
+    cabinet_restore_selection(cab, prefer);
+    cabinet_save_current_selection(cab);
     snprintf(cab->status_msg, sizeof(cab->status_msg),
              "Cabinet Ready. %d book & document folders.", cab->item_count);
 }
@@ -780,10 +881,15 @@ static void cabinet_open_dir_ex(CABINET_EXPLORER *cab, const char *dir_path, BOO
         return;
     }
 
-    /* Copy dir_path before modifying cab->items[], since callers pass items[idx].path */
+    /* Copy dir_path & prev_dir before modifying cab->items[], since callers pass items[idx].path */
     char target_dir[128];
     strncpy(target_dir, dir_path, sizeof(target_dir) - 1);
     target_dir[sizeof(target_dir) - 1] = '\0';
+
+    char prev_dir[128];
+    strncpy(prev_dir, cab->current_dir, sizeof(prev_dir) - 1);
+    prev_dir[sizeof(prev_dir) - 1] = '\0';
+    cabinet_save_current_selection(cab);
 
     DIR *d = opendir(target_dir);
     if (!d) {
@@ -902,12 +1008,46 @@ static void cabinet_open_dir_ex(CABINET_EXPLORER *cab, const char *dir_path, BOO
     if (record_history) {
         cabinet_history_record(cab, target_dir);
     }
+    const char *prefer = NULL;
+    if (record_history && cabinet_is_child_of(prev_dir, target_dir)) {
+        prefer = prev_dir;
+        cabinet_sel_mem_save(cab, target_dir, prev_dir);
+    } else if (!record_history && cab->history_idx >= 0 && cab->history_idx < cab->history_count) {
+        prefer = cab->history_sel[cab->history_idx];
+    }
+    cabinet_restore_selection(cab, prefer);
+    cabinet_save_current_selection(cab);
     snprintf(cab->status_msg, sizeof(cab->status_msg),
              "[%s] %d items.", cab->current_label, cab->item_count);
 }
 
 static void cabinet_open_dir(CABINET_EXPLORER *cab, const char *dir_path) {
-    cabinet_open_dir_ex(cab, dir_path, TRUE);
+    if (!cab) return;
+    const char *target = dir_path ? dir_path : "";
+    /* Going up via ".." to the previous history entry steps BACK in history
+     * (preserving the forward chain) and selects the child folder back-link. */
+    if (cabinet_is_child_of(cab->current_dir, target) &&
+        cab->history_idx > 0 &&
+        strcmp(cab->history[cab->history_idx - 1], target) == 0) {
+        char child_dir[128];
+        strncpy(child_dir, cab->current_dir, sizeof(child_dir) - 1);
+        child_dir[sizeof(child_dir) - 1] = '\0';
+        cabinet_save_current_selection(cab);
+        cab->history_idx--;
+        cabinet_open_dir_ex(cab, cab->history[cab->history_idx], FALSE);
+        cabinet_restore_selection(cab, child_dir);
+        cabinet_save_current_selection(cab);
+        return;
+    }
+    /* Re-entering the next history entry steps FORWARD (preserving the rest of the forward chain). */
+    if (cab->history_idx >= 0 && cab->history_idx + 1 < cab->history_count &&
+        strcmp(cab->history[cab->history_idx + 1], target) == 0) {
+        cabinet_save_current_selection(cab);
+        cab->history_idx++;
+        cabinet_open_dir_ex(cab, cab->history[cab->history_idx], FALSE);
+        return;
+    }
+    cabinet_open_dir_ex(cab, target, TRUE);
 }
 
 BOOL cabinet_can_go_back(void) {
@@ -920,12 +1060,21 @@ BOOL cabinet_can_go_forward(void) {
 
 void cabinet_go_back(void) {
     if (!cabinet_can_go_back()) return;
+    char prev_dir[128];
+    strncpy(prev_dir, g_cabinet.current_dir, sizeof(prev_dir) - 1);
+    prev_dir[sizeof(prev_dir) - 1] = '\0';
+    cabinet_save_current_selection(&g_cabinet);
     g_cabinet.history_idx--;
     cabinet_open_dir_ex(&g_cabinet, g_cabinet.history[g_cabinet.history_idx], FALSE);
+    if (cabinet_is_child_of(prev_dir, g_cabinet.current_dir)) {
+        cabinet_restore_selection(&g_cabinet, prev_dir);
+        cabinet_save_current_selection(&g_cabinet);
+    }
 }
 
 void cabinet_go_forward(void) {
     if (!cabinet_can_go_forward()) return;
+    cabinet_save_current_selection(&g_cabinet);
     g_cabinet.history_idx++;
     cabinet_open_dir_ex(&g_cabinet, g_cabinet.history[g_cabinet.history_idx], FALSE);
 }
@@ -1566,6 +1715,7 @@ static void handle_vobj_manager_event(WND *wnd, const EVT *evt) {
 
             g_cabinet.selected_idx = idx;
             g_cabinet.hovered_idx = idx;
+            cabinet_save_current_selection(&g_cabinet);
             inval_wnd(wnd);
 
             if (is_double) {
@@ -1627,13 +1777,38 @@ static void handle_vobj_manager_event(WND *wnd, const EVT *evt) {
             return;
         }
 #if BTRON_HOSTED
-        if (key == '[' || (g_cabinet.view_mode == CAB_VIEW_LIST && key == BTRON_KEY_LEFT)) {
+        if (key == '[') {
             cabinet_go_back();
             inval_wnd(wnd);
             return;
         }
-        if (key == ']' || (g_cabinet.view_mode == CAB_VIEW_LIST && key == BTRON_KEY_RIGHT)) {
+        if (key == ']') {
             cabinet_go_forward();
+            inval_wnd(wnd);
+            return;
+        }
+        /* Lynx-like Left / Right motions in LIST view */
+        if (g_cabinet.view_mode == CAB_VIEW_LIST && key == BTRON_KEY_LEFT) {
+            if (cabinet_can_go_back()) {
+                cabinet_go_back();
+            } else if (g_cabinet.current_dir[0] != '\0' && g_cabinet.item_count > 0 &&
+                       g_cabinet.items[0].is_dir && strcmp(g_cabinet.items[0].name, "..") == 0) {
+                cabinet_open_dir(&g_cabinet, g_cabinet.items[0].path);
+            }
+            inval_wnd(wnd);
+            return;
+        }
+        if (g_cabinet.view_mode == CAB_VIEW_LIST && key == BTRON_KEY_RIGHT) {
+            if (g_cabinet.selected_idx >= 0 && g_cabinet.selected_idx < g_cabinet.item_count) {
+                CABINET_ITEM *it = &g_cabinet.items[g_cabinet.selected_idx];
+                if (it->is_dir) {
+                    cabinet_open_dir(&g_cabinet, it->path);
+                } else {
+                    cab_open_path(it->path, it->name);
+                }
+            } else if (cabinet_can_go_forward()) {
+                cabinet_go_forward();
+            }
             inval_wnd(wnd);
             return;
         }
@@ -1705,6 +1880,7 @@ static void handle_vobj_manager_event(WND *wnd, const EVT *evt) {
             }
             if (g_cabinet.scroll_offset < 0) g_cabinet.scroll_offset = 0;
         }
+        cabinet_save_current_selection(&g_cabinet);
         inval_wnd(wnd);
     }
 }

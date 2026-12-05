@@ -1447,3 +1447,104 @@ ER drw_tc_string(GDEV *dev, H x, H y, const char *text, COLOR fg_col, COLOR bg_c
 ER drw_tc_string_underlined(GDEV *dev, H x, H y, const char *text, COLOR fg_col, COLOR bg_col, BOOL dotted) {
     return render_tc_string(dev, x, y, text, fg_col, bg_col, TRUE, dotted);
 }
+
+/* ── Authentic BTRON3 / Chokanji TRON Code Plane 1 (JIS X 0208) & BMP ─── */
+#include <btron/jis0208_ucs_table.inc>
+
+UH btron_jis0208_to_ucs(UH code) {
+    return (UH)jis0208_plane1_to_ucs((uint16_t)code);
+}
+
+static int tron_zone_linear(unsigned int hi, unsigned int lo) {
+    if (hi >= 0x21u && hi <= 0x7Eu && lo >= 0x21u && lo <= 0x7Eu)
+        return (int)((hi - 0x21u) * 94u + (lo - 0x21u));
+    if (hi >= 0x80u && hi <= 0xFDu && lo >= 0x21u && lo <= 0x7Eu)
+        return (int)(8836u + (hi - 0x80u) * 94u + (lo - 0x21u));
+    if (hi >= 0x21u && hi <= 0x7Eu && lo >= 0x80u && lo <= 0xFDu)
+        return (int)(20680u + (hi - 0x21u) * 126u + (lo - 0x80u));
+    if (hi >= 0x80u && hi <= 0xFDu && lo >= 0x80u && lo <= 0xFDu)
+        return (int)(32524u + (hi - 0x80u) * 126u + (lo - 0x80u));
+    return -1;
+}
+
+static int ucs_to_utf8_buf(UW cp, char *out, int max_len) {
+    if (cp < 0x80u) {
+        if (max_len < 2) return 0;
+        out[0] = (char)cp;
+        out[1] = '\0';
+        return 1;
+    }
+    if (cp < 0x800u) {
+        if (max_len < 3) return 0;
+        out[0] = (char)(0xC0u | ((cp >> 6) & 0x1Fu));
+        out[1] = (char)(0x80u | (cp & 0x3Fu));
+        out[2] = '\0';
+        return 2;
+    }
+    if (cp < 0x10000u) {
+        if (max_len < 4) return 0;
+        out[0] = (char)(0xE0u | ((cp >> 12) & 0x0Fu));
+        out[1] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+        out[2] = (char)(0x80u | (cp & 0x3Fu));
+        out[3] = '\0';
+        return 3;
+    }
+    if (max_len < 5) return 0;
+    out[0] = (char)(0xF0u | ((cp >> 18) & 0x07u));
+    out[1] = (char)(0x80u | ((cp >> 12) & 0x3Fu));
+    out[2] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+    out[3] = (char)(0x80u | (cp & 0x3Fu));
+    out[4] = '\0';
+    return 4;
+}
+
+int btron_tron_plane_to_utf8(UH code, int *plane, char *utf8_out, int max_len) {
+    int cur_plane = (plane && *plane > 0) ? *plane : 1;
+    if (!utf8_out || max_len < 2) return 0;
+
+    /* Plane switch: FE21..FE7E, FE80..FEFE */
+    if ((code >= 0xFE21u && code <= 0xFE7Eu) || (code >= 0xFE80u && code <= 0xFEFEu)) {
+        if (plane) *plane = (int)(code - 0xFE21u + 1u);
+        utf8_out[0] = '\0';
+        return 0;
+    }
+    /* Control characters */
+    if (code == 0x0009u || code == 0x000Au || code == 0x000Du || code == 0x0020u) {
+        utf8_out[0] = (char)code;
+        utf8_out[1] = '\0';
+        return 1;
+    }
+    if (code >= 0x0021u && code <= 0x007Eu) {
+        utf8_out[0] = (char)code;
+        utf8_out[1] = '\0';
+        return 1;
+    }
+
+    unsigned int hi = (code >> 8) & 0xFFu;
+    unsigned int lo = code & 0xFFu;
+
+    /* Planes 16 & 17: Unicode BMP (44032 code points per plane) */
+    if (cur_plane == 16 || cur_plane == 17) {
+        int lin = tron_zone_linear(hi, lo);
+        if (lin >= 0) {
+            UW cp = (UW)((cur_plane - 16) * 44032 + lin);
+            if (cp <= 0xFFFFu) return ucs_to_utf8_buf(cp, utf8_out, max_len);
+        }
+        return 0;
+    }
+
+    /* Plane 1: JIS X 0208 + ASCII in row 0x23 */
+    if (cur_plane == 1) {
+        UH ucs = jis0208_plane1_to_ucs(code);
+        if (ucs != 0) return ucs_to_utf8_buf((UW)ucs, utf8_out, max_len);
+        if (tron_zone_linear(hi, lo) >= 0) {
+            return ucs_to_utf8_buf(0x3013u, utf8_out, max_len); /* 〓 GETA */
+        }
+        return 0;
+    }
+
+    if (tron_zone_linear(hi, lo) >= 0) {
+        return ucs_to_utf8_buf(0x3013u, utf8_out, max_len);
+    }
+    return 0;
+}

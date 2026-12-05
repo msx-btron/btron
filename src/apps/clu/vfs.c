@@ -227,7 +227,11 @@ int vfs_read_blob(const char *path, void *buf, size_t cap, size_t *out_bytes)
     /* BIN bodies from mkbtronfs are one record; a 2 MiB ASCII16 cart is one
      * rd_rec.  The cap is a NASA bound, not a size limit: MegaROMs and disks
      * that were split still read in full. */
-    for (int r = 0; r < 4096 && total_read < cap; r++) {
+    OpenFile *of = &g_open_files[(int)fd];
+    int nrec = (of->used && of->nrec > 0) ? (int)of->nrec : 4096;
+    if (nrec > 4096) nrec = 4096;
+
+    for (int r = 0; r < nrec && total_read < cap; r++) {
         ID rec = opn_rec(fd, (W)r, F_READ);
         if (rec < 0) break;
 
@@ -236,12 +240,75 @@ int vfs_read_blob(const char *path, void *buf, size_t cap, size_t *out_bytes)
         ER err = rd_rec(rec, (char *)buf + total_read, want, &got);
         (void)cls_rec(rec);
 
-        if (err != 0 || got <= 0) break;
+        if (err != 0) break;
+        if (got <= 0) continue; /* B-right/V RT_LINK records have size 0; keep scanning */
         total_read += (size_t)got;
     }
     (void)cls_fil(fd);
 
     if (out_bytes != NULL) *out_bytes = total_read;
+    return total_read > 0 ? 0 : -1;
+}
+
+int vfs_read_tad_record(const char *path, void *buf, size_t cap, size_t *out_bytes,
+                        int *link_fids, int max_links, int *out_nlinks)
+{
+    (void)vfs_init();
+    if (path == NULL || buf == NULL || cap == 0) return -1;
+    if (out_bytes) *out_bytes = 0;
+    if (out_nlinks) *out_nlinks = 0;
+
+    char norm_path[VFS_MAX_PATH];
+    vfs_normalize_path(path, norm_path, sizeof(norm_path));
+
+    ID fd = opn_fil(norm_path, F_READ);
+    if (fd < 0 && norm_path[0] == '/' && strncmp(norm_path, "/SYS/", 5) == 0) {
+        fd = opn_fil(norm_path + 5, F_READ);
+    }
+    if (fd < 0) return -1;
+
+    OpenFile *of = &g_open_files[(int)fd];
+    int nrec = (of->used && of->nrec > 0) ? (int)of->nrec : 0;
+    int has_tad = 0;
+    int nlinks = 0;
+
+    for (int r = 0; r < nrec && r < REC_IDX_LEVEL0_MAX; r++) {
+        if (fil_rec_is_link(fd, (W)r)) {
+            FID lfid = FID_INVALID;
+            char lname[64];
+            lname[0] = '\0';
+            if (fil_get_rec_link_info(fd, (W)r, &lfid, lname, sizeof(lname), NULL) == 0) {
+                if (link_fids && nlinks < max_links) {
+                    link_fids[nlinks] = (int)lfid;
+                }
+                nlinks++;
+            }
+        } else if (of->ridx[r].type == (UH)RT_TADDATA) {
+            has_tad = 1;
+        }
+    }
+
+    size_t total_read = 0;
+    for (int r = 0; r < nrec && r < REC_IDX_LEVEL0_MAX && total_read < cap; r++) {
+        if (fil_rec_is_link(fd, (W)r)) continue;
+        if (has_tad && of->ridx[r].type != (UH)RT_TADDATA) continue;
+
+        ID rec = opn_rec(fd, (W)r, F_READ);
+        if (rec < 0) continue;
+
+        W got = 0;
+        W want = (W)(cap - total_read);
+        ER err = rd_rec(rec, (char *)buf + total_read, want, &got);
+        (void)cls_rec(rec);
+
+        if (err == 0 && got > 0) {
+            total_read += (size_t)got;
+        }
+    }
+    (void)cls_fil(fd);
+
+    if (out_bytes) *out_bytes = total_read;
+    if (out_nlinks) *out_nlinks = nlinks;
     return total_read > 0 ? 0 : -1;
 }
 
