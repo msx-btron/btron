@@ -37,7 +37,11 @@
     <div class="setting-hero-icon"><img src="../assets/svg/2699.svg" alt="⚙️" width="64" height="64"></div>
     <h1>スケーラブル・ファームウェア (S-Firmware)</h1>
     <div class="setting-hero-badge">8-bit / 16-bit / 32-bit / 64-bit 統合設計 · ANS Forth-2012 · IEEE 1275 OpenFirmware · T-FW &amp; CLU · Zero-Heap</div>
-    <div class="subtitle">Z80/R800/HD64180 (8-bit/16-bit) から x86_64/AArch64/RISC-V (32-bit/64-bit) まで完全スケーラブルな統一ファームウェア・デバイスツリー基盤<br><span style="font-size:0.9em; opacity:0.85;">"Unified boot firmware, ANS Forth-2012 Core Subset, and IEEE 1275 OpenFirmware architecture scaling seamlessly from 8-bit retro microprocessors to 64-bit multicore workstations."</span></div>
+    <div class="subtitle">Z80/R800/HD64180 (8-bit/16-bit) から x86_64/AArch64/RISC-V (32-bit/64-bit) <br>
+    まで完全スケーラブルな統一ファームウェア・デバイスツリー基盤<br>
+    <span style="font-size:0.9em; opacity:0.85;">
+    "Unified boot firmware, ANS Forth-2012 Core Subset, and IEEE 1275 OpenFirmware architecture.<br>
+    Scaling seamlessly from 8-bit retro microprocessors to 64-bit multicore workstations."</span></div>
   </div>
 
   <div class="setting-content">
@@ -323,15 +327,14 @@
     <div class="section">
       <h2>6. 関連ソースコード (Source Code Mapping)</h2>
       <ul>
-        <li><code>src/emulators/msx/tbios/asm/entry_main.asm</code> — T-FW / T-BIOS リセットベクター、VRAM Screen 0 文字描画、シネマティック点滅スクエアカーソル、マトリクスキーボードスキャナ</li>
-        <li><code>src/emulators/msx/tbios/asm/forth_devtree.asm</code> — Z80 対話型 REPL、行バッファ、文字エコー、辞書評価、OpenFirmware デバイスツリー</li>
-        <li><code>src/emulators/msx/tbios/asm/forth_z80_next.asm</code> — Z80 レジスタキャッシュ TOS、高速インナーインタプリタ <code>NEXT</code></li>
-        <li><code>src/emulators/msx/tbios/asm/forth_z80_prim.asm</code> — Z80 ネイティブ ANS Forth スタック・算術プリミティブ群</li>
-        <li><code>src/clu/forth16.c</code> — 16-bit ネイティブ ANS Forth プロファイル（64 KiB 有界アリーナ、符号付き/符号なし2の補数演算）</li>
-        <li><code>src/clu/forth_core.c</code> — 32/64-bit C99 ANS Forth-2012 コアインタプリタ（Computed Goto ディスパッチ）</li>
-        <li><code>src/clu/forth_devtree.c</code> — 32/64-bit C99 OpenFirmware IEEE 1275 デバイスツリープロパティエンジン</li>
-        <li><code>src/clu/forth.c</code> — CLU コマンドライン <code>forth</code> エントリポイントおよび対話セッション管理</li>
-        <li><code>src/apps/gterm.c</code> — GTerm 端末エミュレータ内 <code>GTERM_MODE_FORTH</code> サブシェルおよびシネマティックスクエアカーソル描画</li>
+        <li><code>forth_core.c</code> — 32/64-bit C99 ANS Forth-2012 コアインタプリタ（Computed Goto ディスパッチ）</li>
+        <li><code>forth_devtree.c</code> — 32/64-bit C99 OpenFirmware IEEE 1275 デバイスツリープロパティエンジン</li>
+        <li><code>forth.c</code> — CLU コマンドライン <code>forth</code> エントリポイントおよび対話セッション管理</li>
+        <li><code>gterm.c</code> — GTerm 端末エミュレータ内 サブシェルおよびシネマティックスクエアカーソル描画</li>
+        <li><code>forth_devtree.asm</code> — Z80 対話型 REPL、行バッファ、文字エコー、辞書評価、OpenFirmware デバイスツリー</li>
+        <li><code>forth_z80_next.asm</code> — Z80 レジスタキャッシュ TOS、高速インナーインタプリタ <code>NEXT</code></li>
+        <li><code>forth_z80_prim.asm</code> — Z80 ネイティブ ANS Forth スタック・算術プリミティブ群</li>
+        <li><code>entry_main.asm</code> — T-FW / T-BIOS リセットベクター、VRAM Screen 0 文字描画、シネマティック点滅スクエアカーソル、マトリクスキーボードスキャナ</li>
       </ul>
     </div>
   </div>

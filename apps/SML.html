@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Standrad ML 型の式と二つの引用 | B-System</title>
+  <meta name="description" content="Alonzo。Miranda に沿った等式のスクリプト。基礎庫は古典的な関数型のまま。(Lambda) と (Application) だけが Joy に倣う原始です。">
+  <link rel="stylesheet" href="../index.css">
+  <link rel="stylesheet" href="../settings/settings.css">
+  <link rel="stylesheet" href="apps.css">
+</head>
+<body>
+  <nav class="sticky" aria-label="Site navigation">
+    <div class="nav-container">
+        <button class="nav-toggle" aria-label="Toggle navigation" onclick="document.querySelector('.nav-links').classList.toggle('open'); this.classList.toggle('open');">
+          <span class="hamburger"></span>
+        </button>
+        <ul class="nav-links">
+<li><a href="../index.html">System</a></li>
+<li><a href="index.html" class="active">Applications</a></li>
+<li><a href="../devices/index.html">Devices</a></li>
+<li><a href="../doc/index.html">Books</a></li>
+<li><a href="https://depot.btron.pro/">Downloads</a></li>
+</ul>
+    </div>
+  </nav>
+
+  <nav class="setting-nav">
+    <a href="../index.html">B-System</a>
+    <span class="sep">/</span>
+    <a href="index.html">Applications</a>
+    <span class="sep">/</span>
+    <span class="current">Alonzo</span>
+  </nav>
+
+  <div class="setting-hero">
+    <div class="setting-hero-icon"><img src="../assets/svg/1F4D6.svg" alt="" width="64" height="64"></div>
+    <h1>M-SML（等式の言語）</h1>
+    <div class="setting-hero-badge">Miranda の表面 · 古典的な基礎庫 · (Lambda) · (Application)</div>
+    <div class="subtitle">遅延で、純粋で、等式を並べて書きます。引用は二つの原始だけで、基礎庫の外に置きます。<br>
+      <span style="font-size:0.9em; opacity:0.85;">
+      "Standard ML."</span>
+    </div>
+    <div class="lang-tag">Language Manual · 仕様 · 翻訳器は未収録</div>
+  </div>
+
+  <div class="setting-content">
+    <a href="index.html" class="back-link">← アプリケーション一覧 (Applications Index)</a>
+
+    <div class="tagline-card">
+      <strong>Alonzo</strong> — 名前は Alonzo Church のラムダ計算から取り、表面は David Turner の Miranda に沿わせます。スクリプトは等式です。評価は遅延で、基礎庫に副作用はありません。Haskell の型クラス、モナド、<code>do</code> 記法は、この言語の基礎に入れません。Manfred von Thun の Joy から借りるのは原始が二つだけです。<code>(Lambda)</code> が引用を作り、<code>(Application)</code> が引用を値に適用します。基礎庫の <code>map</code> や <code>foldr</code> は、これまでどおり関数のままです。<br>
+      <span style="display:block; margin-top:0.45rem; font-size:0.88rem; color:#6b4f7e;">
+        "src/languages/ has no alonzo directory. Nothing in the shell starts this language. The page is the specification, written before the translator, the same way the other desks were paged first."
+      </span>
+    </div>
+
+    <div class="section">
+      <h2>等式 (Equations)</h2>
+      <div class="lang-ja">
+        定義は名前、引数、等号、本体です。同じ名前の複数の等式は、上から見て、最初に引数が合うものを選びます。引数のパターンは、変数、定数、空リスト <code>[]</code>、コンス <code>(x:xs)</code>、組 <code>(a, b)</code> です。ガードは <code>,</code> の右に真偽の式を書きます。局所は <code>where</code> です。レイアウトは、Miranda と同じく、定義の続きを下げて字下げします。波括弧は使いません。
+      </div>
+      <div class="lang-ascii">square n = n * n
+
+fact 0 = 1
+fact n = n * fact (n - 1), n &gt; 0
+
+sum []     = 0
+sum (x:xs) = x + sum xs
+
+length xs = n
+            where
+            n = foldl add 0 (map one xs)
+            one x = 1
+            add a b = a + b</div>
+      <p class="lang-fig">図。古典の等式。これは基礎庫のスタイルであり、引用のスタイルではありません。</p>
+      <div class="lang-en">
+        Application is juxtaposition, and it associates to the left. <code>f g x</code> is <code>(f g) x</code>. The function arrow, when a signature is written, is <code>-&gt;</code>. Signatures are optional on a script. The language does not infer type classes, because it has none.
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>基礎庫は古典のまま (The Prelude Stays Classical)</h2>
+      <div class="lang-ja">
+        基礎庫は、リストと数と真偽と組の言語です。次の名前は関数として定義します。スタック語にはしません。実装が後から FCode に下げることがあっても、ソースの上ではこれらの名前は引数を左に取る関数です。
+      </div>
+      <table class="market-table">
+        <thead>
+          <tr><th>名前</th><th>役割</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>id</code> <code>const</code> <code>compose</code> <code>flip</code></td><td>関数そのもの。<code>compose f g x = f (g x)</code></td></tr>
+          <tr><td><code>map</code> <code>filter</code> <code>foldr</code> <code>foldl</code></td><td>リストの遍歴</td></tr>
+          <tr><td><code>head</code> <code>tail</code> <code>init</code> <code>last</code> <code>length</code> <code>null</code></td><td>リストの観察。<code>null []</code> は真</td></tr>
+          <tr><td><code>++</code> <code>zip</code> <code>take</code> <code>drop</code> <code>reverse</code></td><td>リストの構成</td></tr>
+          <tr><td><code>&amp;&amp;</code> <code>||</code> <code>not</code></td><td>真偽。遅延なので、右辺は必要になるまで走らない</td></tr>
+          <tr><td><code>+</code> <code>-</code> <code>*</code> <code>div</code> <code>mod</code></td><td>整数。実数の塔は、この基礎庫に置かない</td></tr>
+          <tr><td><code>fst</code> <code>snd</code></td><td>組の射影</td></tr>
+        </tbody>
+      </table>
+      <div class="lang-note">
+        入出力、窓、ファイルは基礎庫にありません。机を触りたいスクリプトは、Forth の窓語か Math の M 式を使います。Alonzo の基礎庫を、そのために不純にはしません。
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>(Lambda) と (Application)</h2>
+      <div class="lang-ja">
+        引用は丸括弧の原始です。リストの角括弧やコンスと、見た目が重なりません。<code>(Lambda)</code> は束縛する名前と本体から引用を作ります。<code>(Application)</code> はその引用を一つの値に適用します。Joy の連結、引用の合成、スタックの <code>dup</code> や <code>swap</code> は入れません。それらが必要なら、それは Forth です。
+      </div>
+      <div class="lang-ascii">(Lambda) (n) (square n)
+
+(Application) (Lambda (n) (square n)) 4
+
+twice f x = (Application) f ((Application) f x)</div>
+      <p class="lang-fig">図。最初の行は引用です。二行目は、その引用を 4 に適用します。三行目は、古典の等式の中から原始を呼んでいます。<code>twice</code> 自体は基礎庫の関数のままです。</p>
+      <div class="lang-grid">
+        <div class="lang-card">
+          <h3>(Lambda)</h3>
+          <p>名前を一つ束縛し、本体の式を閉じます。本体から見えるのは、その名前と、すでに定義された等式です。自由なスタックはありません。</p>
+        </div>
+        <div class="lang-card">
+          <h3>(Application)</h3>
+          <p>引用と値を一つずつ取り、本体の名前をその値で置き換えた式を返します。多引数は、引用が引用を返すことで書きます。カーリングは基礎庫の適用のままです。</p>
+        </div>
+      </div>
+      <div class="lang-en">
+        The two primitives are the whole of the Joy borrowing. A later translator may lower <code>(Application)</code> to the FCode <code>execute</code> token <code>0x1D</code>. That lowering is not written, and this page does not list an Alonzo opcode band. There is no prefix for this language.
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>隣の言語 (The Other Four)</h2>
+      <table class="market-table">
+        <thead>
+          <tr><th>言語</th><th>表面</th><th>Alonzo との境界</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><a href="Forth.html">Forth</a></td><td>後置のスタック</td><td>引用を積み重ねる仕事は Forth に残す</td></tr>
+          <tr><td><a href="FontScript.html">FontScript</a></td><td>組版の頁</td><td>PostScript の頁。表題の名前は P-Script</td></tr>
+          <tr><td><a href="Shell.html">Shell</a></td><td>一行一動詞</td><td>Alonzo を起動する動詞は、まだ無い</td></tr>
+          <tr><td><a href="Math.html">Math</a></td><td>M 式とパターン</td><td>記号計算と窓は Math。Alonzo は等式と遅延</td></tr>
+        </tbody>
+      </table>
+      <div class="related-apps">
+        <a href="Forth.html">Forth</a>
+        <a href="Math.html">Math</a>
+        <a href="FontScript.html">FontScript</a>
+        <a href="Shell.html">Shell</a>
+      </div>
+    </div>
+  </div>
+
+  <footer class="app-footer">
+    <div class="app-footer-top">
+      <a href="../index.html">B-System</a>
+      <a href="index.html">Applications</a>
+    </div>
+    <div class="app-footer-grid">
+      <div class="app-footer-col">
+        <h4>System</h4>
+        <ul>
+            <li><a href="Workbench.html">Workbench</a></li>
+            <li><a href="Terminal.html">Terminal</a></li>
+            <li><a href="Commands.html">Commands</a></li>
+            <li><a href="Preferences.html">Preferences</a></li>
+            <li><a href="Boot.html">Boot</a></li>
+            <li><a href="Installer.html">Installer</a></li>
+            <li><a href="Commander.html">Commander</a></li>
+        </ul>
+      </div>
+      <div class="app-footer-col">
+        <h4>TAD</h4>
+        <ul>
+            <li><a href="Volumes.html">Volumes</a></li>
+            <li><a href="Cabinet.html">Cabinet</a></li>
+            <li><a href="Browser.html">Browser</a></li>
+            <li><a href="Editor.html">Editor</a></li>
+            <li><a href="Clarity.html">Clarity</a></li>
+            <li><a href="Notebook.html">Notebook</a></li>
+            <li><a href="Review.html">Review</a></li>
+            <li><a href="Calculator.html">Calculator</a></li>
+            <li><a href="Clock.html">Clock</a></li>
+        </ul>
+      </div>
+      <div class="app-footer-col">
+        <h4>Media</h4>
+        <ul>
+            <li><a href="Cassette.html">Player</a></li>
+            <li><a href="Paint.html">Paint</a></li>
+            <li><a href="Orchestra.html">Orchestra</a></li>
+            <li><a href="MSX.html">MSX</a></li>
+            <li><a href="XMB.html">XMB</a></li>
+            <li><a href="SDK.html">SDK</a></li>
+            <li><a href="Matrix.html">Matrix</a></li>
+            <li><a href="Quake.html">Quake</a></li>
+            <li><a href="Chat.html">Chat</a></li>
+            <li><a href="Mail.html">Mail</a></li>
+        </ul>
+      </div>
+      <div class="app-footer-col">
+        <h4>Languages</h4>
+        <ul>
+            <li><a href="Forth.html">Forth</a></li>
+            <li><a href="Firmware.html">Firmware</a></li>
+            <li><a href="FontScript.html">FontScript</a></li>
+            <li><a href="Shell.html">Shell</a></li>
+            <li><a href="Math.html">Math</a></li>
+            <li><a href="SML.html">Standard ML</a></li>
+            <li><a href="Anders.html" class="active">Anders</a></li>
+            <li><a href="Alonzo.html">Alonzo</a></li>
+        </ul>
+      </div>
+      <div class="app-footer-col">
+        <h4>Settings</h4>
+        <ul>
+            <li><a href="../settings/Appearance.html">Appearance</a></li>
+            <li><a href="../settings/Desktop.html">Desktop</a></li>
+            <li><a href="../settings/Input.html">Input</a></li>
+            <li><a href="../settings/Language.html">Language</a></li>
+            <li><a href="../settings/Sound.html">Sound</a></li>
+            <li><a href="../settings/Network.html">Network</a></li>
+            <li><a href="../settings/Display.html">Display</a></li>
+            <li><a href="../settings/Media.html">Media</a></li>
+            <li><a href="../settings/System.html">System</a></li>
+            <li><a href="../settings/Security.html">Security</a></li>
+            <li><a href="../settings/Terminal.html">Terminal</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="app-footer-bottom">B-System &nbsp;·&nbsp; Synrc VE OS.1 &nbsp;·&nbsp; Technical Specification</div>
+  </footer>
+</body>
+</html>
