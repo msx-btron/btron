@@ -110,7 +110,7 @@
     <div class="section">
       <h2>2. シネマティック・スクエアカーソル仕様 (Cinematic Square Cursor Optics)</h2>
       <p>
-        映画やソニー・Trinitron/ディズニーUI黄金律に基づく、人間の視覚受容性に最適化されたスクエアブリンクアニメーション。<br>
+        映画やソニー・ディズニーUI黄金律に基づく、人間の視覚受容性に最適化されたスクエアブリンクアニメーション。<br>
         <span style="font-size:0.9em; opacity:0.85;">"Human-centered cursor optics: golden-ratio duty cycle, zero-flicker cadence, and instant typing latency reset."</span>
       </p>
 
@@ -152,7 +152,7 @@
     <div class="section">
       <h2>3. ANS Forth-2012 コア辞書構造 (Core Subset Dictionary)</h2>
       <p>
-        全プロファイル（8-bit T-FW から 64-bit CLU）で共通して提供される ANS Forth-2012 Core サブセット辞書一覧。<br>
+        全プロファイル（8-bit から 64-bit CLU）で共通して提供される ANS Forth-2012 Core サブセット辞書一覧。<br>
         <span style="font-size:0.9em; opacity:0.85;">"Comprehensive word list conforming to the ANS Forth-2012 Core Subset across all cell widths."</span>
       </p>
       <table class="market-table">
@@ -191,22 +191,22 @@
           </tr>
           <tr>
             <td><b>メモリ操作 (Memory)</b></td>
-            <td><code>@ ! C@ C! +! 2@ 2! CELLS CELL+ CHARS CHAR+ ALLOT</code></td>
+            <td><code>@ ! C@ C! +! 2@ 2!</code><br><code> CELLS CELL+ CHARS CHAR+ ALLOT</code></td>
             <td>セル読書、バイト読書、加算書き込み、セル増分、静的アリーナ割当</td>
           </tr>
           <tr>
             <td><b>制御構造 (Control Flow)</b></td>
-            <td><code>IF ELSE THEN BEGIN WHILE REPEAT UNTIL AGAIN DO LOOP +LOOP I J EXIT EXECUTE</code></td>
+            <td><code>IF ELSE THEN</code><br><code> BEGIN WHILE REPEAT</code><br><code>UNTIL AGAIN DO LOOP</code><br><code> +LOOP I J EXIT EXECUTE</code></td>
             <td>条件分岐、ループ、カウントループ、インデックス取得、実行制御</td>
           </tr>
           <tr>
             <td><b>コンパイル・辞書 (Compiler)</b></td>
-            <td><code>: ; CREATE DOES&gt; ' FIND LITERAL STATE IMMEDIATE COMPILE, [ ]</code></td>
+            <td><code>: ; CREATE DOES&gt; '</code><br><code>FIND LITERAL</code><br><code> STATE IMMEDIATE COMPILE, [ ]</code></td>
             <td>コロン定義、ワード生成、実行時動作束縛、ワード検索、即値化</td>
           </tr>
           <tr>
             <td><b>入出力・対話 (Terminal I/O)</b></td>
-            <td><code>EMIT KEY TYPE CR SPACE SPACES . WORDS DEV-TREE BYE</code></td>
+            <td><code>EMIT KEY TYPE CR</code><br><code> SPACE SPACES .</code><br><code> WORDS DEV-TREE BYE</code></td>
             <td>文字出力、文字入力、文字列出力、改行、数値印刷、辞書一覧、再起動</td>
           </tr>
         </tbody>
