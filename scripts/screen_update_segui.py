@@ -296,54 +296,14 @@ def generate_segui_screens_html():
         </section>
 """
 
-
-def update_mobile_html():
-    if not os.path.exists(MOBILE_HTML):
-        print(f"[ERROR] devices/index.html not found at {MOBILE_HTML}")
-        return False
-
-    with open(MOBILE_HTML, "r", encoding="utf-8") as f:
-        content = f.read()
-
-    new_section = generate_segui_screens_html().strip()
-
-    # Replace only this showcase. The FOMA injector stops at MARKER.
-    # Anything between this section and TAIL_MARKER, including the FOMA
-    # legacy card, stays where the page put it.
-    pattern = re.compile(
-        re.escape(MARKER) + r".*?</section>", flags=re.DOTALL
-    )
-    if pattern.search(content):
-        updated = pattern.sub(
-            lambda m: new_section, content, count=1
-        )
-    elif TAIL_MARKER in content:
-        updated = content.replace(
-            TAIL_MARKER, new_section + "\n\n        " + TAIL_MARKER, 1
-        )
-    elif "</main>" in content:
-        updated = content.replace("</main>", new_section + "\n    </main>", 1)
-    else:
-        print(f"[ERROR] No insertion anchor found in {MOBILE_HTML}")
-        return False
-
-    with open(MOBILE_HTML, "w", encoding="utf-8") as f:
-        f.write(updated)
-
-    print(f"[OK] {MOBILE_HTML}: {len(SCREENS)} SegUI screens injected.")
-    return True
-
-
 def main():
     print("===============================================================")
     print(" SegUI Raw Frames -> PNG (img/segui) + devices/index.html")
     print("===============================================================")
     n = convert_all(*(sys.argv[1:3] if len(sys.argv) > 1 else ()))
     print(f" Total PNGs written: {n}")
-    ok = update_mobile_html()
     print("===============================================================")
-    return 0 if n and ok else 1
-
+    return 0 if n else 1
 
 if __name__ == "__main__":
     sys.exit(main())
