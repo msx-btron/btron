@@ -8,6 +8,7 @@
 #include <btron/dp.h>
 #include <btron/troncode.h>
 #include <btron/nyan_bitmaps.h>
+#include <btron/ui_button.h>
 
 #include <btron/libc_shim.h>
 
@@ -50,16 +51,33 @@ static AboutAppState g_about_state = {
     TRUE
 };
 
-/* Fast beveled rectangle helper */
-static void draw_beveled_box(GDEV *dev, const RECT *r, COLOR fill_col, COLOR hi, COLOR lo) {
-    if (!dev || !r) return;
-    fill_rec(dev, r, fill_col);
-    drw_lin(dev, r->left, r->top, r->right - 1, r->top);
-    drw_lin(dev, r->left, r->top, r->left, r->bottom - 1);
-    drw_lin(dev, r->left + 1, r->bottom - 1, r->right, r->bottom - 1);
-    drw_lin(dev, r->right - 1, r->top + 1, r->right - 1, r->bottom);
-    (void)hi;
-    (void)lo;
+static int s_about_hover_btn = 0; /* 0=none, 1=OK, 2=Anim, 3=NextTab, 4=Page1, 5=Page2 */
+static int s_about_press_btn = 0;
+
+static unsigned about_btn_flags(int id, unsigned base_flags) {
+    if (s_about_hover_btn == id) base_flags |= UI_BTN_HOVER;
+    if (s_about_press_btn == id && s_about_hover_btn == id) base_flags |= UI_BTN_PRESSED;
+    return base_flags;
+}
+
+static int about_btn_hit(H client_w, H client_h, H x, H y) {
+    H btn_w = 70, btn_h = 22, btn_y = (H)(client_h - 25);
+    RECT btn_close    = { (H)(client_w - btn_w - 10), btn_y, (H)(client_w - 10), (H)(btn_y + btn_h) };
+    RECT btn_anim     = { (H)(btn_close.left - 78),   btn_y, (H)(btn_close.left - 8), (H)(btn_y + btn_h) };
+    RECT btn_next_tab = { (H)(btn_anim.left - 82),    btn_y, (H)(btn_anim.left - 8),  (H)(btn_y + btn_h) };
+    if (ui_btn_hover_flag(&btn_close, x, y))    return 1;
+    if (ui_btn_hover_flag(&btn_anim, x, y))     return 2;
+    if (ui_btn_hover_flag(&btn_next_tab, x, y)) return 3;
+    if (g_about_state.current_tab == ABOUT_TAB_PEOPLE) {
+        H body_r_right  = (H)(client_w - 10);
+        H body_r_bottom = (H)(client_h - 32);
+        H nav_y = (H)(body_r_bottom - 22);
+        RECT btn_prev = { (H)(body_r_right - 180), nav_y, (H)(body_r_right - 95), (H)(nav_y + 18) };
+        RECT btn_next = { (H)(body_r_right - 90),  nav_y, (H)(body_r_right - 10), (H)(nav_y + 18) };
+        if (ui_btn_hover_flag(&btn_prev, x, y)) return 4;
+        if (ui_btn_hover_flag(&btn_next, x, y)) return 5;
+    }
+    return 0;
 }
 
 /* Tab 1: System Specifications (Windows / Haiku style technical sheet) */
@@ -192,15 +210,13 @@ static void paint_tab_people(GDEV *dev, const RECT *body_r) {
     }
 
     /* Page Navigation Control Bar inside Tab 2 */
-    H nav_y = body_r->bottom - 20;
-    RECT btn_prev = { body_r->right - 180, nav_y, body_r->right - 95, nav_y + 16 };
-    RECT btn_next = { body_r->right - 90, nav_y, body_r->right - 10, nav_y + 16 };
+    H nav_y = body_r->bottom - 22;
+    RECT btn_prev = { body_r->right - 180, nav_y, body_r->right - 95, nav_y + 18 };
+    RECT btn_next = { body_r->right - 90, nav_y, body_r->right - 10, nav_y + 18 };
 
-    draw_beveled_box(dev, &btn_prev, SONY_COL_BTN_BG, SONY_COL_BORDER_HI, SONY_COL_BORDER_LO);
-    draw_beveled_box(dev, &btn_next, SONY_COL_BTN_BG, SONY_COL_BORDER_HI, SONY_COL_BORDER_LO);
-
-    drw_tc_string(dev, btn_prev.left + 8, nav_y + 1, "< Page 1", (page == 0) ? SONY_COL_GOLD : SONY_COL_TEXT_WHITE, SONY_COL_BTN_BG);
-    drw_tc_string(dev, btn_next.left + 8, nav_y + 1, "Page 2 >", (page == 1) ? SONY_COL_GOLD : SONY_COL_TEXT_WHITE, SONY_COL_BTN_BG);
+    UI_BTN_PAL pal_nav = ui_btn_pal_dark();
+    ui_button_draw(dev, &btn_prev, "< Page 1", about_btn_flags(4, (page == 0) ? UI_BTN_CHECKED : UI_BTN_NORMAL), &pal_nav);
+    ui_button_draw(dev, &btn_next, "Page 2 >", about_btn_flags(5, (page == 1) ? UI_BTN_CHECKED : UI_BTN_NORMAL), &pal_nav);
 
     char page_str[32];
     snprintf(page_str, sizeof(page_str), "TEAM DIRECTORY: PAGE %d / 2", page + 1);
@@ -258,10 +274,9 @@ static void paint_about_window(WND *wnd, GDEV *dev) {
 #endif
     }
 
-    /* 1. Main SONY Titanium Chassis Canvas */
+    /* 1. Main SONY Titanium Chassis Canvas (window chrome owns outer border) */
     RECT bg_r = { 0, 0, dev->width, dev->height };
     fill_rec(dev, &bg_r, SONY_COL_CANVAS);
-    drw_rec(dev, &bg_r);
 
     /* 2. SONY Header Banner (0 to 82px) */
     RECT hdr_r = { 0, 0, dev->width, 82 };
@@ -375,37 +390,68 @@ static void paint_about_window(WND *wnd, GDEV *dev) {
     snprintf(telem, sizeof(telem), "WS-9800 | 4-CORE SMP | STATUS: OPTIMAL");
     drw_tc_string(dev, 14, dev->height - 20, telem, SONY_COL_TEXT_DIM, SONY_COL_HEADER);
 
-    /* Footer Action Buttons */
+    /* Footer Action Buttons (Dark Button Architecture) */
+    UI_BTN_PAL pal = ui_btn_pal_dark();
     H btn_w = 70;
-    H btn_h = 20;
-    H btn_y = dev->height - 24;
+    H btn_h = 22;
+    H btn_y = dev->height - 25;
 
     /* Close / OK Button */
     RECT btn_close = { dev->width - btn_w - 10, btn_y, dev->width - 10, btn_y + btn_h };
-    draw_beveled_box(dev, &btn_close, SONY_COL_BTN_BG, SONY_COL_BORDER_HI, SONY_COL_BORDER_LO);
-    drw_tc_string(dev, btn_close.left + 26, btn_y + 3, "OK", SONY_COL_TEXT_WHITE, SONY_COL_BTN_BG);
+    ui_button_draw(dev, &btn_close, "OK", about_btn_flags(1, UI_BTN_DEFAULT), &pal);
 
     /* Animation Pause/Play Button */
     RECT btn_anim = { btn_close.left - 78, btn_y, btn_close.left - 8, btn_y + btn_h };
-    draw_beveled_box(dev, &btn_anim, SONY_COL_BTN_BG, SONY_COL_BORDER_HI, SONY_COL_BORDER_LO);
-    drw_tc_string(dev, btn_anim.left + 16, btn_y + 3,
-                  g_about_state.animation_enabled ? "Pause" : "Play",
-                  SONY_COL_CYAN, SONY_COL_BTN_BG);
+    ui_button_draw(dev, &btn_anim, g_about_state.animation_enabled ? "Pause" : "Play",
+                   about_btn_flags(2, g_about_state.animation_enabled ? UI_BTN_CHECKED : UI_BTN_NORMAL), &pal);
 
     /* Tab Cycle Button */
     RECT btn_next_tab = { btn_anim.left - 82, btn_y, btn_anim.left - 8, btn_y + btn_h };
-    draw_beveled_box(dev, &btn_next_tab, SONY_COL_BTN_BG, SONY_COL_BORDER_HI, SONY_COL_BORDER_LO);
-    drw_tc_string(dev, btn_next_tab.left + 10, btn_y + 3, "Next Tab", SONY_COL_GOLD, SONY_COL_BTN_BG);
+    ui_button_draw(dev, &btn_next_tab, "Next Tab", about_btn_flags(3, UI_BTN_NORMAL), &pal);
 }
 
 static void handle_about_event(WND *wnd, const EVT *evt) {
     if (!wnd || !evt) return;
 
+    H rel_x = evt->pos.x - wnd->client.left;
+    H rel_y = evt->pos.y - wnd->client.top;
+    H client_w = wnd->client.right - wnd->client.left;
+    H client_h = wnd->client.bottom - wnd->client.top;
+
+    if (evt->type == EV_MOUSE_MOVE) {
+        int hov = about_btn_hit(client_w, client_h, rel_x, rel_y);
+        if (hov != s_about_hover_btn) {
+            s_about_hover_btn = hov;
+            inval_wnd(wnd);
+        }
+        return;
+    }
+
+    if (evt->type == EV_BUT_UP) {
+        int captured = s_about_press_btn;
+        s_about_press_btn = 0;
+        if (captured) {
+            int hit = about_btn_hit(client_w, client_h, rel_x, rel_y);
+            if (hit == captured) {
+                if (captured == 1) { g_about_state.wnd = NULL; cls_wnd(wnd); return; }
+                if (captured == 2) { g_about_state.animation_enabled = !g_about_state.animation_enabled; }
+                if (captured == 3) { g_about_state.current_tab = (g_about_state.current_tab + 1) % ABOUT_TAB_MAX; }
+                if (captured == 4) { g_about_state.people_page = 0; }
+                if (captured == 5) { g_about_state.people_page = 1; }
+            }
+            inval_wnd(wnd);
+        }
+        return;
+    }
+
     if (evt->type == EV_BUT_DOWN) {
-        H rel_x = evt->pos.x - wnd->client.left;
-        H rel_y = evt->pos.y - wnd->client.top;
-        H client_w = wnd->client.right - wnd->client.left;
-        H client_h = wnd->client.bottom - wnd->client.top;
+        int hit = about_btn_hit(client_w, client_h, rel_x, rel_y);
+        if (hit) {
+            s_about_press_btn = hit;
+            s_about_hover_btn = hit;
+            inval_wnd(wnd);
+            return;
+        }
 
         /* 1. Click on Nyan Cat Viewport -> Toggle Pause/Play */
         H nyan_box_x = client_w - (NYAN_FRAME_W + 6) - 10;

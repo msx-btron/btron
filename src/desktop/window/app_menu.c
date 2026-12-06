@@ -5,6 +5,7 @@
 
 #include <btron/app_menu.h>
 #include <btron/troncode.h>
+#include <btron/ui_button.h>
 
 #include <btron/libc_shim.h>
 
@@ -1085,22 +1086,23 @@ static void draw_about_app_icon(GDEV *dev, const char *app_name, int dst_x, int 
     }
 }
 
+static WND *s_about_hover_wnd = NULL;
+static WND *s_about_press_wnd = NULL;
+
 static void paint_about_dialog(WND *wnd, GDEV *dev) {
     if (!wnd || !dev) return;
     AboutDialogData *data = (AboutDialogData*)(uintptr_t)wnd->user_data;
 
-    /* Window background */
+    /* Window background (window chrome owns outer border) */
     RECT r = { 0, 0, dev->width, dev->height };
     fill_rec(dev, &r, COLOR_LTGRAY);
-    drw_rec(dev, &r);
 
     /* Inner white card */
     RECT card = { 8, 8, dev->width - 8, dev->height - 38 };
     fill_rec(dev, &card, COLOR_WHITE);
+    set_col(dev, COLOR_GRAY, COLOR_WHITE);
     drw_rec(dev, &card);
-    /* Subtle 3D bevel on card */
-    drw_lin(dev, card.left + 1, card.top + 1, card.right - 2, card.top + 1);
-    drw_lin(dev, card.left + 1, card.top + 1, card.left + 1, card.bottom - 2);
+    set_col(dev, COLOR_BLACK, COLOR_WHITE);
 
     if (data) {
         /* 32x32 icon, vertically centred in the card */
@@ -1129,34 +1131,56 @@ static void paint_about_dialog(WND *wnd, GDEV *dev) {
         drw_tc_string(dev, text_x, hsep_y + 80, "Libraries: B-RT B-Media B-Audio B-Sound B-MSX", COLOR_DKGRAY, 0x00000000);
     }
 
-    /* 3D OK Button */
+    /* 3D OK Button (Light Button Architecture with Hover & Press) */
     H btn_w = 80, btn_h = 24;
     H btn_x = (dev->width - btn_w) / 2;
     H btn_y = dev->height - 32;
-    RECT ok_btn = { btn_x, btn_y, btn_x + btn_w, btn_y + btn_h };
-    fill_rec(dev, &ok_btn, COLOR_LTGRAY);
-    drw_rec(dev, &ok_btn);
-    drw_lin(dev, ok_btn.left + 1, ok_btn.top + 1, ok_btn.right - 2, ok_btn.top + 1);
-    drw_lin(dev, ok_btn.left + 1, ok_btn.top + 1, ok_btn.left + 1, ok_btn.bottom - 2);
-    drw_tc_string(dev, btn_x + (btn_w - 16) / 2, btn_y + 4, "OK", COLOR_BLACK, 0x00000000);
+    RECT ok_btn = { btn_x, btn_y, (H)(btn_x + btn_w), (H)(btn_y + btn_h) };
+    UI_BTN_PAL pal = ui_btn_pal_normal();
+    unsigned flags = UI_BTN_DEFAULT;
+    if (s_about_hover_wnd == wnd) flags |= UI_BTN_HOVER;
+    if (s_about_press_wnd == wnd && s_about_hover_wnd == wnd) flags |= UI_BTN_PRESSED;
+    ui_button_draw(dev, &ok_btn, "OK", flags, &pal);
 }
 
 static void handle_about_dialog_event(WND *wnd, const EVT *evt) {
     if (!wnd || !evt) return;
 
-    if (evt->type == EV_BUT_DOWN) {
-        H rel_x = evt->pos.x - (wnd->bounds.left + 4);
-        H rel_y = evt->pos.y - (wnd->bounds.top + 26);
-        H btn_w = 80, btn_h = 24;
-        H dev_w = wnd->dev ? wnd->dev->width  : (wnd->bounds.right - wnd->bounds.left - 8);
-        H dev_h = wnd->dev ? wnd->dev->height : (wnd->bounds.bottom - wnd->bounds.top - 30);
-        H btn_x = (dev_w - btn_w) / 2;
-        H btn_y = dev_h - 32;
-        if (rel_x >= btn_x && rel_x <= btn_x + btn_w && rel_y >= btn_y && rel_y <= btn_y + btn_h) {
-            cls_wnd(wnd);
+    H rel_x = evt->pos.x - (wnd->bounds.left + 4);
+    H rel_y = evt->pos.y - (wnd->bounds.top + 26);
+    H btn_w = 80, btn_h = 24;
+    H dev_w = wnd->dev ? wnd->dev->width  : (wnd->bounds.right - wnd->bounds.left - 8);
+    H dev_h = wnd->dev ? wnd->dev->height : (wnd->bounds.bottom - wnd->bounds.top - 30);
+    H btn_x = (dev_w - btn_w) / 2;
+    H btn_y = dev_h - 32;
+    BOOL in_ok = (rel_x >= btn_x && rel_x < btn_x + btn_w && rel_y >= btn_y && rel_y < btn_y + btn_h);
+
+    if (evt->type == EV_MOUSE_MOVE) {
+        WND *hov = in_ok ? wnd : NULL;
+        if (hov != s_about_hover_wnd) {
+            s_about_hover_wnd = hov;
+            inval_wnd(wnd);
+        }
+    } else if (evt->type == EV_BUT_DOWN) {
+        if (in_ok) {
+            s_about_press_wnd = wnd;
+            s_about_hover_wnd = wnd;
+            inval_wnd(wnd);
+        }
+    } else if (evt->type == EV_BUT_UP) {
+        if (s_about_press_wnd == wnd) {
+            s_about_press_wnd = NULL;
+            if (in_ok) {
+                s_about_hover_wnd = NULL;
+                cls_wnd(wnd);
+            } else {
+                inval_wnd(wnd);
+            }
         }
     } else if (evt->type == EV_KEY_DOWN) {
         if (evt->key == BTRON_KEY_ESCAPE || evt->key == 0x0D || evt->key == ' ' || evt->key == 27) {
+            s_about_hover_wnd = NULL;
+            s_about_press_wnd = NULL;
             cls_wnd(wnd);
         }
     }

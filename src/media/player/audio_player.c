@@ -15,6 +15,7 @@
 #include <btron/dp.h>
 #include <btron/app_menu.h>
 #include <btron/troncode.h>
+#include <btron/ui_button.h>
 #include <btron/bsf.h>
 #include <btron/t_editor.h>
 #include <media/orchestra.h>
@@ -756,16 +757,16 @@ static void draw_vu_scale(GDEV *dev, const RECT *r, H y) {
     }
 }
 
-static void draw_pro_btn(GDEV *dev, const RECT *r, const char *lbl, bool active, COLOR accent) {
-    COLOR bg = active ? PRO_COL_BTN_ACT : PRO_COL_BTN;
-    COLOR fg = active ? accent : PRO_COL_PAPER;
-    fill_rec(dev, r, bg);
-    set_col(dev, active ? accent : PRO_COL_BORDER, bg);
-    drw_rec(dev, r);
-    int tw = tc_calc_string_width(lbl, (int)strlen(lbl));
-    H tx = (H)(r->left + ((r->right - r->left - tw) / 2));
-    if (tx < r->left + 3) tx = (H)(r->left + 3);
-    drw_tc_string(dev, tx, (H)(r->top + 5), lbl, fg, bg);
+static int s_pro_hover_btn = -1;
+static int s_pro_press_btn = -1;
+
+static void draw_pro_btn(GDEV *dev, const RECT *r, const char *lbl, bool active, COLOR accent, int idx) {
+    UI_BTN_PAL pal = ui_btn_pal_dark();
+    if (active) pal.text = accent;
+    unsigned flags = active ? UI_BTN_CHECKED : UI_BTN_NORMAL;
+    if (s_pro_hover_btn == idx) flags |= UI_BTN_HOVER;
+    if (s_pro_press_btn == idx && s_pro_hover_btn == idx) flags |= UI_BTN_PRESSED;
+    ui_button_draw(dev, r, lbl, flags, &pal);
 }
 
 static void audio_deck_paint(WND *wnd, GDEV *dev) {
@@ -852,14 +853,14 @@ static void audio_deck_paint(WND *wnd, GDEV *dev) {
     fill_rec(dev, &ly.trans_box, PRO_COL_PANEL);
     set_col(dev, PRO_COL_BORDER, PRO_COL_PANEL);
     drw_rec(dev, &ly.trans_box);
-    draw_pro_btn(dev, &ly.btn[0], "|< PREV", false, PRO_COL_CYAN);
-    draw_pro_btn(dev, &ly.btn[1], "<< PART", false, PRO_COL_CYAN);
-    draw_pro_btn(dev, &ly.btn[2], is_play ? "PAUSE" : "PLAY >", is_play, PRO_COL_GREEN);
-    draw_pro_btn(dev, &ly.btn[3], "STOP", g_deck.state == DECK_STOP, PRO_COL_PAPER);
-    draw_pro_btn(dev, &ly.btn[4], "PART >>", false, PRO_COL_CYAN);
-    draw_pro_btn(dev, &ly.btn[5], "NEXT >|", false, PRO_COL_CYAN);
-    draw_pro_btn(dev, &ly.btn[6], "AUTO", is_auto, PRO_COL_AMBER);
-    draw_pro_btn(dev, &ly.btn[7], "MUTE", is_mute, PRO_COL_RED);
+    draw_pro_btn(dev, &ly.btn[0], "|< PREV", false, PRO_COL_CYAN, 0);
+    draw_pro_btn(dev, &ly.btn[1], "<< PART", false, PRO_COL_CYAN, 1);
+    draw_pro_btn(dev, &ly.btn[2], is_play ? "PAUSE" : "PLAY >", is_play, PRO_COL_GREEN, 2);
+    draw_pro_btn(dev, &ly.btn[3], "STOP", g_deck.state == DECK_STOP, PRO_COL_PAPER, 3);
+    draw_pro_btn(dev, &ly.btn[4], "PART >>", false, PRO_COL_CYAN, 4);
+    draw_pro_btn(dev, &ly.btn[5], "NEXT >|", false, PRO_COL_CYAN, 5);
+    draw_pro_btn(dev, &ly.btn[6], "AUTO", is_auto, PRO_COL_AMBER, 6);
+    draw_pro_btn(dev, &ly.btn[7], "MUTE", is_mute, PRO_COL_RED, 7);
 
     /* 3. Hierarchical DJ/VJ TOC Panel */
     const RECT *box = &ly.toc_box;
@@ -1055,6 +1056,20 @@ static void audio_deck_event_handler(WND *wnd, const EVT *evt) {
 
     if (evt->type == EV_BUT_UP) {
         if (s_toc_sb_drag) { s_toc_sb_drag = false; inval_wnd(wnd); }
+        if (s_pro_press_btn >= 0) {
+            int captured = s_pro_press_btn;
+            s_pro_press_btn = -1;
+            ProLayout ly;
+            calc_pro_layout(&ly, cw, ch);
+            static const int k_tcmds[8] = {
+                C_PREV_TRACK, C_PREV_PART, C_PLAY_TOGGLE, C_STOP,
+                C_NEXT_PART, C_NEXT_TRACK, C_AUTO_ADV, C_MUTE
+            };
+            inval_wnd(wnd);
+            if (captured < 8 && hit_rect(rel_x, rel_y, &ly.btn[captured])) {
+                cassette_cmd(k_tcmds[captured]);
+            }
+        }
         return;
     }
 
@@ -1081,6 +1096,18 @@ static void audio_deck_event_handler(WND *wnd, const EVT *evt) {
         }
         if (s_menu_ok && app_menu_handle_mouse_move(&s_menu, rel_x, rel_y)) {
             inval_wnd(wnd);
+        }
+        {
+            ProLayout ly;
+            calc_pro_layout(&ly, cw, ch);
+            int hov = -1;
+            for (int i = 0; i < 8; i++) {
+                if (ui_btn_hover_flag(&ly.btn[i], rel_x, rel_y)) { hov = i; break; }
+            }
+            if (hov != s_pro_hover_btn) {
+                s_pro_hover_btn = hov;
+                inval_wnd(wnd);
+            }
         }
         return;
     }
@@ -1185,14 +1212,12 @@ static void audio_deck_event_handler(WND *wnd, const EVT *evt) {
     ProLayout ly;
     calc_pro_layout(&ly, cw, ch);
 
-    /* Transport Buttons */
-    static const int k_tcmds[8] = {
-        C_PREV_TRACK, C_PREV_PART, C_PLAY_TOGGLE, C_STOP,
-        C_NEXT_PART, C_NEXT_TRACK, C_AUTO_ADV, C_MUTE
-    };
+    /* Transport Buttons: capture on press, fire on release (EV_BUT_UP) */
     for (int i = 0; i < 8; i++) {
         if (hit_rect(rel_x, rel_y, &ly.btn[i])) {
-            cassette_cmd(k_tcmds[i]);
+            s_pro_press_btn = i;
+            s_pro_hover_btn = i;
+            inval_wnd(wnd);
             return;
         }
     }

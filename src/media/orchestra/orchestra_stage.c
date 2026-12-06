@@ -1,5 +1,6 @@
 #include "orchestra_desk.h"
 #include <media/orch_chk.h>
+#include <btron/ui_button.h>
 
 enum {
     B_PLAY, B_STOP, B_REC, B_PANIC, B_TEMPO, B_NUM, B_DEN, B_CLICK, B_FAM,
@@ -319,15 +320,17 @@ static void paint_one(GDEV *dev, const OrchView *v, const int *g, int id)
     hot = is_hot(v, id);
     /* Semantic transport colors: PLAY=green, REC=red, STOP=muted when idle */
     if (id == B_PLAY && hot) {
-        orch_fill(dev, x, y, w, h, ORCH_COL_BORDER_LO);
-        orch_fill(dev, x, y, w, h > 1 ? h - 1 : h, ORCH_COL_GREEN);
-        orch_text(dev, x + 4, y + 4, lbl, ORCH_COL_INSET_BG);
+        RECT r = { (H)x, (H)y, (H)(x + w), (H)(y + h) };
+        UI_BTN_PAL pal = ui_btn_pal_dark();
+        pal.text = ORCH_COL_GREEN;
+        ui_button_draw(dev, &r, lbl, UI_BTN_CHECKED, &pal);
         return;
     }
     if (id == B_REC && hot) {
-        orch_fill(dev, x, y, w, h, ORCH_COL_BORDER_LO);
-        orch_fill(dev, x, y, w, h > 1 ? h - 1 : h, ORCH_COL_RED);
-        orch_text(dev, x + 4, y + 4, lbl, ORCH_COL_WHITE);
+        RECT r = { (H)x, (H)y, (H)(x + w), (H)(y + h) };
+        UI_BTN_PAL pal = ui_btn_pal_dark();
+        pal.text = ORCH_COL_RED;
+        ui_button_draw(dev, &r, lbl, UI_BTN_CHECKED, &pal);
         return;
     }
     if (id == B_STOP) {

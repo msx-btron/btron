@@ -5,6 +5,7 @@
 #include <btron/app_menu.h>
 #include <btron/event.h>
 #include <btron/troncode.h>
+#include <btron/ui_button.h>
 #include <stdint.h>
 
 __attribute__((weak)) void audio_nexus_ensure_started(void) {}
@@ -82,16 +83,15 @@ void orch_text(GDEV *dev, int x, int y, const char *s, COLOR col)
 
 void orch_btn(GDEV *dev, int x, int y, int w, int h, const char *label, int hot)
 {
-    COLOR face;
-    COLOR ink;
+    RECT r;
+    UI_BTN_PAL pal;
     orch_check(dev != 0, __LINE__);
     orch_check(w < 8000 && h < 8000, __LINE__);
     if (!dev || w < 8 || h < 8) return;
-    face = hot ? ORCH_COL_AMBER : ORCH_COL_BTN_FACE;
-    ink = hot ? ORCH_COL_INSET_BG : ORCH_COL_WHITE;
-    orch_fill(dev, x, y, w, h, ORCH_COL_BORDER_LO);
-    orch_fill(dev, x, y, w, h > 1 ? h - 1 : h, face);
-    if (label && label[0]) orch_text(dev, x + 4, y + 4, label, ink);
+    r.left = (H)x; r.top = (H)y; r.right = (H)(x + w); r.bottom = (H)(y + h);
+    pal = ui_btn_pal_dark();
+    if (hot) pal.text = ORCH_COL_AMBER;
+    ui_button_draw(dev, &r, label, hot ? UI_BTN_CHECKED : UI_BTN_NORMAL, &pal);
 }
 
 void orch_meter(GDEV *dev, int x, int y, int w, int h, int pct)

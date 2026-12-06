@@ -13,6 +13,7 @@
 #include <btron/event.h>
 #include <btron/settings_icon.h>
 #include <btron/troncode.h>
+#include <btron/ui_button.h>
 #include <string.h>
 #include <stdio.h>
 
@@ -114,20 +115,34 @@ static inline void settings_draw_ui_radio(GDEV *dev, H x, H y, const char *label
     }
 }
 
-/* 3D Push Button */
+/* Per-translation-unit pointer hover / press-capture state for Settings buttons */
+typedef struct {
+    int  mouse_x;
+    int  mouse_y;
+    BOOL mouse_valid;
+    int  hover_action;               /* 0=none, 1=Default, 2=Apply, 3=Close */
+    int  press_action;               /* captured on EV_BUT_DOWN, fires on EV_BUT_UP */
+    const SETTINGS_CONTROL *hover_ctl;
+    const SETTINGS_CONTROL *press_ctl;
+} SETTINGS_BTN_UI;
+
+static SETTINGS_BTN_UI s_settings_btn_ui;
+
+static inline int settings_action_hit(H client_w, H client_h, H x, H y) {
+    H btn_y = client_h - 35;
+    if (y < btn_y || y >= btn_y + 24) return 0;
+    if (x >= client_w - 240 && x < client_w - 170) return 1;
+    if (x >= client_w - 160 && x < client_w - 90)  return 2;
+    if (x >= client_w - 80  && x < client_w - 10)  return 3;
+    return 0;
+}
+
+/* 3D Push Button (Global Light Button Architecture for Settings windows) */
 static inline void settings_draw_ui_button(GDEV *dev, H x, H y, H w, H h, const char *label, BOOL pressed) {
     if (!dev || !label) return;
-    RECT btn = { x, y, x + w, y + h };
-    fill_rec(dev, &btn, pressed ? COLOR_DKGRAY : COLOR_LTGRAY);
-    drw_rec(dev, &btn);
-
-    if (!pressed) {
-        drw_lin(dev, x + 1, y + 1, x + w - 2, y + 1);
-        drw_lin(dev, x + 1, y + 1, x + 1, y + h - 2);
-    }
-
-    H tx = x + (w - (H)strlen(label) * 8) / 2;
-    drw_tc_string(dev, tx > x ? tx : x + 4, y + 4, label, COLOR_BLACK, pressed ? COLOR_DKGRAY : COLOR_LTGRAY);
+    RECT btn = { x, y, (H)(x + w), (H)(y + h) };
+    UI_BTN_PAL pal = ui_btn_pal_normal();
+    ui_button_draw(dev, &btn, label, pressed ? UI_BTN_PRESSED : UI_BTN_NORMAL, &pal);
 }
 
 /* Common Header Bar (Always with 32x32 GIF Icon) */
@@ -157,13 +172,32 @@ static inline void settings_draw_section(GDEV *dev, const RECT *r, const char *t
     }
 }
 
-/* Common Action Buttons: Default, Apply, Close */
+/* Common Action Buttons: Default, Apply, Close (Light Button Architecture with Hover & Press) */
 static inline void settings_draw_action_buttons(GDEV *dev, BOOL is_dirty) {
     if (!dev) return;
     H btn_y = dev->height - 35;
-    settings_draw_ui_button(dev, dev->width - 240, btn_y, 70, 24, "Default", FALSE);
-    settings_draw_ui_button(dev, dev->width - 160, btn_y, 70, 24, "Apply", is_dirty);
-    settings_draw_ui_button(dev, dev->width - 80, btn_y, 70, 24, "Close", FALSE);
+    UI_BTN_PAL pal = ui_btn_pal_normal();
+    RECT r_def = { (H)(dev->width - 240), btn_y, (H)(dev->width - 170), (H)(btn_y + 24) };
+    RECT r_app = { (H)(dev->width - 160), btn_y, (H)(dev->width - 90),  (H)(btn_y + 24) };
+    RECT r_cls = { (H)(dev->width - 80),  btn_y, (H)(dev->width - 10),  (H)(btn_y + 24) };
+
+    unsigned f_def = UI_BTN_NORMAL;
+    if (s_settings_btn_ui.hover_action == 1) f_def |= UI_BTN_HOVER;
+    if (s_settings_btn_ui.press_action == 1 && s_settings_btn_ui.hover_action == 1) f_def |= UI_BTN_PRESSED;
+
+    unsigned f_app = is_dirty ? UI_BTN_DEFAULT : UI_BTN_DISABLED;
+    if (is_dirty) {
+        if (s_settings_btn_ui.hover_action == 2) f_app |= UI_BTN_HOVER;
+        if (s_settings_btn_ui.press_action == 2 && s_settings_btn_ui.hover_action == 2) f_app |= UI_BTN_PRESSED;
+    }
+
+    unsigned f_cls = UI_BTN_NORMAL;
+    if (s_settings_btn_ui.hover_action == 3) f_cls |= UI_BTN_HOVER;
+    if (s_settings_btn_ui.press_action == 3 && s_settings_btn_ui.hover_action == 3) f_cls |= UI_BTN_PRESSED;
+
+    ui_button_draw(dev, &r_def, "Default", f_def, &pal);
+    ui_button_draw(dev, &r_app, "Apply",   f_app, &pal);
+    ui_button_draw(dev, &r_cls, "Close",   f_cls, &pal);
 }
 
 /* ── Declarative Control Drawing ───────────────────────────────── */
@@ -182,9 +216,11 @@ static inline void settings_draw_control(GDEV *dev, const SETTINGS_CONTROL *ctl)
     } else if (ctl->type == SETTINGS_CTL_RADIO) {
         settings_draw_ui_radio(dev, ctl->rect.left, ctl->rect.top, ctl->label, checked, FALSE);
     } else if (ctl->type == SETTINGS_CTL_BUTTON) {
-        H w = ctl->rect.right - ctl->rect.left;
-        H h = ctl->rect.bottom - ctl->rect.top;
-        settings_draw_ui_button(dev, ctl->rect.left, ctl->rect.top, w, h, ctl->label, FALSE);
+        UI_BTN_PAL pal = ui_btn_pal_normal();
+        unsigned flags = UI_BTN_NORMAL;
+        if (s_settings_btn_ui.hover_ctl == ctl) flags |= UI_BTN_HOVER;
+        if (s_settings_btn_ui.press_ctl == ctl && s_settings_btn_ui.hover_ctl == ctl) flags |= UI_BTN_PRESSED;
+        ui_button_draw(dev, &ctl->rect, ctl->label, flags, &pal);
     }
 }
 
@@ -198,17 +234,58 @@ static inline void settings_draw_controls(GDEV *dev, const SETTINGS_CONTROL *ctl
 /* ── Declarative Event Dispatching ─────────────────────────────── */
 static inline BOOL settings_dispatch_control_event(WND *wnd, SETTINGS_CONTROL *ctls, int count, const EVT *evt) {
     if (!wnd || !ctls || !evt) return FALSE;
-    if (evt->type != EV_BUT_DOWN) return FALSE;
 
     H rel_x = evt->pos.x - wnd->client.left;
     H rel_y = evt->pos.y - wnd->client.top;
+
+    if (evt->type == EV_MOUSE_MOVE) {
+        const SETTINGS_CONTROL *hov = NULL;
+        for (int i = 0; i < count; i++) {
+            if (ctls[i].type == SETTINGS_CTL_BUTTON &&
+                rel_x >= ctls[i].rect.left && rel_x < ctls[i].rect.right &&
+                rel_y >= ctls[i].rect.top  && rel_y < ctls[i].rect.bottom) {
+                hov = &ctls[i];
+                break;
+            }
+        }
+        if (hov != s_settings_btn_ui.hover_ctl) {
+            s_settings_btn_ui.hover_ctl = hov;
+            inval_wnd(wnd);
+        }
+        return FALSE;
+    }
+
+    if (evt->type == EV_BUT_UP) {
+        const SETTINGS_CONTROL *captured = s_settings_btn_ui.press_ctl;
+        if (!captured) return FALSE;
+        for (int i = 0; i < count; i++) {
+            if (&ctls[i] == captured) {
+                s_settings_btn_ui.press_ctl = NULL;
+                if (rel_x >= ctls[i].rect.left && rel_x < ctls[i].rect.right &&
+                    rel_y >= ctls[i].rect.top  && rel_y < ctls[i].rect.bottom) {
+                    if (ctls[i].on_change) ctls[i].on_change(wnd, &ctls[i]);
+                }
+                inval_wnd(wnd);
+                redraw_all_windows();
+                return TRUE;
+            }
+        }
+        return FALSE;
+    }
+
+    if (evt->type != EV_BUT_DOWN) return FALSE;
 
     for (int i = 0; i < count; i++) {
         SETTINGS_CONTROL *c = &ctls[i];
         if (rel_x >= c->rect.left && rel_x <= c->rect.right &&
             rel_y >= c->rect.top  && rel_y <= c->rect.bottom) {
 
-            if (c->type == SETTINGS_CTL_CHECKBOX) {
+            if (c->type == SETTINGS_CTL_BUTTON) {
+                s_settings_btn_ui.press_ctl = c;
+                s_settings_btn_ui.hover_ctl = c;
+                inval_wnd(wnd);
+                return TRUE;
+            } else if (c->type == SETTINGS_CTL_CHECKBOX) {
                 if (c->bound_bool) {
                     *c->bound_bool = !(*c->bound_bool);
                 }
@@ -233,7 +310,7 @@ static inline BOOL settings_dispatch_control_event(WND *wnd, SETTINGS_CONTROL *c
                 }
                 if (c->dirty_flag) *c->dirty_flag = TRUE;
                 if (c->on_change) c->on_change(wnd, c);
-            } else if (c->type == SETTINGS_CTL_BUTTON || c->type == SETTINGS_CTL_CUSTOM) {
+            } else if (c->type == SETTINGS_CTL_CUSTOM) {
                 if (c->on_change) c->on_change(wnd, c);
             }
 
@@ -245,39 +322,63 @@ static inline BOOL settings_dispatch_control_event(WND *wnd, SETTINGS_CONTROL *c
     return FALSE;
 }
 
-/* Standard Action Button Dispatcher (Default, Apply, Close) */
+/* Standard Action Button Dispatcher (Default, Apply, Close — Hover & Press-Capture) */
 static inline BOOL settings_dispatch_action_buttons(WND *wnd, const EVT *evt,
                                                     void (*on_default)(WND *wnd),
                                                     void (*on_apply)(WND *wnd)) {
     if (!wnd || !evt) return FALSE;
-    if (evt->type != EV_BUT_DOWN) return FALSE;
 
     H rel_x = evt->pos.x - wnd->client.left;
     H rel_y = evt->pos.y - wnd->client.top;
     H client_w = wnd->client.right - wnd->client.left;
     H client_h = wnd->client.bottom - wnd->client.top;
-    H btn_y = client_h - 35;
+    int hit = settings_action_hit(client_w, client_h, rel_x, rel_y);
 
-    if (rel_y >= btn_y && rel_y <= btn_y + 24) {
-        if (rel_x >= client_w - 240 && rel_x <= client_w - 170) {
-            /* Default Button */
-            if (on_default) on_default(wnd);
+    if (evt->type == EV_MOUSE_MOVE) {
+        s_settings_btn_ui.mouse_x = rel_x;
+        s_settings_btn_ui.mouse_y = rel_y;
+        s_settings_btn_ui.mouse_valid = TRUE;
+        if (hit != s_settings_btn_ui.hover_action) {
+            s_settings_btn_ui.hover_action = hit;
             inval_wnd(wnd);
-            redraw_all_windows();
-            return TRUE;
         }
-        if (rel_x >= client_w - 160 && rel_x <= client_w - 90) {
-            /* Apply Button */
-            if (on_apply) on_apply(wnd);
+        return FALSE;
+    }
+
+    if (evt->type == EV_BUT_DOWN) {
+        if (hit) {
+            s_settings_btn_ui.press_action = hit;
+            s_settings_btn_ui.hover_action = hit;
             inval_wnd(wnd);
-            redraw_all_windows();
             return TRUE;
         }
-        if (rel_x >= client_w - 80 && rel_x <= client_w - 10) {
-            /* Close Button */
-            cls_wnd(wnd);
-            return TRUE;
+        return FALSE;
+    }
+
+    if (evt->type == EV_BUT_UP) {
+        int captured = s_settings_btn_ui.press_action;
+        s_settings_btn_ui.press_action = 0;
+        if (!captured) return FALSE;
+        if (hit == captured) {
+            if (captured == 1) {
+                if (on_default) on_default(wnd);
+                inval_wnd(wnd);
+                redraw_all_windows();
+                return TRUE;
+            }
+            if (captured == 2) {
+                if (on_apply) on_apply(wnd);
+                inval_wnd(wnd);
+                redraw_all_windows();
+                return TRUE;
+            }
+            if (captured == 3) {
+                cls_wnd(wnd);
+                return TRUE;
+            }
         }
+        inval_wnd(wnd);
+        return TRUE;
     }
     return FALSE;
 }
@@ -473,10 +574,9 @@ static inline void settings_draw_dialog(GDEV *dev, const char *icon_name,
                                         BOOL is_dirty) {
     if (!dev) return;
 
-    /* Background fill & frame */
+    /* Background fill (window chrome owns outer border) */
     RECT r = { 0, 0, dev->width, dev->height };
     fill_rec(dev, &r, COLOR_WHITE);
-    drw_rec(dev, &r);
 
     /* Header Bar */
     settings_draw_header(dev, icon_name, title, title_ja, subtitle);
@@ -507,10 +607,9 @@ static inline void settings_draw_dialog_columns(GDEV *dev, const char *icon_name
                                                 BOOL is_dirty) {
     if (!dev) return;
 
-    /* Background fill & frame */
+    /* Background fill (window chrome owns outer border) */
     RECT r = { 0, 0, dev->width, dev->height };
     fill_rec(dev, &r, COLOR_WHITE);
-    drw_rec(dev, &r);
 
     /* Header Bar */
     settings_draw_header(dev, icon_name, title, title_ja, subtitle);
@@ -542,7 +641,7 @@ static inline BOOL settings_dispatch_dialog_event(WND *wnd,
                                                   void (*on_default)(WND *wnd),
                                                   void (*on_apply)(WND *wnd)) {
     if (!wnd || !evt) return FALSE;
-    if (evt->type != EV_BUT_DOWN) return FALSE;
+    if (evt->type != EV_BUT_DOWN && evt->type != EV_BUT_UP && evt->type != EV_MOUSE_MOVE) return FALSE;
 
     H client_w = wnd->client.right - wnd->client.left;
     H client_h = wnd->client.bottom - wnd->client.top;
@@ -566,7 +665,7 @@ static inline BOOL settings_dispatch_dialog_columns_event(WND *wnd,
                                                           void (*on_default)(WND *wnd),
                                                           void (*on_apply)(WND *wnd)) {
     if (!wnd || !evt) return FALSE;
-    if (evt->type != EV_BUT_DOWN) return FALSE;
+    if (evt->type != EV_BUT_DOWN && evt->type != EV_BUT_UP && evt->type != EV_MOUSE_MOVE) return FALSE;
 
     H client_w = wnd->client.right - wnd->client.left;
     H client_h = wnd->client.bottom - wnd->client.top;

@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Button Control – ボタンコントロール | B-System SDK Specification</title>
-  <meta name="description" content="B-System Global Button Control (ui_button.h): Haiku-inspired pixel geometry, composable state flags, dual Normal/Dark palettes, and press-capture messaging model.">
+  <meta name="description" content="B-System Global Button Control (ui_button.h): Haiku-inspired pixel geometry, composable state flags, dual Light/Dark modes, and press-capture messaging model.">
   <link rel="stylesheet" href="../../index.css">
   <link rel="stylesheet" href="../../settings/settings.css">
   <link rel="stylesheet" href="../apps.css">
@@ -19,8 +19,8 @@
     }
     .btn-matrix td { vertical-align: middle; text-align: center; }
     .btn-matrix td.state-cell { text-align: left; }
-    .btn-matrix .cell-normal { background: #d8d8d8; padding: 0.45rem; }
-    .btn-matrix .cell-dark   { background: #3c3c3c; padding: 0.45rem; }
+    .btn-matrix .cell-light  { background: #d8d8d8; padding: 0.45rem; }
+    .btn-matrix .cell-dark   { background: #1e222a; padding: 0.45rem; }
     .code-block {
       background: #1a1625;
       color: #f4eefc;
@@ -98,7 +98,7 @@
     <a href="../SDK.html" class="back-link">← SDK &amp; Controls Index</a>
 
     <div class="tagline-card">
-      <strong>Global Button Architecture (<code>ui_button.h</code>)</strong> — A single header-only, integer-only C99 control that unifies every push button, toggle button, and menu-attached button across B-System. One composable flag word (<code>UI_BTN_*</code>) drives a deterministic visual resolver (<code>ui_btn_resolve</code>) over two standard OS palettes: <strong>Normal</strong> (gray desktop windows) and <strong>Dark</strong> (audio &amp; utility windows).<br>
+      <strong>Global Button Architecture (<code>ui_button.h</code>)</strong> — A single header-only, integer-only C99 control that unifies every push button, toggle button, and menu-attached button across B-System. One composable flag word (<code>UI_BTN_*</code>) drives a deterministic visual resolver (<code>ui_btn_resolve</code>) over two standard OS modes: <strong>Light</strong> (gray desktop &amp; Settings windows) and <strong>Dark</strong> (near-black Sony / pro-audio windows).<br>
       <span style="display:block; margin-top:0.45rem; font-size:0.88rem; color:#6b4f7e;">
         Every preview image on this page is rendered automatically from the real <code>ui_button_draw()</code> framebuffer code via <code>make button-gallery</code> — zero mockups, zero drift.
       </span>
@@ -106,7 +106,7 @@
 
     <!-- 1. Automated Pixel Gallery -->
     <div class="section">
-      <h2>1. Automated State Gallery (Normal &amp; Dark Palettes)</h2>
+      <h2>1. Automated State Gallery (Light &amp; Dark Modes)</h2>
       <p>
         Generated directly by <code>tools/gallery/button_gallery.c</code> linking the production <code>ui_button.h</code>, <code>dp_core.c</code>, and <code>troncode.c</code>. Images are displayed at 1:1 native pixels (<code>136×48</code> canvas, <code>120×32</code> button).
       </p>
@@ -116,39 +116,39 @@
         <thead>
           <tr>
             <th>State / Flag</th>
-            <th>Normal Palette (<code>0xFFD8D8D8</code>)</th>
-            <th>Dark Palette (<code>0xFF3C3C3C</code>)</th>
+            <th>Light Mode (<code>0xFFD8D8D8</code>)</th>
+            <th>Dark Mode (<code>0xFF1E222A</code>)</th>
             <th>Visual Behaviour</th>
           </tr>
         </thead>
         <tbody>
           <tr>
             <td class="state-cell"><b>Normal</b><br><code>UI_BTN_NORMAL</code></td>
-            <td class="cell-normal"><img src="img/btn_normal_normal.png" width="136" height="48" alt="Normal button (normal palette)"></td>
+            <td class="cell-light"><img src="img/btn_normal_normal.png" width="136" height="48" alt="Normal button (normal palette)"></td>
             <td class="cell-dark"><img src="img/btn_dark_normal.png" width="136" height="48" alt="Normal button (dark palette)"></td>
             <td class="state-cell">Raised 1px outer border, 1px inner 3D bevel, subtle vertical gradient fill, blended 1px corners.</td>
           </tr>
           <tr>
             <td class="state-cell"><b>Hover</b><br><code>UI_BTN_HOVER</code></td>
-            <td class="cell-normal"><img src="img/btn_normal_hover.png" width="136" height="48" alt="Hover button (normal palette)"></td>
+            <td class="cell-light"><img src="img/btn_normal_hover.png" width="136" height="48" alt="Hover button (normal palette)"></td>
             <td class="cell-dark"><img src="img/btn_dark_hover.png" width="136" height="48" alt="Hover button (dark palette)"></td>
             <td class="state-cell">One clear hot-tracking state: fill gradient shifts one tint step brighter. Stacks cleanly with Focus and Default.</td>
           </tr>
           <tr>
             <td class="state-cell"><b>Pressed</b><br><code>UI_BTN_PRESSED</code></td>
-            <td class="cell-normal"><img src="img/btn_normal_pressed.png" width="136" height="48" alt="Pressed button (normal palette)"></td>
+            <td class="cell-light"><img src="img/btn_normal_pressed.png" width="136" height="48" alt="Pressed button (normal palette)"></td>
             <td class="cell-dark"><img src="img/btn_dark_pressed.png" width="136" height="48" alt="Pressed button (dark palette)"></td>
             <td class="state-cell">Sunken bevel (dark top-left shadow, light bottom-right), flat darker fill, label nudged <code>+1px, +1px</code>.</td>
           </tr>
           <tr>
             <td class="state-cell"><b>Focused</b><br><code>UI_BTN_FOCUSED</code></td>
-            <td class="cell-normal"><img src="img/btn_normal_focused.png" width="136" height="48" alt="Focused button (normal palette)"></td>
+            <td class="cell-light"><img src="img/btn_normal_focused.png" width="136" height="48" alt="Focused button (normal palette)"></td>
             <td class="cell-dark"><img src="img/btn_dark_focused.png" width="136" height="48" alt="Focused button (dark palette)"></td>
             <td class="state-cell">Strong 2px accent ring drawn <em>outermost</em> around the button so it never collides with the 3D bevel.</td>
           </tr>
           <tr>
             <td class="state-cell"><b>Disabled</b><br><code>UI_BTN_DISABLED</code></td>
-            <td class="cell-normal"><img src="img/btn_normal_disabled.png" width="136" height="48" alt="Disabled button (normal palette)"></td>
+            <td class="cell-light"><img src="img/btn_normal_disabled.png" width="136" height="48" alt="Disabled button (normal palette)"></td>
             <td class="cell-dark"><img src="img/btn_dark_disabled.png" width="136" height="48" alt="Disabled button (dark palette)"></td>
             <td class="state-cell">Truly inert: flat base fill, softened border, dimmed label. Ignores Hover, Pressed, and Focused.</td>
           </tr>
@@ -160,27 +160,27 @@
         <thead>
           <tr>
             <th>State / Flag</th>
-            <th>Normal Palette</th>
-            <th>Dark Palette</th>
+            <th>Light Mode</th>
+            <th>Dark Mode</th>
             <th>Visual Behaviour</th>
           </tr>
         </thead>
         <tbody>
           <tr>
             <td class="state-cell"><b>Checked</b><br><code>UI_BTN_CHECKED</code></td>
-            <td class="cell-normal"><img src="img/btn_normal_checked.png" width="136" height="48" alt="Checked button (normal palette)"></td>
+            <td class="cell-light"><img src="img/btn_normal_checked.png" width="136" height="48" alt="Checked button (normal palette)"></td>
             <td class="cell-dark"><img src="img/btn_dark_checked.png" width="136" height="48" alt="Checked button (dark palette)"></td>
             <td class="state-cell">Latched-on toggle appearance: shares the crisp sunken bevel and flat darker fill of Pressed.</td>
           </tr>
           <tr>
             <td class="state-cell"><b>Indeterminate</b><br><code>UI_BTN_INDETERMINATE</code></td>
-            <td class="cell-normal"><img src="img/btn_normal_indeterminate.png" width="136" height="48" alt="Indeterminate button (normal palette)"></td>
+            <td class="cell-light"><img src="img/btn_normal_indeterminate.png" width="136" height="48" alt="Indeterminate button (normal palette)"></td>
             <td class="cell-dark"><img src="img/btn_dark_indeterminate.png" width="136" height="48" alt="Indeterminate button (dark palette)"></td>
             <td class="state-cell">Mixed / partial group state: raised outer bevel paired with a flat, slightly muted fill.</td>
           </tr>
           <tr>
             <td class="state-cell"><b>DropdownOpen</b><br><code>UI_BTN_DROPDOWN_OPEN</code></td>
-            <td class="cell-normal"><img src="img/btn_normal_dropdown_open.png" width="136" height="48" alt="DropdownOpen button (normal palette)"></td>
+            <td class="cell-light"><img src="img/btn_normal_dropdown_open.png" width="136" height="48" alt="DropdownOpen button (normal palette)"></td>
             <td class="cell-dark"><img src="img/btn_dark_dropdown_open.png" width="136" height="48" alt="DropdownOpen button (dark palette)"></td>
             <td class="state-cell">Attached menu or popup is currently open — clean sunken anchor without awkward Win98 split-push artifacts.</td>
           </tr>
@@ -192,45 +192,45 @@
         <thead>
           <tr>
             <th>Combination</th>
-            <th>Normal Palette</th>
-            <th>Dark Palette</th>
+            <th>Light Mode</th>
+            <th>Dark Mode</th>
             <th>Composition Rule</th>
           </tr>
         </thead>
         <tbody>
           <tr>
             <td class="state-cell"><b>Default</b><br><code>UI_BTN_DEFAULT</code></td>
-            <td class="cell-normal"><img src="img/btn_normal_default.png" width="136" height="48" alt="Default button (normal palette)"></td>
+            <td class="cell-light"><img src="img/btn_normal_default.png" width="136" height="48" alt="Default button (normal palette)"></td>
             <td class="cell-dark"><img src="img/btn_dark_default.png" width="136" height="48" alt="Default button (dark palette)"></td>
             <td class="state-cell">Primary Enter/Return action: adds a crisp 1px outer keyline frame (Mac-inspired) around the button border.</td>
           </tr>
           <tr>
             <td class="state-cell"><b>Hover + Focused</b><br><code>HOVER | FOCUSED</code></td>
-            <td class="cell-normal"><img src="img/btn_normal_hover_focused.png" width="136" height="48" alt="Hover + Focused (normal palette)"></td>
+            <td class="cell-light"><img src="img/btn_normal_hover_focused.png" width="136" height="48" alt="Hover + Focused (normal palette)"></td>
             <td class="cell-dark"><img src="img/btn_dark_hover_focused.png" width="136" height="48" alt="Hover + Focused (dark palette)"></td>
             <td class="state-cell">2px focus ring outside + brighter hover gradient inside. Zero visual conflict.</td>
           </tr>
           <tr>
             <td class="state-cell"><b>Pressed + Focused</b><br><code>PRESSED | FOCUSED</code></td>
-            <td class="cell-normal"><img src="img/btn_normal_pressed_focused.png" width="136" height="48" alt="Pressed + Focused (normal palette)"></td>
+            <td class="cell-light"><img src="img/btn_normal_pressed_focused.png" width="136" height="48" alt="Pressed + Focused (normal palette)"></td>
             <td class="cell-dark"><img src="img/btn_dark_pressed_focused.png" width="136" height="48" alt="Pressed + Focused (dark palette)"></td>
             <td class="state-cell">2px focus ring stays steady outside while the inner bevel sinks and the label shifts 1px.</td>
           </tr>
           <tr>
             <td class="state-cell"><b>Default + Hover</b><br><code>DEFAULT | HOVER</code></td>
-            <td class="cell-normal"><img src="img/btn_normal_default_hover.png" width="136" height="48" alt="Default + Hover (normal palette)"></td>
+            <td class="cell-light"><img src="img/btn_normal_default_hover.png" width="136" height="48" alt="Default + Hover (normal palette)"></td>
             <td class="cell-dark"><img src="img/btn_dark_default_hover.png" width="136" height="48" alt="Default + Hover (dark palette)"></td>
             <td class="state-cell">Default keyline remains crisp while the fill brightens under the cursor.</td>
           </tr>
           <tr>
             <td class="state-cell"><b>Default + Focused</b><br><code>DEFAULT | FOCUSED</code></td>
-            <td class="cell-normal"><img src="img/btn_normal_default_focused.png" width="136" height="48" alt="Default + Focused (normal palette)"></td>
+            <td class="cell-light"><img src="img/btn_normal_default_focused.png" width="136" height="48" alt="Default + Focused (normal palette)"></td>
             <td class="cell-dark"><img src="img/btn_dark_default_focused.png" width="136" height="48" alt="Default + Focused (dark palette)"></td>
             <td class="state-cell">Strict concentric nesting: 2px Focus ring outermost → 1px Default keyline → 1px border → 1px bevel.</td>
           </tr>
           <tr>
             <td class="state-cell"><b>Default + Disabled</b><br><code>DEFAULT | DISABLED</code></td>
-            <td class="cell-normal"><img src="img/btn_normal_default_disabled.png" width="136" height="48" alt="Default + Disabled (normal palette)"></td>
+            <td class="cell-light"><img src="img/btn_normal_default_disabled.png" width="136" height="48" alt="Default + Disabled (normal palette)"></td>
             <td class="cell-dark"><img src="img/btn_dark_default_disabled.png" width="136" height="48" alt="Default + Disabled (dark palette)"></td>
             <td class="state-cell">Retains the Default keyline so the user sees which action <em>will</em> become primary (e.g. Installer's Begin before a target disk is ready), while remaining inert.</td>
           </tr>
@@ -307,7 +307,7 @@
       <table class="market-table">
         <thead>
           <tr>
-            <th>Palette</th>
+            <th>Mode</th>
             <th>Constructor</th>
             <th>Base Face</th>
             <th>Text / Disabled</th>
@@ -317,20 +317,20 @@
         </thead>
         <tbody>
           <tr>
-            <td><b>Normal</b></td>
-            <td><code>ui_btn_pal_normal()</code></td>
+            <td><b>Light</b></td>
+            <td><code>ui_btn_pal_light()</code><br><small>(alias: <code>ui_btn_pal_normal()</code>)</small></td>
             <td><span class="swatch" style="background:#d8d8d8;"></span><code>0xFFD8D8D8</code></td>
             <td><span class="swatch" style="background:#000000;"></span><code>0xFF000000</code> / <span class="swatch" style="background:#8c8c8c;"></span><code>0xFF8C8C8C</code></td>
             <td><span class="swatch" style="background:#3a6ea5;"></span><code>0xFF3A6EA5</code></td>
-            <td>Volumes, Installer, Editor, Cabinet, Browser, Terminal, standard gray windows</td>
+            <td>Volumes, Installer, Settings windows, Editor, Cabinet, Browser, Terminal, App About boxes</td>
           </tr>
           <tr>
             <td><b>Dark</b></td>
             <td><code>ui_btn_pal_dark()</code></td>
-            <td><span class="swatch" style="background:#3c3c3c;"></span><code>0xFF3C3C3C</code></td>
-            <td><span class="swatch" style="background:#e8e8e8;"></span><code>0xFFE8E8E8</code> / <span class="swatch" style="background:#787878;"></span><code>0xFF787878</code></td>
-            <td><span class="swatch" style="background:#6fa8e8;"></span><code>0xFF6FA8E8</code></td>
-            <td>Cassette, Orchestra, About boxes, Preferences, dark studio/media windows</td>
+            <td><span class="swatch" style="background:#1e222a;"></span><code>0xFF1E222A</code></td>
+            <td><span class="swatch" style="background:#e6ecf4;"></span><code>0xFFE6ECF4</code> / <span class="swatch" style="background:#5c6472;"></span><code>0xFF5C6472</code></td>
+            <td><span class="swatch" style="background:#4a90d9;"></span><code>0xFF4A90D9</code></td>
+            <td>Cassette, Orchestra, Preferences Control Panel, B-System About, dark studio/media windows</td>
           </tr>
         </tbody>
       </table>
@@ -352,7 +352,7 @@ Layer 6 (label)    : Centered Text — transparent bg (0x00000000), +1px/+1px nu
       </p>
 
       <pre class="code-block"><span class="cm">/* 1. Paint: derive flags from window state (zero state-machine boilerplate) */</span>
-<span class="ty">UI_BTN_PAL</span> pal = ui_btn_pal_normal();
+<span class="ty">UI_BTN_PAL</span> pal = ui_btn_pal_light();
 <span class="kw">unsigned</span> flags = UI_BTN_DEFAULT;
 <span class="kw">if</span> (!can_proceed) {
     flags |= UI_BTN_DISABLED;
@@ -404,7 +404,7 @@ ui_button_draw(dev, &amp;st-&gt;btn_ok, <span class="num">"Begin"</span>, flags,
         <tbody>
           <tr>
             <td><code>include/btron/ui_button.h</code></td>
-            <td>Global Button Architecture header (Normal &amp; Dark palettes, 8 flags)</td>
+            <td>Global Button Architecture header (Light &amp; Dark modes, 8 flags)</td>
             <td>Header-only C99</td>
           </tr>
           <tr>

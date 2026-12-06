@@ -1856,10 +1856,9 @@ static void paint_t_editor(WND *wnd, GDEV *dev) {
     if (!wnd || !dev) return;
     TEditor *ed = (wnd->user_data) ? (TEditor*)(uintptr_t)wnd->user_data : &g_teditor;
 
-    /* Background page */
+    /* Background page (window chrome owns outer border) */
     RECT r = { 0, 0, dev->width, dev->height };
     fill_rec(dev, &r, COLOR_WHITE);
-    drw_rec(dev, &r);
 
     /* ── 1. BTRON 3.20 Standard Menu Bar with Integrated IME & Status ─── */
     if (ed->menu_bar.header_count == 0) teditor_init_menu_bar(ed);

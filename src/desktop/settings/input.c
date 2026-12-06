@@ -249,7 +249,6 @@ static void paint_input_settings(WND *wnd, GDEV *dev) {
     /* Window Background */
     RECT r = { 0, 0, dev->width, dev->height };
     fill_rec(dev, &r, COLOR_WHITE);
-    drw_rec(dev, &r);
 
     /* Header Bar: Settings window icon 32x32 */
     settings_draw_header(dev, "input", "Input", "入力環境",
@@ -342,7 +341,7 @@ static void paint_input_settings(WND *wnd, GDEV *dev) {
 static void handle_input_event(WND *wnd, const EVT *evt) {
     if (!wnd || !evt) return;
 
-    if (evt->type == EV_BUT_DOWN) {
+    if (evt->type == EV_BUT_DOWN || evt->type == EV_BUT_UP || evt->type == EV_MOUSE_MOVE) {
         H client_w = wnd->client.right - wnd->client.left;
         H client_h = wnd->client.bottom - wnd->client.top;
         layout_input_dialog(client_w, client_h);

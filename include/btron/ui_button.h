@@ -63,15 +63,19 @@ typedef struct {
     COLOR def_frame;    /* default-button outer frame              */
 } UI_BTN_PAL;
 
-#define UI_PAL_NORMAL_BASE 0xFFD8D8D8
-#define UI_PAL_DARK_BASE   0xFF3C3C3C
+#define UI_PAL_LIGHT_BASE  0xFFD8D8D8
+#define UI_PAL_NORMAL_BASE UI_PAL_LIGHT_BASE
+#define UI_PAL_DARK_BASE   0xFF1E222A
 
-static inline UI_BTN_PAL ui_btn_pal_normal(void) {
-    UI_BTN_PAL p = { UI_PAL_NORMAL_BASE, 0xFF000000, 0xFF8C8C8C, 0xFF3A6EA5, 0xFF000000 };
+static inline UI_BTN_PAL ui_btn_pal_light(void) {
+    UI_BTN_PAL p = { UI_PAL_LIGHT_BASE, 0xFF000000, 0xFF8C8C8C, 0xFF3A6EA5, 0xFF000000 };
     return p;
 }
+static inline UI_BTN_PAL ui_btn_pal_normal(void) {
+    return ui_btn_pal_light();
+}
 static inline UI_BTN_PAL ui_btn_pal_dark(void) {
-    UI_BTN_PAL p = { UI_PAL_DARK_BASE, 0xFFE8E8E8, 0xFF787878, 0xFF6FA8E8, 0xFFE8E8E8 };
+    UI_BTN_PAL p = { UI_PAL_DARK_BASE, 0xFFE6ECF4, 0xFF5C6472, 0xFF4A90D9, 0xFF6B7A94 };
     return p;
 }
 
@@ -176,9 +180,36 @@ static inline void ui_button_draw(GDEV *dev, const RECT *rc, const char *label,
         l += 1; t += 1; r -= 1; b -= 1;
     }
 
-    /* Colours */
+    /* Colours (dark bases use tuned low-luma graphite stops aligned with near-black windows) */
+    bool is_dark = (((base >> 16) & 0xFF) + ((base >> 8) & 0xFF) + (base & 0xFF)) < 240;
     COLOR outer_tl, outer_br, bev_tl, bev_br, fill_top, fill_bot, text;
-    if (lk.inert) {
+    if (is_dark) {
+        if (lk.inert) {
+            outer_tl = outer_br = 0xFF282E3A;
+            bev_tl = bev_br = 0xFF1C2028;
+            fill_top = fill_bot = 0xFF181C24;
+            text = pal->text_off;
+        } else if (lk.sunken) {
+            outer_tl = 0xFF07090D;
+            outer_br = 0xFF0D1016;
+            bev_tl   = 0xFF0C0F14;
+            bev_br   = 0xFF2E3544;
+            fill_top = fill_bot = lk.hot ? 0xFF1A202B : 0xFF12161E;
+            text = pal->text;
+        } else {
+            outer_tl = 0xFF0A0D12;
+            outer_br = 0xFF06080B;
+            bev_tl   = lk.hot ? 0xFF4A5468 : 0xFF384050;
+            bev_br   = 0xFF11141B;
+            if (lk.flat_fill) {                           /* indeterminate */
+                fill_top = fill_bot = 0xFF1B202A;
+            } else {
+                fill_top = lk.hot ? 0xFF323A4A : 0xFF272D39;
+                fill_bot = lk.hot ? 0xFF232935 : 0xFF1A1F28;
+            }
+            text = pal->text;
+        }
+    } else if (lk.inert) {
         outer_tl = outer_br = ui_btn_tint(base, UI_T_DARKEN_1);
         bev_tl = bev_br = ui_btn_tint(base, UI_T_LIGHTEN_2);
         fill_top = fill_bot = base;

@@ -11,6 +11,7 @@
 #include <btron/troncode.h>
 #include <btron/wnd.h>
 #include <btron/settings_icon.h>
+#include <btron/ui_button.h>
 
 #include <btron/libc_shim.h>
 
@@ -266,6 +267,27 @@ static void calculate_control_panel_layout(ControlPanelLayout *layout, H client_
     layout->parent_container_box.bottom = max_y + 4;
 }
 
+static int s_cp_hover_btn = 0;   /* 0=none, 1=Open, 2=Close */
+static int s_cp_press_btn = 0;
+
+static void cp_footer_rects(H w, H h, RECT *r_open, RECT *r_close) {
+    H ftr_h = (h < 480) ? 32 : 36;
+    H btn_h = 22;
+    H btn_y = h - ftr_h + (ftr_h - btn_h) / 2;
+    H close_w = (w < 250) ? 50 : 80;
+    H open_w  = (w < 250) ? 60 : 100;
+    *r_close = (RECT){ (H)(w - close_w - 10), btn_y, (H)(w - 10), (H)(btn_y + btn_h) };
+    *r_open  = (RECT){ (H)(r_close->left - open_w - 10), btn_y, (H)(r_close->left - 10), (H)(btn_y + btn_h) };
+}
+
+static int cp_footer_hit(H w, H h, H x, H y) {
+    RECT r_open, r_close;
+    cp_footer_rects(w, h, &r_open, &r_close);
+    if (ui_btn_hover_flag(&r_open, x, y))  return 1;
+    if (ui_btn_hover_flag(&r_close, x, y)) return 2;
+    return 0;
+}
+
 static void paint_control_panel(WND *wnd, GDEV *dev) {
     if (!wnd || !dev || dev->width < 10 || dev->height < 10) return;
 
@@ -273,10 +295,9 @@ static void paint_control_panel(WND *wnd, GDEV *dev) {
     ControlPanelLayout layout;
     calculate_control_panel_layout(&layout, dev->width, dev->height);
 
-    /* 1. Main SONY Titanium Canvas */
+    /* 1. Main SONY Titanium Canvas (window chrome owns outer border) */
     RECT bg_r = { 0, 0, dev->width, dev->height };
     fill_rec(dev, &bg_r, SONY_COL_CANVAS);
-    drw_rec(dev, &bg_r);
 
     /* 2. SONY Brushed Graphite Header (0 to 52px) */
     H hdr_h = (dev->height < 480) ? 42 : ((dev->height > 60) ? 52 : (dev->height / 2));
@@ -394,23 +415,19 @@ static void paint_control_panel(WND *wnd, GDEV *dev) {
         fill_rec(dev, &ftr_r, SONY_COL_HEADER);
         drw_lin(dev, 0, dev->height - ftr_h, dev->width, dev->height - ftr_h);
 
-        H btn_h = 22;
-        H btn_y = dev->height - ftr_h + (ftr_h - btn_h) / 2;
+        UI_BTN_PAL pal = ui_btn_pal_dark();
+        RECT btn_open, btn_close;
+        cp_footer_rects(dev->width, dev->height, &btn_open, &btn_close);
 
-        H close_w = 80;
-        H open_w = 100;
-        if (dev->width < 250) {
-            close_w = 50;
-            open_w = 60;
-        }
+        unsigned f_cls = UI_BTN_NORMAL;
+        if (s_cp_hover_btn == 2) f_cls |= UI_BTN_HOVER;
+        if (s_cp_press_btn == 2 && s_cp_hover_btn == 2) f_cls |= UI_BTN_PRESSED;
+        ui_button_draw(dev, &btn_close, "Close", f_cls, &pal);
 
-        RECT btn_close = { dev->width - close_w - 10, btn_y, dev->width - 10, btn_y + btn_h };
-        draw_beveled_box(dev, &btn_close, SONY_COL_BTN_BG, SONY_COL_BORDER_HI, SONY_COL_BORDER_LO);
-        drw_tc_string(dev, btn_close.left + 16, btn_y + 3, "Close", SONY_COL_TEXT_WHITE, SONY_COL_BTN_BG);
-
-        RECT btn_open = { btn_close.left - open_w - 10, btn_y, btn_close.left - 10, btn_y + btn_h };
-        draw_beveled_box(dev, &btn_open, SONY_COL_BTN_BG, SONY_COL_BORDER_HI, SONY_COL_BORDER_LO);
-        drw_tc_string(dev, btn_open.left + 7, btn_y + 3, "Open (開く)", SONY_COL_CYAN, SONY_COL_BTN_BG);
+        unsigned f_opn = UI_BTN_DEFAULT;
+        if (s_cp_hover_btn == 1) f_opn |= UI_BTN_HOVER;
+        if (s_cp_press_btn == 1 && s_cp_hover_btn == 1) f_opn |= UI_BTN_PRESSED;
+        ui_button_draw(dev, &btn_open, "Open", f_opn, &pal);
 
         /* Telemetry readout (only if room permits) */
         if (btn_open.left > 180) {
@@ -446,12 +463,44 @@ static void launch_and_center_applet(int index) {
 static void handle_control_panel_event(WND *wnd, const EVT *evt) {
     if (!wnd || !evt) return;
 
+    H rel_x = evt->pos.x - wnd->client.left;
+    H rel_y = evt->pos.y - wnd->client.top;
+    H client_w = wnd->client.right - wnd->client.left;
+    H client_h = wnd->client.bottom - wnd->client.top;
+    if (client_w < 10 || client_h < 10) return;
+
+    if (evt->type == EV_MOUSE_MOVE) {
+        int hov = cp_footer_hit(client_w, client_h, rel_x, rel_y);
+        if (hov != s_cp_hover_btn) {
+            s_cp_hover_btn = hov;
+            inval_wnd(wnd);
+        }
+        return;
+    }
+
+    if (evt->type == EV_BUT_UP) {
+        int captured = s_cp_press_btn;
+        s_cp_press_btn = 0;
+        if (captured) {
+            int hit = cp_footer_hit(client_w, client_h, rel_x, rel_y);
+            inval_wnd(wnd);
+            if (hit == captured) {
+                if (captured == 1) { launch_and_center_applet(g_ctrl_panel.selected_index); return; }
+                if (captured == 2) { cls_wnd(wnd); return; }
+            }
+        }
+        return;
+    }
+
     if (evt->type == EV_BUT_DOWN) {
-        H rel_x = evt->pos.x - wnd->client.left;
-        H rel_y = evt->pos.y - wnd->client.top;
-        H client_w = wnd->client.right - wnd->client.left;
-        H client_h = wnd->client.bottom - wnd->client.top;
-        if (client_w < 10 || client_h < 10) return;
+        /* Footer buttons: capture on press, fire on release */
+        int hit = cp_footer_hit(client_w, client_h, rel_x, rel_y);
+        if (hit) {
+            s_cp_press_btn = hit;
+            s_cp_hover_btn = hit;
+            inval_wnd(wnd);
+            return;
+        }
 
         /* Calculate exact bar bounding boxes */
         ControlPanelLayout layout;
@@ -467,31 +516,6 @@ static void handle_control_panel_event(WND *wnd, const EVT *evt) {
                 launch_and_center_applet(i);
                 inval_wnd(wnd);
                 redraw_all_windows();
-                return;
-            }
-        }
-
-        /* Check Footer Buttons */
-        H ftr_h = (client_h < 480) ? 32 : 36;
-        H btn_h = 22;
-        H btn_y = client_h - ftr_h + (ftr_h - btn_h) / 2;
-        H close_w = 80;
-        H open_w = 100;
-        if (client_w < 250) {
-            close_w = 50;
-            open_w = 60;
-        }
-
-        RECT btn_close = { client_w - close_w - 10, btn_y, client_w - 10, btn_y + btn_h };
-        RECT btn_open = { btn_close.left - open_w - 10, btn_y, btn_close.left - 10, btn_y + btn_h };
-
-        if (rel_y >= btn_y - 2 && rel_y <= btn_y + btn_h + 2) {
-            if (rel_x >= btn_open.left && rel_x <= btn_open.right) {
-                launch_and_center_applet(g_ctrl_panel.selected_index);
-                return;
-            }
-            if (rel_x >= btn_close.left && rel_x <= btn_close.right) {
-                cls_wnd(wnd);
                 return;
             }
         }
