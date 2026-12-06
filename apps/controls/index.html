@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>UI コントロール — UI Controls | B-System SDK</title>
+  <meta name="description" content="B-System Global UI Control Architecture: Action & Selection, Navigation & Scrolling, Menus & Chrome, Layout & Containers, and Text & Data Input controls in pure C99.">
+  <link rel="stylesheet" href="../../index.css">
+  <link rel="stylesheet" href="../../ricepaper.css">
+</head>
+<body>
+  <nav class="sticky" aria-label="Site navigation">
+    <div class="nav-container">
+      <a href="../../index.html" class="logo"><img width="48" src="https://n2o.dev/img/synrc.svg" alt="Synrc"></a>
+      <button class="nav-toggle" aria-label="Toggle navigation" onclick="document.querySelector('.nav-links').classList.toggle('open'); this.classList.toggle('open');">
+        <span class="hamburger"></span>
+      </button>
+      <ul class="nav-links">
+        <li><a href="../../index.html">System</a></li>
+        <li><a href="../index.html" class="active">Applications</a></li>
+        <li><a href="../../devices/index.html">Devices</a></li>
+        <li><a href="../../doc/index.html">Books</a></li>
+        <li><a href="https://depot.btron.pro/">Downloads</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <header class="rice-hero">
+    <p class="rice-kicker">B-System · BTRON 3.20 · SDK Controls</p>
+    <h1 class="jp-title">UI コントロール。</h1>
+    <div class="rice-rule"></div>
+    <p class="rice-lede">B-System 共通のネイティブ C99 UI コントロール群。<br>
+    Light / Dark 両モードとゼロ割り当てのピクセル仕様を定義する。</p>
+    <p class="rice-lede" style="font-size:0.94rem; opacity:0.82; margin-top:0.85rem;">
+    The shared native C99 UI controls of B-System — allocation-free, integer-only, with unified Light and Dark palettes across all desk applications.</p>
+  </header>
+
+  <main class="rice-main">
+
+    <p class="rice-section-label">Action &amp; Selection</p>
+    <div class="rice-grid">
+      <a class="rice-card" href="Button.html"><strong>Button</strong><span>Push button with Light &amp; Dark modes, 2-layer bevels, hover, press, focus, and default states (ui_button.h).</span></a>
+      <a class="rice-card" href="#Checkbox.html"><strong>Checkbox</strong><span>Tri-state boolean toggle box: unchecked, checked, and indeterminate.</span></a>
+      <a class="rice-card" href="#RadioButton.html"><strong>Radio Button</strong><span>Mutually exclusive option selector for grouped settings panels.</span></a>
+      <a class="rice-card" href="#Dropdown.html"><strong>Dropdown</strong><span>Compact selector button with attached popup choice menu.</span></a>
+    </div>
+
+    <p class="rice-section-label">Navigation &amp; Scrolling</p>
+    <div class="rice-grid">
+      <a class="rice-card" href="Scrollbar.html"><strong>Scrollbar</strong><span>16px flush vertical &amp; horizontal scrollbar with auto-disabled mode, hover/press cursor buttons, and Orchestra Dark palette (ui_scrollbar.h).</span></a>
+      <a class="rice-card" href="#Slider.html"><strong>Slider &amp; Fader</strong><span>Linear continuous range control for audio mixers, gain, and preferences.</span></a>
+      <a class="rice-card" href="#TabBar.html"><strong>Tab Bar</strong><span>Compact sliding window tabs and multi-pane view switchers.</span></a>
+      <a class="rice-card" href="#TreeView.html"><strong>Tree &amp; List View</strong><span>Expandable disclosure triangles, multi-column headers, and keyboard selection.</span></a>
+    </div>
+
+    <p class="rice-section-label">Menus &amp; Chrome</p>
+    <div class="rice-grid">
+      <a class="rice-card" href="AppMenu.html"><strong>AppMenu</strong><span>In-window Classic 3D menu bar, dropdown plates, accelerators, and cascading submenus (app_menu.h).</span></a>
+      <a class="rice-card" href="GlobalMenu.html"><strong>GlobalMenu</strong><span>Top system deskbar, BTRON menu, active application menus, and IME/clock tray (global_menu.h).</span></a>
+      <a class="rice-card" href="ContextMenu.html"><strong>ContextMenu</strong><span>Right-click popup menu for real/virtual bodies, text canvases, and desk items.</span></a>
+      <a class="rice-card" href="#StatusBar.html"><strong>Status Bar</strong><span>Bottom 20–22px info strip with crisp black+white top bevel and interactive mode badges.</span></a>
+    </div>
+
+    <p class="rice-section-label">Layout &amp; Containers</p>
+    <div class="rice-grid">
+      <a class="rice-card" href="Separator.html"><strong>Separator</strong><span>4px window-frame pane splitters with seamless T-junction bridges and 2px etched rules (ui_separator.h).</span></a>
+      <a class="rice-card" href="#GroupBox.html"><strong>Group Box</strong><span>Etched titled container for logically grouped dialog fields.</span></a>
+      <a class="rice-card" href="#WindowFrame.html"><strong>Window Frame</strong><span>Canonical BTRON 4px double-line frame, sliding title tab, close box, and 1px-exact resize.</span></a>
+      <a class="rice-card" href="#Dialog.html"><strong>Modal Dialog</strong><span>Centered native dialog plate with action bar and keyboard focus traversal.</span></a>
+    </div>
+
+    <p class="rice-section-label">Text &amp; Data Input</p>
+    <div class="rice-grid">
+      <a class="rice-card" href="#TextInput.html"><strong>Text Input</strong><span>Single-line and multi-line sunken text well with inline TIP / Mozc IME composition.</span></a>
+      <a class="rice-card" href="#ProgressBar.html"><strong>Progress Bar</strong><span>Determinate and indeterminate transfer gauge for stacked file operations.</span></a>
+      <a class="rice-card" href="#HMIMeter.html"><strong>HMI Meter &amp; Switch</strong><span>Industrial TRON HMI meters, rotary selectors, and hardware-style toggles.</span></a>
+      <a class="rice-card" href="#ColorSwatch.html"><strong>Color &amp; Font Picker</strong><span>System palette swatches and bitmap / TrueType typeface selectors.</span></a>
+    </div>
+
+  </main>
+
+  <footer class="rice-footer">
+    <p><a href="../SDK.html">← SDK &amp; Developer Kit</a> · <a href="../index.html">Applications</a></p>
+    <p style="margin-top:0.5rem;">B-System · Synrc VE OS.1 · Global UI Control Architecture</p>
+  </footer>
+</body>
+</html>
