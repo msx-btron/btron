@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Installer | B-System Specification</title>
-  <meta name="description" content="B-System Installer">
+  <title>インストーラ (B-Installer) | B-System Specification</title>
+  <meta name="description" content="B-System B-Installer: Haiku-style BTRON3 3.20 live-to-disk installer for UEFI Anyboot, VirtIO, SATA/IDE, and USB storage targets with 4-stage Real Body replication and Ski bootloader provisioning.">
   <link rel="stylesheet" href="../index.css">
   <link rel="stylesheet" href="../settings/settings.css">
   <link rel="stylesheet" href="apps.css">
@@ -12,16 +12,16 @@
 <body>
   <nav class="sticky" aria-label="Site navigation">
     <div class="nav-container">
-        <button class="nav-toggle" aria-label="Toggle navigation" onclick="document.querySelector('.nav-links').classList.toggle('open'); this.classList.toggle('open');">
-          <span class="hamburger"></span>
-        </button>
-        <ul class="nav-links">
-<li><a href="../index.html">System</a></li>
-<li><a href="index.html" class="active">Applications</a></li>
-<li><a href="../devices/index.html">Devices</a></li>
-<li><a href="../doc/index.html">Books</a></li>
-<li><a href="https://depot.btron.pro">Downloads</a></li>
-</ul>
+      <button class="nav-toggle" aria-label="Toggle navigation" onclick="document.querySelector('.nav-links').classList.toggle('open'); this.classList.toggle('open');">
+        <span class="hamburger"></span>
+      </button>
+      <ul class="nav-links">
+        <li><a href="../index.html">System</a></li>
+        <li><a href="index.html" class="active">Applications</a></li>
+        <li><a href="../devices/index.html">Devices</a></li>
+        <li><a href="../doc/index.html">Books</a></li>
+        <li><a href="https://depot.btron.pro">Downloads</a></li>
+      </ul>
     </div>
   </nav>
 
@@ -34,20 +34,21 @@
   </nav>
 
   <div class="setting-hero">
-    <div class="setting-hero-icon"><img src="../assets/svg/1F551.svg" alt="🕒" width="64" height="64"></div>
-    <h1>時計 (B-Installer)</h1>
-    <div class="setting-hero-badge">時計 · BTRON3 3.20 準拠 · C99 実装</div>
-    <div class="subtitle">Installer アプリケーションの機能仕様および内部構造<br><span style="font-size:0.9em; opacity:0.85;">
-    "Installer for UEFI Anyboot SATA IDE and USB drives."</span></div>
+    <div class="setting-hero-icon"><img src="../assets/svg/1F4BF.svg" alt="💿" width="64" height="64"></div>
+    <h1>インストーラ (B-Installer)</h1>
+    <div class="setting-hero-badge">B-Installer · BTRON3 3.20 準拠 · 純粋 C99 実装 · NASA/JPL Rule 3</div>
+    <div class="subtitle">空白の器に、世界を。 — Live 媒体から B-FS V2 永続ボリュームへの段階的システム配備ツール<br>
+      <span style="font-size:0.9em; opacity:0.85;">"Haiku-style BTRON3 Installer for UEFI Anyboot, VirtIO, SATA/IDE, and USB storage targets with cooperative Real Body replication and Ski bootloader provisioning."</span>
+    </div>
   </div>
 
   <div class="setting-content">
     <a href="../index.html#apps-section" class="back-link">← アプリケーション一覧 (Applications Index)</a>
 
     <div class="tagline-card">
-      <strong>時計（Clock）</strong> — 時計（Clock）は、B-Systemの仕様に準拠したC99実装アプリケーション。アナログ文字盤およびデジタル日時表示を備えた高精度システムクロックアプレット。<br>
+      <strong>インストーラ（B-Installer）</strong> — <code>src/apps/volumes/b_installer.c</code> として実装される B-System 標準 OS インストーラ。Live USB/CD（<code>/SYS</code>）から任意の物理ディスクまたは区画スライスへ、B-FS V2 フォーマット・実身（Real Body）複製・Ski ブートローダ識別ラベル付与までを静的メモリのみで完遂する。<br>
       <span style="display:block; margin-top:0.45rem; font-size:0.88rem; color:#6b4f7e;">
-        "Official technical specification for the Clock application within the B-System operating environment."
+        "Clean-room Haiku/BeOS-inspired installer with Source/Target comboboxes, optional package selection, DriveSetup integration, a 4-stage cooperative copy task (PLAN → PREPARE → REPLICATE → FINALIZE), and unique Ski bootloader disk label generation."
       </span>
     </div>
 
@@ -75,97 +76,117 @@
 <div class="section">
       <h2>概要 (Overview)</h2>
       <p>
-        時計（Clock）は、B-Systemの仕様に準拠したC99実装アプリケーション。アナログ文字盤およびデジタル日時表示を備えた高精度システムクロックアプレット。<br>
-        <span style="font-size:0.9em; opacity:0.85;">"Official technical specification for the Clock application within the B-System operating environment."</span>
+        <strong>B-Installer</strong>（C99 実装：<code>src/apps/volumes/b_installer.c</code> / <code>b_installer.h</code>）は、Classic Haiku / BeOS インストーラの直感的な単一カード設計を BTRON3 3.20 HMI へ移植したシステム配備ユーティリティです。すべての状態は静的構造体 <code>InstallerState</code> に収められ（NASA/JPL Rule 3：動的ヒープ割り当てゼロ）、コピー処理は独立した低優先度 <code>inst_copy</code> タスクが 1 ファイルずつ協調実行するため、進捗表示中もデスクトップと <b>Cancel</b> 操作が一切ブロックされません。<br>
+        <span style="font-size:0.9em; opacity:0.85;">"Modeled on the Haiku Installer workflow, B-Installer manages source/target discovery, optional package selection, and non-blocking Real Body replication inside a 100% static memory footprint."</span>
       </p>
     </div>
 
     <div class="section">
-      <h2>1. メニュー構造と操作体系 (Menu Architecture &amp; Operations)</h2>
+      <h2>1. メニュー構造と操作体系 (Menu Architecture &amp; Controls)</h2>
       <p>
-        Clock が提供する標準メニューバー構造および操作体系の仕様。<br>
-        <span style="font-size:0.9em; opacity:0.85;">"Standard menu bar hierarchy and interactive command bindings."</span>
+        ウィンドウ上部の <code>APP_MENU_BAR</code>（<b>Tools</b> メニュー）および Light モードのグローバルボタン群（<code>ui_button.h</code>）により、区画構成から端末検証・ディスク再スキャンまでをシームレスに連携します。<br>
+        <span style="font-size:0.9em; opacity:0.85;">"Classic 3D Tools menu paired with Global Button Architecture Light controls (fire-on-release with hover and press feedback)."</span>
       </p>
       <table class="market-table">
         <thead>
           <tr>
-            <th>メニュー項目</th>
+            <th>メニュー / コントロール</th>
             <th>機能説明 (Functional Description)</th>
-            <th>技術仕様・C99実装 (C99 Architecture)</th>
+            <th>コマンド / C99 実装</th>
           </tr>
         </thead>
         <tbody>
           <tr>
-            <td><b>ファイル (File)</b></td>
-            <td>新規作成、開く、保存、閉じる</td>
-            <td><code>src/apps/clock.c</code></td>
+            <td><b>Tools → About B-System Installer...</b></td>
+            <td>透過バージョン情報ダイアログを表示</td>
+            <td><code>INST_CMD_ABOUT</code></td>
           </tr>
           <tr>
-            <td><b>編集 (Edit)</b></td>
-            <td>元に戻す、切り取り、コピー、貼り付け</td>
-            <td>クリップボード連携</td>
+            <td><b>Tools → Set up partitions (DriveSetup)...</b></td>
+            <td><a href="Volumes.html">DriveSetup (Volumes)</a> を起動して MBR/GPT 区画を作成・初期化</td>
+            <td><code>INST_CMD_DRIVESETUP</code> / <code>open_drivesetup_window()</code></td>
           </tr>
           <tr>
-            <td><b>操作 (Action)</b></td>
-            <td>メイン機能実行、パラメータ設定</td>
-            <td>内部状態ディスパッチ</td>
+            <td><b>Tools → Terminal (GTerm Console)...</b> (<code>T</code>)</td>
+            <td>診断・検証用の <a href="Terminal.html">Terminal</a> を起動</td>
+            <td><code>INST_CMD_TERMINAL</code></td>
           </tr>
           <tr>
-            <td><b>ヘルプ (Help)</b></td>
-            <td>バージョン情報（Nano About Box 420×170px）</td>
-            <td><code>app_menu_create_about_dialog</code></td>
+            <td><b>Tools → Rescan Disks</b> (<code>R</code>)</td>
+            <td>VirtIO / POSIX ブロックデバイスと区画スライスを再走査</td>
+            <td><code>INST_CMD_RESCAN</code> / <code>b_installer_scan_targets()</code></td>
+          </tr>
+          <tr>
+            <td><b>Tools → Quit Installer</b> (<code>Q</code>)</td>
+            <td>インストーラを安全に終了</td>
+            <td><code>INST_CMD_QUIT</code></td>
+          </tr>
+          <tr>
+            <td><b>Install from source / Onto target</b></td>
+            <td>Live ソース媒体（<code>/SYS</code>）と配備先ディスク／区画を選ぶポップアップコンボボックス</td>
+            <td><code>InstallerSource</code> / <code>InstallerTarget</code>（EFI <code>0xEF</code> 自動除外）</td>
+          </tr>
+          <tr>
+            <td><b>Show / Hide optional packages</b></td>
+            <td>展開式チェックボックス群：Base System (Editor, Browser, Cabinet)、SDK (Lil Cu 64, MSX, Quake)、TAD Books</td>
+            <td><code>pkg_checked[INSTALLER_PKG_COUNT]</code></td>
+          </tr>
+          <tr>
+            <td><b>Set up targets... / Begin / Cancel / Quit / Reboot</b></td>
+            <td>各ステートに応じた操作ボタン（<code>EV_BUT_DOWN</code> キャプチャ → <code>EV_BUT_UP</code> 発火）</td>
+            <td><code>ui_button_draw()</code> (<code>ui_btn_pal_light()</code>)</td>
           </tr>
         </tbody>
       </table>
     </div>
 
     <div class="section">
-      <h2>2. 機能仕様とアーキテクチャ (Functional &amp; Architecture Specifications)</h2>
+      <h2>2. 4段階インストールパイプライン (4-Stage Replication Pipeline)</h2>
       <p>
-        Clock アプリケーションの内部構造、データモデル、およびシステムコール仕様。<br>
-        <span style="font-size:0.9em; opacity:0.85;">"Internal architectural components, memory models, and system call bindings."</span>
+        <b>Begin</b> を押下すると、<code>b_installer_spawn_copy_task()</code> が <code>inst_copy</code> タスクを起動し、<code>b_installer_step_copy()</code> を反復呼び出しして以下の 4 段階を線形進捗バー（<code>BTRON_PROGRESS_BAR</code>）とともに実行します。<br>
+        <span style="font-size:0.9em; opacity:0.85;">"Cooperative four-stage deployment pipeline with linear work-weighted progress updates and immediate cancellation support."</span>
       </p>
       <table class="market-table">
         <thead>
           <tr>
-            <th>コンポーネント・機能名</th>
-            <th>動作概要と機能仕様 (Functional Specification)</th>
-            <th>技術仕様・C99構造体 (C99 Implementation)</th>
+            <th>ステージ</th>
+            <th>処理内容 (Stage Operations)</th>
+            <th>状態 / 進捗</th>
           </tr>
         </thead>
         <tbody>
           <tr>
-            <td><b>アーキテクチャ</b></td>
-            <td>BTRON3 Specification 3.20に完全準拠したC99クリーンルーム実装。</td>
-            <td><code>src/apps/clock.c</code></td>
+            <td><b>Stage 1 · PLAN</b></td>
+            <td>ソース <code>/SYS</code> ボリュームから実身一覧（最大 512 項目）を収集し、メタデータ＋ブロック I/O コスト重み <code>total_work</code> を算出</td>
+            <td><code>current_step = 1</code> / <code>InstallerCopyPlan</code></td>
           </tr>
           <tr>
-            <td><b>メニューシステム</b></td>
-            <td>3DベベルおよびModern Flat Cardメニューバーに完全対応。</td>
-            <td><code>APP_MENU_BAR</code></td>
+            <td><b>Stage 2 · PREPARE</b></td>
+            <td>選択ターゲットへ B-FS V2 ボリュームをフォーマットし、Ski ブートローダ用の一意ディスクラベル（例：<code>BTRON-SYSTEM</code> / <code>BTRON-XXXXX-XXXXX</code>）を付与してマウント</td>
+            <td><code>current_step = 2</code> / <code>b_installer_generate_unique_label()</code></td>
           </tr>
           <tr>
-            <td><b>メモリ管理</b></td>
-            <td>不変ドキュメントコンテキスト分離とリソースの自動解放。</td>
-            <td><code>user_data</code> コンテキスト</td>
+            <td><b>Stage 3 · REPLICATE</b></td>
+            <td>1 ステップあたり厳密に 1 ファイルを複製し、サブファイル単位でプログレスバー（<code>progress_bar</code>）と実行中パス <code>current_file_path</code> を更新</td>
+            <td><code>current_step = 3</code> / <code>INSTALLER_STATE_COPYING</code></td>
           </tr>
           <tr>
-            <td><b>イベント処理</b></td>
-            <td>マウス座標、キーボードショートカット、ウィンドウリサイズイベントの処理。</td>
-            <td><code>event_handler</code></td>
+            <td><b>Stage 4 · FINALIZE</b></td>
+            <td><code>vol_sync()</code> によるフラッシュ、MBR/Ski ブートフラグ設定、DriveSetup 状態の自動更新を行い完了画面へ遷移</td>
+            <td><code>current_step = 4</code> / <code>INSTALLER_STATE_COMPLETE</code></td>
           </tr>
         </tbody>
       </table>
     </div>
 
     <div class="section">
-      <h2>関連コンポーネント (Related Components)</h2>
-      <div class="related-apps">
-        <a href="Workbench.html">🗄️ ワークベンチ</a>
-        <a href="Cabinet.html">📁 キャビネット</a>
-        <a href="Editor.html">✍️ 文書編集</a>
-      </div>
+      <h2>3. 検証とテストスイート (Verification)</h2>
+      <p>
+        インストーラのターゲット検出、UI ボタン発火（押下キャプチャ→離上発火）、4 段階複製パイプライン、およびキャンセル安全性は、専用ユニットテスト <code>verify/tests/test_b_installer.c</code>（<code>make test-installer</code>）によって継続検証されています。また、全 4 ビューの画面キャプチャは <code>make screenshots</code> により実機描画フレームバッファから自動生成されます。<br>
+        <span style="font-size:0.9em; opacity:0.85;">"Verified via <code>make test-installer</code> and automated headless GDEV captures in <code>make screenshots</code>."</span>
+      </p>
     </div>
+
   </div>
 
   <footer class="app-footer">
