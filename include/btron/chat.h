@@ -9,6 +9,7 @@
 #include <btron/types.h>
 #include <btron/dp.h>
 #include <btron/wnd.h>
+#include <btron/app_menu.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -109,13 +110,36 @@ typedef struct {
     /* Roster UI selection in Main Window */
     int selected_roster_idx;
     int selected_group_idx;
-    BOOL group_expanded[4]; /* General, Developers, Friends, MUC Rooms */
+    BOOL group_expanded[5]; /* Online, Pending Presence, No Presence, Conferences, Offline */
+
+    /* In-Window B-System Application Menu Bar */
+    APP_MENU_BAR menu_bar;
+
+    /* Dengon Login View fields (shown in Main Window when signed out) */
+    char login_nick[CHAT_MAX_NICK_LEN];
+    char login_jid[CHAT_MAX_JID_LEN];
+    char login_pass[32];
+    char login_server[64];
+    char login_port[12];
+    BOOL login_ssl;
+    BOOL login_register;
+    BOOL login_auto;
+    int  login_focus_field;  /* 0=nick, 1=jid, 2=pass, 3=server, 4=port */
+
+    /* Status bar text (bottom strip) */
+    char status_bar_text[96];
 
     /* Add Buddy / Preferences dialog state */
     char field_jid[CHAT_MAX_JID_LEN];
     char field_nick[CHAT_MAX_NICK_LEN];
     char field_group[32];
-    int active_field_idx;
+    char field_room_nick[CHAT_MAX_NICK_LEN];
+    int  field_item_type;    /* 0=User, 1=Conference */
+    int  active_field_idx;
+
+    /* Global Button Architecture hover & press-capture state */
+    int  hover_btn;          /* 0=none, 1=primary, 2=secondary */
+    int  press_btn;
 } ChatWndContext;
 
 /* ── Random Word-Nick Generator ── */

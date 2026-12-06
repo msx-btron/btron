@@ -51,6 +51,7 @@ __attribute__((weak)) void tv_session_close(void) {}
 __attribute__((weak)) int be_native_session_init(BeNativeContext *ctx, const char *args, int rows, int cols) { (void)ctx; (void)args; (void)rows; (void)cols; return -1; }
 __attribute__((weak)) int be_native_session_step(BeNativeContext *ctx, int key) { (void)ctx; (void)key; return 0; }
 __attribute__((weak)) int clu_forth_is_running(void) { return 0; }
+__attribute__((weak)) int clu_forth_is_running_for(const void *owner) { (void)owner; return 0; }
 __attribute__((weak)) void clu_forth_feed_key(int key) { (void)key; }
 __attribute__((weak)) int clu_forth_interrupt(void) { return 0; }
 __attribute__((weak)) void be_native_session_close(BeNativeContext *ctx) { (void)ctx; }
@@ -73,6 +74,15 @@ __attribute__((weak)) TvContext *tv_context_create(void) { return NULL; }
 __attribute__((weak)) void tv_context_destroy(TvContext *tv) { (void)tv; }
 __attribute__((weak)) void tv_set_context(TvContext *tv) { (void)tv; }
 __attribute__((weak)) TvContext *tv_get_context(void) { return NULL; }
+typedef struct ForthContext ForthContext;
+__attribute__((weak)) ForthContext *forth_context_create(void) { return NULL; }
+__attribute__((weak)) void forth_context_destroy(ForthContext *fc) { (void)fc; }
+__attribute__((weak)) void forth_set_context(ForthContext *fc) { (void)fc; }
+#else
+typedef struct ForthContext ForthContext;
+extern ForthContext *forth_context_create(void);
+extern void forth_context_destroy(ForthContext *fc);
+extern void forth_set_context(ForthContext *fc);
 #endif
 
 
@@ -153,6 +163,7 @@ typedef struct {
     int input_len;
 
     char prompt[32];
+    char cwd[128];         /* Per-instance working directory (isolated from global g_cwd_path) */
 
     char cmd_history[GTERM_CMD_HIST_MAX][256];
     int cmd_hist_count;
@@ -181,7 +192,31 @@ typedef struct {
     ScContext   *sc_ctx;
     TvContext   *tv_ctx;
     BeNativeContext *be_ctx;
+    ForthContext *forth_ctx;
 } GTermState;
+
+/* Swap per-instance cwd <-> global g_cwd_path so CLU commands never bleed across terminals */
+static void gterm_enter_cwd(const GTermState *st, char saved[128]) {
+    strncpy(saved, g_cwd_path, 127);
+    saved[127] = '\0';
+    strncpy(g_cwd_path, (st && st->cwd[0]) ? st->cwd : "/SYS", sizeof(g_cwd_path) - 1);
+    g_cwd_path[sizeof(g_cwd_path) - 1] = '\0';
+}
+
+static void gterm_leave_cwd(GTermState *st, const char saved[128]) {
+    if (st) {
+        strncpy(st->cwd, g_cwd_path[0] ? g_cwd_path : "/SYS", sizeof(st->cwd) - 1);
+        st->cwd[sizeof(st->cwd) - 1] = '\0';
+    }
+    strncpy(g_cwd_path, saved, sizeof(g_cwd_path) - 1);
+    g_cwd_path[sizeof(g_cwd_path) - 1] = '\0';
+}
+
+static void gterm_activate_forth(GTermState *st) {
+    if (!st) return;
+    if (!st->forth_ctx) st->forth_ctx = forth_context_create();
+    forth_set_context(st->forth_ctx);
+}
 
 
 void gterm_append_line(GTermState *st, const char *text, COLOR col);
@@ -307,7 +342,8 @@ static void gterm_init_menu_bar(GTermState *st) {
 static void gterm_init_banner(GTermState *st) {
     memset(st, 0, sizeof(GTermState));
     /* Cho-Kanji style prompt: [/SYS]%  (updated by clu_cd) */
-    snprintf(st->prompt, sizeof(st->prompt) - 1, "[%s]%% ", g_cwd_path);
+    if (!st->cwd[0]) strcpy(st->cwd, "/SYS");
+    snprintf(st->prompt, sizeof(st->prompt) - 1, "[%s]%% ", st->cwd);
 
     /* Load initial display settings from global TERMINAL_SETTINGS store */
     gterm_apply_settings(st);
@@ -477,11 +513,13 @@ void shell_execute_cmd(const char *cmd_line, ShellOutputFn out_fn, void *user_da
     if (strcmp(cmd, "forth") == 0 || strcmp(cmd, "fcode") == 0 ||
         strcmp(cmd, "bin/forth") == 0 || strcmp(cmd, "./forth") == 0) {
         GTermState *st_forth = (GTermState *)user_data;
+        if (st_forth) gterm_activate_forth(st_forth);
         if (arg[0] == '\0' && st_forth) {
             st_forth->app_mode = GTERM_MODE_FORTH;
             snprintf(st_forth->prompt, sizeof(st_forth->prompt), "ok ");
         }
         clu_forth(arg, out_fn, user_data);
+        if (st_forth) forth_set_context(NULL);
         return;
     }
     if (strcmp(cmd, "forthc") == 0 || strcmp(cmd, "bin/forthc") == 0 ||
@@ -1090,15 +1128,20 @@ static void gterm_execute_cmd(WND *wnd, GTermState *st, const char *cmd_line) {
             strcmp(cmd_line, "exit") == 0 || strcmp(cmd_line, "EXIT") == 0 ||
             strcmp(cmd_line, "quit") == 0 || strcmp(cmd_line, "QUIT") == 0) {
             st->app_mode = GTERM_MODE_SHELL;
-            snprintf(st->prompt, sizeof(st->prompt) - 1, "[%s]%% ", g_cwd_path[0] ? g_cwd_path : "SYS");
+            snprintf(st->prompt, sizeof(st->prompt) - 1, "[%s]%% ", st->cwd[0] ? st->cwd : "/SYS");
             return;
         }
+        char saved_cwd[128];
+        gterm_enter_cwd(st, saved_cwd);
+        gterm_activate_forth(st);
         clu_forth(cmd_line, gterm_shell_out, st);
         if (clu_forth_is_halted()) {
             st->app_mode = GTERM_MODE_SHELL;
-            snprintf(st->prompt, sizeof(st->prompt) - 1, "[%s]%% ", g_cwd_path[0] ? g_cwd_path : "SYS");
+            snprintf(st->prompt, sizeof(st->prompt) - 1, "[%s]%% ", st->cwd[0] ? st->cwd : "/SYS");
             clu_forth_reset_halt();
         }
+        forth_set_context(NULL);
+        gterm_leave_cwd(st, saved_cwd);
         return;
     }
 
@@ -1113,8 +1156,11 @@ static void gterm_execute_cmd(WND *wnd, GTermState *st, const char *cmd_line) {
         st->total_lines = 0;
         st->scroll_offset = 0;
     } else {
+        char saved_cwd[128];
         st->scroll_offset = 0;
+        gterm_enter_cwd(st, saved_cwd);
         shell_execute_cmd(cmd_line, gterm_shell_out, st, wnd);
+        gterm_leave_cwd(st, saved_cwd);
     }
 }
 
@@ -1523,7 +1569,7 @@ static void handle_gterm_event(WND *wnd, const EVT *evt) {
 
         /* Terminal SIGINT (Ctrl+C) ALWAYS takes priority over Edit->Copy menu shortcut */
         if ((ctrl && (key_code == 'c' || key_code == 'C')) || key_code == 0x03) {
-            if (clu_forth_is_running()) {
+            if (clu_forth_is_running_for(st)) {
                 (void)clu_forth_interrupt();
                 inval_wnd(wnd);
                 return;
@@ -1538,8 +1584,8 @@ static void handle_gterm_event(WND *wnd, const EVT *evt) {
             return;
         }
 
-        /* When a foreground Forth script is running, capture terminal keys for KEY?/KEY */
-        if (clu_forth_is_running()) {
+        /* When a foreground Forth script is running in THIS terminal, capture keys for KEY?/KEY */
+        if (clu_forth_is_running_for(st)) {
             int fk = 0;
             if (key_code == BTRON_KEY_ESCAPE || key_code == 27) fk = 27;
             else if (key_code == BTRON_KEY_LEFT)  fk = 28;
@@ -1914,7 +1960,7 @@ static void paint_gterm_impl(WND *wnd, GDEV *dev) {
     /* ── 4. Prompt line with TIP inline preview and cursor ─────────────── */
     int prompt_y = canvas_top + 2 + max_disp_rows * row_h;
     char prompt_line[300];
-    if (clu_forth_is_running()) {
+    if (clu_forth_is_running_for(st)) {
         snprintf(prompt_line, sizeof(prompt_line), "[Forth running — press Ctrl+C to stop]");
         drw_tc_string(dev, 8, prompt_y, prompt_line, COLOR_YELLOW, eff_bg);
     } else {
@@ -2014,6 +2060,9 @@ static void destroy_gterm(WND *wnd) {
     if (!wnd) return;
     GTermState *st = (GTermState*)(uintptr_t)wnd->user_data;
     if (st) {
+        if (clu_forth_is_running_for(st)) {
+            (void)clu_forth_interrupt();
+        }
         if (st->term_ctx) term_set_context(st->term_ctx);
         if (st->sc_ctx)   sc_set_context(st->sc_ctx);
         if (st->tv_ctx)   tv_set_context(st->tv_ctx);
@@ -2027,10 +2076,12 @@ static void destroy_gterm(WND *wnd) {
         }
 
         if (st->sc_ctx) {
+            sc_set_context(NULL);
             sc_context_destroy(st->sc_ctx);
             st->sc_ctx = NULL;
         }
         if (st->tv_ctx) {
+            tv_set_context(NULL);
             tv_context_destroy(st->tv_ctx);
             st->tv_ctx = NULL;
         }
@@ -2039,8 +2090,14 @@ static void destroy_gterm(WND *wnd) {
             st->be_ctx = NULL;
         }
         if (st->term_ctx) {
+            term_set_context(NULL);
             term_context_destroy(st->term_ctx);
             st->term_ctx = NULL;
+        }
+        if (st->forth_ctx) {
+            forth_set_context(NULL);
+            forth_context_destroy(st->forth_ctx);
+            st->forth_ctx = NULL;
         }
 
         free(st);

@@ -81,6 +81,95 @@ void orch_text(GDEV *dev, int x, int y, const char *s, COLOR col)
     (void)drw_tc_string(dev, (H)x, (H)y, s, col, 0);
 }
 
+/* Universal button hover & press tracker shared by all Orchestra windows */
+#define ORCH_MAX_TRACKED_BTNS 64
+static WND  *s_orch_paint_wnd;
+static WND  *s_orch_hov_wnd;
+static int   s_orch_hov_x, s_orch_hov_y;
+static WND  *s_orch_down_wnd;
+static int   s_orch_down_x, s_orch_down_y;
+static RECT  s_orch_btns[ORCH_MAX_TRACKED_BTNS];
+static int   s_orch_btn_n;
+static int   s_orch_hov_idx = -1;
+
+static int orch_hit_cached(int x, int y)
+{
+    int i;
+    for (i = 0; i < s_orch_btn_n; i++) {
+        if (x >= s_orch_btns[i].left && x < s_orch_btns[i].right &&
+            y >= s_orch_btns[i].top  && y < s_orch_btns[i].bottom) return i;
+    }
+    return -1;
+}
+
+void orch_btn_begin_paint(WND *wnd)
+{
+    s_orch_paint_wnd = wnd;
+    if (wnd && wnd == s_orch_hov_wnd) s_orch_btn_n = 0;
+}
+
+void orch_btn_track(WND *wnd, const EVT *evt)
+{
+    int mx, my, idx;
+    if (!wnd || !evt) return;
+    mx = (int)(evt->pos.x - wnd->client.left);
+    my = (int)(evt->pos.y - wnd->client.top);
+    if (evt->type == EV_MOUSE_MOVE) {
+        if (wnd != s_orch_hov_wnd) {
+            WND *prev = s_orch_hov_wnd;
+            s_orch_hov_wnd = wnd;
+            s_orch_hov_x = mx; s_orch_hov_y = my;
+            s_orch_btn_n = 0;
+            s_orch_hov_idx = -1;
+            if (prev) (void)inval_wnd(prev);
+            (void)inval_wnd(wnd);
+            return;
+        }
+        s_orch_hov_x = mx; s_orch_hov_y = my;
+        idx = orch_hit_cached(mx, my);
+        if (idx != s_orch_hov_idx) {
+            s_orch_hov_idx = idx;
+            (void)inval_wnd(wnd);
+        }
+    } else if (evt->type == EV_BUT_DOWN) {
+        s_orch_hov_wnd = wnd; s_orch_hov_x = mx; s_orch_hov_y = my;
+        s_orch_down_wnd = wnd; s_orch_down_x = mx; s_orch_down_y = my;
+        if (orch_hit_cached(mx, my) >= 0) (void)inval_wnd(wnd);
+    } else if (evt->type == EV_BUT_UP) {
+        if (s_orch_down_wnd) {
+            WND *dw = s_orch_down_wnd;
+            s_orch_down_wnd = 0;
+            (void)inval_wnd(dw);
+        }
+    }
+}
+
+unsigned orch_btn_flags_at(int x, int y, int w, int h, int hot)
+{
+    unsigned flags = hot ? UI_BTN_CHECKED : UI_BTN_NORMAL;
+    if (s_orch_paint_wnd && s_orch_paint_wnd == s_orch_hov_wnd) {
+        if (s_orch_btn_n < ORCH_MAX_TRACKED_BTNS) {
+            RECT *b = &s_orch_btns[s_orch_btn_n];
+            b->left = (H)x; b->top = (H)y; b->right = (H)(x + w); b->bottom = (H)(y + h);
+            if (s_orch_hov_x >= x && s_orch_hov_x < x + w &&
+                s_orch_hov_y >= y && s_orch_hov_y < y + h) {
+                s_orch_hov_idx = s_orch_btn_n;
+            }
+            s_orch_btn_n++;
+        }
+        if (s_orch_hov_x >= x && s_orch_hov_x < x + w &&
+            s_orch_hov_y >= y && s_orch_hov_y < y + h) {
+            flags |= UI_BTN_HOVER;
+            if (s_orch_down_wnd == s_orch_paint_wnd &&
+                s_orch_down_x >= x && s_orch_down_x < x + w &&
+                s_orch_down_y >= y && s_orch_down_y < y + h) {
+                flags |= UI_BTN_PRESSED;
+            }
+        }
+    }
+    return flags;
+}
+
 void orch_btn(GDEV *dev, int x, int y, int w, int h, const char *label, int hot)
 {
     RECT r;
@@ -91,7 +180,7 @@ void orch_btn(GDEV *dev, int x, int y, int w, int h, const char *label, int hot)
     r.left = (H)x; r.top = (H)y; r.right = (H)(x + w); r.bottom = (H)(y + h);
     pal = ui_btn_pal_dark();
     if (hot) pal.text = ORCH_COL_AMBER;
-    ui_button_draw(dev, &r, label, hot ? UI_BTN_CHECKED : UI_BTN_NORMAL, &pal);
+    ui_button_draw(dev, &r, label, orch_btn_flags_at(x, y, w, h, hot), &pal);
 }
 
 void orch_meter(GDEV *dev, int x, int y, int w, int h, int pct)

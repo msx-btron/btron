@@ -1024,6 +1024,7 @@ static void piano_paint(WND *wnd, GDEV *dev)
     orch_check(dev != 0, __LINE__);
     orch_check(v != 0, __LINE__);
     if (!dev || !v) return;
+    orch_btn_begin_paint(wnd);
     w = (int)dev->width;
     h = (int)dev->height;
     if (w < 1) w = 1;
@@ -1296,6 +1297,7 @@ static void piano_event(WND *wnd, const EVT *evt)
     orch_check(wnd != 0, __LINE__);
     orch_check(evt != 0, __LINE__);
     if (!wnd || !evt) return;
+    orch_btn_track(wnd, evt);
     orch_client(wnd, evt, &x, &y, &w, &h);
     if (evt->type == EV_BUT_UP) {
         drag_up(w, h);

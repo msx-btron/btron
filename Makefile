@@ -3215,7 +3215,7 @@ $(TEST_CAB_DND_BIN): $(TEST_CAB_DND_OBJS)
 # BeOS Chat & TRON IPC Pub/Sub Test Suite
 TEST_CHAT_SRCS = verify/tests/test_chat.c src/apps/chat/chat.c src/apps/chat/chat_xml.c \
                  src/desktop/tip/japanese/mozc_kkc.c src/desktop/font/troncode.c src/desktop/font/jis_fonts.c src/desktop/font/tibetan_fonts.c \
-                 src/desktop/window/wnd.c src/desktop/display/dp_core.c src/apps/chokanji/pmc.c
+                 src/desktop/window/wnd.c src/desktop/window/app_menu.c src/desktop/display/dp_core.c src/apps/chokanji/pmc.c
 TEST_CHAT_OBJS = $(TEST_CHAT_SRCS:.c=.test.o)
 TEST_CHAT_BIN  = ./.build/test_chat
 

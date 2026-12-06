@@ -15,6 +15,9 @@ enum {
 int orch_lay_mode(int w, int h);
 void orch_fill(GDEV *dev, int x, int y, int w, int h, COLOR col);
 void orch_text(GDEV *dev, int x, int y, const char *s, COLOR col);
+void orch_btn_begin_paint(WND *wnd);
+void orch_btn_track(WND *wnd, const EVT *evt);
+unsigned orch_btn_flags_at(int x, int y, int w, int h, int hot);
 void orch_btn(GDEV *dev, int x, int y, int w, int h, const char *label, int hot);
 void orch_meter(GDEV *dev, int x, int y, int w, int h, int pct);
 int orch_fmt_u(char *dst, int cap, unsigned v);

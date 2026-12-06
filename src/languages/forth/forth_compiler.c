@@ -1920,15 +1920,54 @@ __attribute__((weak)) void wnd_inval_damage_rect(const RECT *r) {
     (void)r;
 }
 
-static ForthVM s_forth_vm;
-static ForthVMDefaultBuffers s_forth_bufs;
-static int s_vm_initialized = 0;
+typedef struct ForthContext {
+    ForthVM vm;
+    ForthVMDefaultBuffers bufs;
+    int initialized;
+    char emit_buf[256];
+    size_t emit_idx;
+} ForthContext;
+
+static ForthContext s_default_forth_ctx;
+#if BTRON_HOSTED
+static __thread ForthContext *s_active_forth_ctx = NULL;
+#else
+static ForthContext *s_active_forth_ctx = NULL;
+#endif
+
+static inline ForthContext *forth_active_ctx(void) {
+    return s_active_forth_ctx ? s_active_forth_ctx : &s_default_forth_ctx;
+}
+
+ForthContext *forth_context_create(void) {
+    return (ForthContext *)calloc(1, sizeof(ForthContext));
+}
+
+void forth_context_destroy(ForthContext *ctx) {
+    if (!ctx) return;
+    if (s_active_forth_ctx == ctx) s_active_forth_ctx = NULL;
+    free(ctx);
+}
+
+void forth_set_context(ForthContext *ctx) {
+    s_active_forth_ctx = ctx;
+}
+
+#define s_forth_vm       (forth_active_ctx()->vm)
+#define s_forth_bufs     (forth_active_ctx()->bufs)
+#define s_vm_initialized (forth_active_ctx()->initialized)
+#define s_emit_buf       (forth_active_ctx()->emit_buf)
+#define s_emit_idx       (forth_active_ctx()->emit_idx)
+
+#if BTRON_HOSTED
+static __thread ShellOutputFn s_clu_out = NULL;
+static __thread void *s_clu_ud = NULL;
+#else
 static ShellOutputFn s_clu_out = NULL;
 static void *s_clu_ud = NULL;
+#endif
 
 static void clu_forth_reset_vm(void);
-static char s_emit_buf[256];
-static size_t s_emit_idx = 0;
 static void clu_forth_flush(void);
 static int clu_forth_include_file(ForthVM *vm, const char *path);
 
@@ -1993,20 +2032,32 @@ static WND *s_forth_active_wnd = NULL;
 static ID s_forth_tskid = 0;
 static char s_forth_script_path[256];
 static volatile bool s_forth_task_running = false;
+static void *s_forth_task_owner = NULL;
+static ForthContext *s_forth_task_ctx = NULL;
+static ShellOutputFn s_forth_task_out = NULL;
 static int s_forth_job_fbc = 0;
 static int clu_forth_run_fbc(ForthVM *vm, const char *path);
 
 static void forth_worker_task(VW exinf) {
     (void)exinf;
+    forth_set_context(s_forth_task_ctx);
+    s_clu_out = s_forth_task_out;
+    s_clu_ud  = s_forth_task_owner;
     s_forth_task_running = true;
     clu_forth_reset_vm();
     if (s_forth_job_fbc) clu_forth_run_fbc(&s_forth_vm, s_forth_script_path);
     else clu_forth_include_file(&s_forth_vm, s_forth_script_path);
     clu_forth_flush();
+    ShellOutputFn done_out = s_forth_task_out;
+    void *done_ud = s_forth_task_owner;
     s_forth_task_running = false;
+    s_forth_task_owner = NULL;
+    s_forth_task_ctx = NULL;
+    s_forth_task_out = NULL;
     s_forth_tskid = 0;
-    /* Notify terminal to redraw prompt now that foreground Forth exited */
-    if (s_clu_out) s_clu_out("", COLOR_WHITE, s_clu_ud);
+    forth_set_context(NULL);
+    /* Notify owning terminal to redraw prompt now that foreground Forth exited */
+    if (done_out) done_out("", COLOR_WHITE, done_ud);
 }
 
 static void forth_wnd_destroy(WND *wnd) {
@@ -3487,6 +3538,9 @@ static void forth_start_image(const char *path) {
     strncpy(s_forth_script_path, path, sizeof(s_forth_script_path) - 1);
     s_forth_script_path[sizeof(s_forth_script_path) - 1] = '\0';
     s_forth_job_fbc = 1;
+    s_forth_task_owner = s_clu_ud;
+    s_forth_task_out   = s_clu_out;
+    s_forth_task_ctx   = forth_active_ctx();
     s_forth_vm.halted = false;
     memset(&ctsk, 0, sizeof(ctsk));
     ctsk.exinf = 0;
@@ -3501,6 +3555,9 @@ static void forth_start_image(const char *path) {
         snprintf(msg, sizeof(msg), "Forth image started [task %d]: %s", (int)s_forth_tskid, path);
         forth_say(msg, COLOR_GREEN);
     } else {
+        s_forth_task_owner = NULL;
+        s_forth_task_ctx = NULL;
+        s_forth_task_out = NULL;
         (void)clu_forth_run_fbc(&s_forth_vm, path);
     }
 }
@@ -3810,13 +3867,20 @@ int clu_forth_is_running(void) {
     return s_forth_task_running ? 1 : 0;
 }
 
+int clu_forth_is_running_for(const void *owner) {
+    if (!s_forth_task_running) return 0;
+    if (!owner) return 1;
+    return (s_forth_task_owner == owner) ? 1 : 0;
+}
+
 void clu_forth_feed_key(int key) {
     forth_enqueue_key(key);
 }
 
 int clu_forth_interrupt(void) {
     int was_running = s_forth_task_running ? 1 : 0;
-    s_forth_vm.halted = true;
+    ForthContext *ctx = s_forth_task_ctx ? s_forth_task_ctx : forth_active_ctx();
+    ctx->vm.halted = true;
     forth_enqueue_key(3);
     if (s_forth_tskid > 0) {
         wup_tsk(s_forth_tskid);
@@ -3825,7 +3889,8 @@ int clu_forth_interrupt(void) {
         for (int i = 0; i < BTRON_COPY_MAX_JOBS; i++) {
             btron_file_copy_cancel(i);
         }
-        forth_say("^C [FORTH] Script interrupted.", COLOR_RED);
+        if (s_forth_task_out) s_forth_task_out("^C [FORTH] Script interrupted.", COLOR_RED, s_forth_task_owner);
+        else forth_say("^C [FORTH] Script interrupted.", COLOR_RED);
     }
     return was_running;
 }

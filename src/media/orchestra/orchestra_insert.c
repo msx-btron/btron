@@ -110,6 +110,7 @@ static void insert_paint(WND *wnd, GDEV *dev)
     orch_check(dev != 0, __LINE__);
     orch_check(v != 0, __LINE__);
     if (!dev || !v) return;
+    orch_btn_begin_paint(wnd);
     w = (int)dev->width;
     h = (int)dev->height;
     if (w < 1) w = 1;
@@ -191,7 +192,9 @@ static void insert_event(WND *wnd, const EVT *evt)
     int x, y, w, h;
     orch_check(wnd != 0, __LINE__);
     orch_check(evt != 0, __LINE__);
-    if (!wnd || !evt || evt->type != EV_BUT_DOWN) return;
+    if (!wnd || !evt) return;
+    orch_btn_track(wnd, evt);
+    if (evt->type != EV_BUT_DOWN) return;
     orch_client(wnd, evt, &x, &y, &w, &h);
     insert_click(x, y, w, h);
     (void)inval_wnd(wnd);

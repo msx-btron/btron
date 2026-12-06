@@ -352,7 +352,7 @@ void btron_desktop_step(void) {
     (void)comp_pass(&s_posix_comp);
 }
 
-extern volatile int g_posix_reboot_requested;
+__attribute__((weak)) volatile int g_posix_reboot_requested = 0;
 
 int main(int argc, char **argv) {
     (void)argc;

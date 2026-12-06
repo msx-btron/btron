@@ -911,10 +911,10 @@ static void draw_retro_window_frame(GDEV *dev, WND *wnd, BOOL layer_records) {
     drw_rec(dev, &body);
 
     RECT inner_b;
-    inner_b.left = body.left + 2;
-    inner_b.top = body.top + 2;
-    inner_b.right = body.right - 2;
-    inner_b.bottom = body.bottom - 2;
+    inner_b.left = body.left + 3;
+    inner_b.top = body.top + 3;
+    inner_b.right = body.right - 3;
+    inner_b.bottom = body.bottom - 3;
     drw_rec(dev, &inner_b);
 
     if (wnd->attr & WND_ATTR_TITLE) {
@@ -1118,6 +1118,28 @@ static void redraw_all_windows_clip_impl(const RECT *damage, BOOL blit_only) {
             COLOR *dst = &g_screen_dev->pixels[(dest_y + cy) * g_screen_dev->width + dest_x + cx0];
 
             btron_row_copy_skip_zero(dst, src, (int)span);
+        }
+
+        /* Seamless T-junction weld: where a 4px pane separator (BLACK/LTGRAY/LTGRAY/BLACK)
+         * meets the 4px window frame border, bridge the 1px inner black border with LTGRAY. */
+        if (border == 4 && g_screen_dev->pixels) {
+            const COLOR *cp = wnd->dev->pixels;
+            H cw = wnd->dev->width, ch = wnd->dev->height;
+            for (H y = 0; y + 3 < ch; y++) {
+                COLOR l0 = cp[y * cw], l1 = cp[(y + 1) * cw], l2 = cp[(y + 2) * cw], l3 = cp[(y + 3) * cw];
+                if ((l0 & 0x00FFFFFFu) == 0 && (l3 & 0x00FFFFFFu) == 0 &&
+                    l1 == l2 && (l1 & 0x00FFFFFFu) != 0 && (l1 & 0x00FFFFFFu) != 0x00FFFFFFu) {
+                    RECT weld = { (H)(dest_x - 1), (H)(dest_y + y + 1), dest_x, (H)(dest_y + y + 3) };
+                    fill_rec(g_screen_dev, &weld, COLOR_LTGRAY);
+                }
+                COLOR r0 = cp[y * cw + (cw - 1)], r1 = cp[(y + 1) * cw + (cw - 1)];
+                COLOR r2 = cp[(y + 2) * cw + (cw - 1)], r3 = cp[(y + 3) * cw + (cw - 1)];
+                if ((r0 & 0x00FFFFFFu) == 0 && (r3 & 0x00FFFFFFu) == 0 &&
+                    r1 == r2 && (r1 & 0x00FFFFFFu) != 0 && (r1 & 0x00FFFFFFu) != 0x00FFFFFFu) {
+                    RECT weld = { (H)(dest_x + cw), (H)(dest_y + y + 1), (H)(dest_x + cw + 1), (H)(dest_y + y + 3) };
+                    fill_rec(g_screen_dev, &weld, COLOR_LTGRAY);
+                }
+            }
         }
         t_blit += btron_render_perf_us() - t_mark;
     }
