@@ -4,6 +4,7 @@
  */
 
 #include <btron/tad_browser.h>
+#include <btron/ui_scrollbar.h>
 #include <btron/troncode.h>
 #include <btron/event.h>
 #include <btron/error.h>
@@ -2500,81 +2501,26 @@ static void tad_draw_hscrollbar(TAD_BROWSER *tb, GDEV *dev) {
     if (dev->height <= 90 || dev->width <= 60) return;
     tad_hsbar_t sb;
     tad_hsbar_layout(tb, dev, &sb);
-    const int sx = sb.bar.left, sy = sb.bar.top, sw = sb.bar.right - sb.bar.left;
-    const COLOR btn_pen = sb.overflow ? COLOR_BLACK : COLOR_DKGRAY;
+    UI_SB_PAL pal = ui_sb_pal_light();
+    ui_scrollbar_draw_h(dev, &sb.bar, tb->max_content_width, tb->page_width, tb->scroll_x,
+                        tb->hsb_dragging ? UI_SB_HIT_THUMB : UI_SB_HIT_NONE, &pal);
 
-    fill_rec(dev, &sb.bar, COLOR_LTGRAY);
-    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
-    drw_lin(dev, sx, sy, sx + sw, sy);
-    drw_lin(dev, sx + TAD_HSB_BTN, sy, sx + TAD_HSB_BTN, sy + TAD_HSB_H - 1);
-    drw_lin(dev, sx + sw - TAD_HSB_BTN, sy, sx + sw - TAD_HSB_BTN, sy + TAD_HSB_H - 1);
-
-    fill_rec(dev, &sb.left_btn, COLOR_LTGRAY);
-    drw_rec(dev, &sb.left_btn);
-    set_col(dev, btn_pen, COLOR_LTGRAY);
-    drw_lin(dev, sx + 4, sy + 8, sx + 11, sy + 4);
-    drw_lin(dev, sx + 4, sy + 8, sx + 11, sy + 12);
-    drw_lin(dev, sx + 11, sy + 4, sx + 11, sy + 12);
-
-    const int rx = sb.right_btn.left;
-    fill_rec(dev, &sb.right_btn, COLOR_LTGRAY);
-    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
-    drw_rec(dev, &sb.right_btn);
-    set_col(dev, btn_pen, COLOR_LTGRAY);
-    drw_lin(dev, rx + 11, sy + 8, rx + 4, sy + 4);
-    drw_lin(dev, rx + 11, sy + 8, rx + 4, sy + 12);
-    drw_lin(dev, rx + 4, sy + 4, rx + 4, sy + 12);
-
-    fill_rec(dev, &sb.thumb, sb.overflow ? COLOR_GRAY : COLOR_LTGRAY);
-    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
-    drw_rec(dev, &sb.thumb);
-    drw_lin(dev, sb.thumb.left, sb.thumb.top, sb.thumb.right - 1, sb.thumb.top);
-    drw_lin(dev, sb.thumb.left, sb.thumb.top, sb.thumb.left, sb.thumb.bottom - 1);
-    drw_lin(dev, sb.thumb.left, sb.thumb.bottom - 1, sb.thumb.right - 1, sb.thumb.bottom - 1);
-    drw_lin(dev, sb.thumb.right - 1, sb.thumb.top, sb.thumb.right - 1, sb.thumb.bottom - 1);
-
-    /* Corner junction between vertical and horizontal scrollbars */
-    RECT corner = { dev->width - TAD_SB_W, sy, dev->width, sy + TAD_HSB_H };
-    fill_rec(dev, &corner, COLOR_LTGRAY);
-    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
-    drw_rec(dev, &corner);
+    /* Corner junction between vertical and horizontal scrollbars (flush with frame) */
+    RECT corner = { (H)(dev->width - TAD_SB_W), sb.bar.top, dev->width, (H)(sb.bar.top + TAD_HSB_H) };
+    fill_rec(dev, &corner, pal.arrow_bg);
+    set_col(dev, pal.border, pal.arrow_bg);
+    drw_lin(dev, corner.left, corner.top, (H)(corner.right - 1), corner.top);
+    drw_lin(dev, corner.left, corner.top, corner.left, (H)(corner.bottom - 1));
+    set_col(dev, COLOR_BLACK, COLOR_WHITE);
 }
 
 static void tad_draw_scrollbar(TAD_BROWSER *tb, GDEV *dev) {
     if (dev->height <= 75) return;
     tad_sbar_t sb;
     tad_sbar_layout(tb, dev, &sb);
-    const int sx = sb.bar.left, sy = sb.bar.top, sh = sb.bar.bottom - sb.bar.top;
-    const COLOR btn_pen = sb.overflow ? COLOR_BLACK : COLOR_DKGRAY;
-
-    fill_rec(dev, &sb.bar, COLOR_LTGRAY);
-    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
-    drw_lin(dev, sx, sy + TAD_SB_BTN, sx + TAD_SB_W - 1, sy + TAD_SB_BTN);
-    drw_lin(dev, sx, sy + sh - TAD_SB_BTN, sx + TAD_SB_W - 1, sy + sh - TAD_SB_BTN);
-
-    fill_rec(dev, &sb.up_btn, COLOR_LTGRAY);
-    drw_rec(dev, &sb.up_btn);
-    set_col(dev, btn_pen, COLOR_LTGRAY);
-    drw_lin(dev, sx + 8, sy + 4, sx + 4, sy + 11);
-    drw_lin(dev, sx + 8, sy + 4, sx + 12, sy + 11);
-    drw_lin(dev, sx + 4, sy + 11, sx + 12, sy + 11);
-
-    const int dy_b = sy + sh - TAD_SB_BTN;
-    fill_rec(dev, &sb.dn_btn, COLOR_LTGRAY);
-    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
-    drw_rec(dev, &sb.dn_btn);
-    set_col(dev, btn_pen, COLOR_LTGRAY);
-    drw_lin(dev, sx + 4, dy_b + 5, sx + 12, dy_b + 5);
-    drw_lin(dev, sx + 4, dy_b + 5, sx + 8, dy_b + 12);
-    drw_lin(dev, sx + 12, dy_b + 5, sx + 8, dy_b + 12);
-
-    fill_rec(dev, &sb.thumb, sb.overflow ? COLOR_GRAY : COLOR_LTGRAY);
-    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
-    drw_rec(dev, &sb.thumb);
-    drw_lin(dev, sb.thumb.left, sb.thumb.top, sb.thumb.right - 1, sb.thumb.top);
-    drw_lin(dev, sb.thumb.left, sb.thumb.top, sb.thumb.left, sb.thumb.bottom - 1);
-    drw_lin(dev, sb.thumb.left, sb.thumb.bottom - 1, sb.thumb.right - 1, sb.thumb.bottom - 1);
-    drw_lin(dev, sb.thumb.right - 1, sb.thumb.top, sb.thumb.right - 1, sb.thumb.bottom - 1);
+    UI_SB_PAL pal = ui_sb_pal_light();
+    ui_scrollbar_draw_v(dev, &sb.bar, tb->doc_height, tb->page_height, tb->scroll_y,
+                        tb->sb_dragging ? UI_SB_HIT_THUMB : UI_SB_HIT_NONE, &pal);
 }
 
 void tad_browser_paint(TAD_BROWSER *tb, GDEV *dev, const RECT *client_rect) {
@@ -2867,7 +2813,11 @@ void tad_browser_paint(TAD_BROWSER *tb, GDEV *dev, const RECT *client_rect) {
     /* ── 4. Status Bar Footer (Bottom: height-22 .. height) ────────────────── */
     RECT status_r = { 0, dev->height - 22, dev->width, dev->height };
     fill_rec(dev, &status_r, COLOR_LTGRAY);
-    drw_lin(dev, 0, dev->height - 22, dev->width, dev->height - 22);
+    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
+    drw_lin(dev, 0, dev->height - 22, (H)(dev->width - 1), dev->height - 22);
+    set_col(dev, COLOR_WHITE, COLOR_LTGRAY);
+    drw_lin(dev, 0, dev->height - 21, (H)(dev->width - 1), dev->height - 21);
+    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
 
     if (tb->hovered_link_idx >= 0 && tb->hovered_link_idx < tb->span_count) {
         TAD_SPAN *s = &tb->spans[tb->hovered_link_idx];

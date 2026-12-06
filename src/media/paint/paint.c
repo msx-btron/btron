@@ -8,6 +8,7 @@
 #include <btron/event.h>
 #include <btron/error.h>
 #include <btron/app_menu.h>
+#include <btron/ui_scrollbar.h>
 #include <btron/troncode.h>
 #include <btron/image_decode.h>
 #include <stdint.h>
@@ -301,7 +302,7 @@ static void paint_sbar_layout(PaintViewer *pv, GDEV *dev, paint_sbar_t *sb, BOOL
         sb->thumb.top = by + 2; sb->thumb.bottom = by + PAINT_SB_W - 2;
     } else {
         int bx  = dev->width - PAINT_SB_W;
-        int by0 = PAINT_MENU_H;
+        int by0 = PAINT_MENU_H + 1;
         int by1 = dev->height - PAINT_STATUS_H - PAINT_SB_W;
         sb->bar.left = bx; sb->bar.top = by0; sb->bar.right = bx + PAINT_SB_W; sb->bar.bottom = by1;
         sb->a_btn.left = bx; sb->a_btn.right = bx + PAINT_SB_W;
@@ -333,59 +334,23 @@ static void paint_draw_scrollbar(PaintViewer *pv, GDEV *dev, BOOL horiz) {
     if (horiz && dev->width < 2 * PAINT_SB_BTN + 2) return;
     if (!horiz && dev->height <= PAINT_MENU_H + PAINT_STATUS_H + 2 * PAINT_SB_BTN) return;
 
-    const COLOR pen = sb.overflow ? COLOR_BLACK : COLOR_DKGRAY;
-    fill_rec(dev, &sb.bar, COLOR_LTGRAY);
-    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
-
+    paint_view_t v;
+    paint_compute(pv, dev, &v);
+    UI_SB_PAL pal = ui_sb_pal_light();
     if (horiz) {
-        const int ty = sb.bar.top, by = sb.bar.bottom;
-        drw_lin(dev, sb.bar.left, sb.a_btn.right, sb.bar.left, by - 1);
-        drw_lin(dev, sb.b_btn.left, ty, sb.b_btn.left, by);
-
-        fill_rec(dev, &sb.a_btn, COLOR_LTGRAY);
-        drw_rec(dev, &sb.a_btn);
-        set_col(dev, pen, COLOR_LTGRAY);
-        int ax = sb.a_btn.left;
-        drw_lin(dev, ax + 11, ty + 4,  ax + 4,  ty + 8);
-        drw_lin(dev, ax + 4,  ty + 8,  ax + 11, ty + 12);
-        drw_lin(dev, ax + 11, ty + 4,  ax + 11, ty + 12);
-
-        fill_rec(dev, &sb.b_btn, COLOR_LTGRAY);
-        drw_rec(dev, &sb.b_btn);
-        set_col(dev, pen, COLOR_LTGRAY);
-        int bx = sb.b_btn.left;
-        drw_lin(dev, bx + 5,  ty + 4,  bx + 12, ty + 8);
-        drw_lin(dev, bx + 12, ty + 8,  bx + 5,  ty + 12);
-        drw_lin(dev, bx + 5,  ty + 4,  bx + 5,  ty + 12);
+        ui_scrollbar_draw_h(dev, &sb.bar, v.content_w, v.view_w, pv->scroll_x,
+                            pv->sb_drag_h ? UI_SB_HIT_THUMB : UI_SB_HIT_NONE, &pal);
+        /* Corner junction between vertical and horizontal scrollbars (flush with frame) */
+        RECT corner = { (H)(dev->width - PAINT_SB_W), sb.bar.top, dev->width, sb.bar.bottom };
+        fill_rec(dev, &corner, pal.arrow_bg);
+        set_col(dev, pal.border, pal.arrow_bg);
+        drw_lin(dev, corner.left, corner.top, (H)(corner.right - 1), corner.top);
+        drw_lin(dev, corner.left, corner.top, corner.left, (H)(corner.bottom - 1));
+        set_col(dev, COLOR_BLACK, COLOR_WHITE);
     } else {
-        const int sx = sb.bar.left, ex = sb.bar.right;
-        drw_lin(dev, sx, sb.a_btn.bottom, ex - 1, sb.a_btn.bottom);
-        drw_lin(dev, sx, sb.b_btn.top, ex - 1, sb.b_btn.top);
-
-        fill_rec(dev, &sb.a_btn, COLOR_LTGRAY);
-        drw_rec(dev, &sb.a_btn);
-        set_col(dev, pen, COLOR_LTGRAY);
-        int ay = sb.a_btn.top;
-        drw_lin(dev, sx + 8, ay + 4,  sx + 4,  ay + 11);
-        drw_lin(dev, sx + 8, ay + 4,  sx + 12, ay + 11);
-        drw_lin(dev, sx + 4, ay + 11, sx + 12, ay + 11);
-
-        fill_rec(dev, &sb.b_btn, COLOR_LTGRAY);
-        drw_rec(dev, &sb.b_btn);
-        set_col(dev, pen, COLOR_LTGRAY);
-        int by = sb.b_btn.top;
-        drw_lin(dev, sx + 4,  by + 5,  sx + 12, by + 5);
-        drw_lin(dev, sx + 4,  by + 5,  sx + 8,  by + 12);
-        drw_lin(dev, sx + 12, by + 5,  sx + 8,  by + 12);
+        ui_scrollbar_draw_v(dev, &sb.bar, v.content_h, v.view_h, pv->scroll_y,
+                            pv->sb_drag_v ? UI_SB_HIT_THUMB : UI_SB_HIT_NONE, &pal);
     }
-
-    fill_rec(dev, &sb.thumb, sb.overflow ? COLOR_GRAY : COLOR_LTGRAY);
-    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
-    drw_rec(dev, &sb.thumb);
-    drw_lin(dev, sb.thumb.left, sb.thumb.top, sb.thumb.right - 1, sb.thumb.top);
-    drw_lin(dev, sb.thumb.left, sb.thumb.top, sb.thumb.left, sb.thumb.bottom - 1);
-    drw_lin(dev, sb.thumb.left, sb.thumb.bottom - 1, sb.thumb.right - 1, sb.thumb.bottom - 1);
-    drw_lin(dev, sb.thumb.right - 1, sb.thumb.top, sb.thumb.right - 1, sb.thumb.bottom - 1);
 }
 
 /* ── Canvas backdrop (checkerboard / solid) ──────────────────────────────── */
@@ -476,7 +441,11 @@ static void paint_draw_image(PaintViewer *pv, GDEV *dev) {
 static void paint_draw_status(PaintViewer *pv, GDEV *dev) {
     RECT status = { 0, dev->height - PAINT_STATUS_H, dev->width, dev->height };
     fill_rec(dev, &status, COLOR_LTGRAY);
-    drw_lin(dev, 0, dev->height - PAINT_STATUS_H, dev->width, dev->height - PAINT_STATUS_H);
+    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
+    drw_lin(dev, 0, dev->height - PAINT_STATUS_H, (H)(dev->width - 1), dev->height - PAINT_STATUS_H);
+    set_col(dev, COLOR_WHITE, COLOR_LTGRAY);
+    drw_lin(dev, 0, dev->height - PAINT_STATUS_H + 1, (H)(dev->width - 1), dev->height - PAINT_STATUS_H + 1);
+    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
 
     char msg[256];
 #if BTRON_HOSTED

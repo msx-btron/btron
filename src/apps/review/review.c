@@ -11,6 +11,7 @@
 #include <btron/libc_shim.h>
 #include <btron/troncode.h>
 #include <btron/app_menu.h>
+#include <btron/ui_scrollbar.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -228,97 +229,23 @@ int review_export_incremental_pdf(ReviewApp *app, const char *out_pdf_path) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Scrollbar Rendering (Canonical BTRON 3D Steppers & Elevators)       */
+/* System Scrollbar Wrappers (include/btron/ui_scrollbar.h)            */
 /* ------------------------------------------------------------------ */
 
 static void paint_scrollbar_v(GDEV *dev, int x, int y, int w, int h,
                               int scroll, int max_scroll, int view_h)
 {
-    RECT bg = { (H)x, (H)y, (H)(x + w), (H)(y + h) };
-    fill_rec(dev, &bg, COLOR_LTGRAY);
-    drw_lin(dev, (H)x, (H)y, (H)x, (H)(y + h));
-
-    /* Up Button */
-    RECT up_btn = { (H)x, (H)y, (H)(x + w), (H)(y + 16) };
-    fill_rec(dev, &up_btn, COLOR_LTGRAY);
-    drw_rec(dev, &up_btn);
-    drw_lin(dev, (H)(x + 8), (H)(y + 4), (H)(x + 4),  (H)(y + 11));
-    drw_lin(dev, (H)(x + 8), (H)(y + 4), (H)(x + 12), (H)(y + 11));
-    drw_lin(dev, (H)(x + 4), (H)(y + 11), (H)(x + 12), (H)(y + 11));
-
-    /* Down Button */
-    int dy_b = y + h - 16;
-    RECT dn_btn = { (H)x, (H)dy_b, (H)(x + w), (H)(y + h) };
-    fill_rec(dev, &dn_btn, COLOR_LTGRAY);
-    drw_rec(dev, &dn_btn);
-    drw_lin(dev, (H)(x + 4),  (H)(dy_b + 5), (H)(x + 12), (H)(dy_b + 5));
-    drw_lin(dev, (H)(x + 4),  (H)(dy_b + 5), (H)(x + 8),  (H)(dy_b + 12));
-    drw_lin(dev, (H)(x + 12), (H)(dy_b + 5), (H)(x + 8),  (H)(dy_b + 12));
-
-    /* Elevator Thumb */
-    int track_y = y + 16;
-    int track_h = h - 32;
-    if (track_h > 20) {
-        int thumb_h = (max_scroll > 0) ? (track_h * view_h) / (view_h + max_scroll) : track_h;
-        if (thumb_h < 16) thumb_h = 16;
-        if (thumb_h > track_h) thumb_h = track_h;
-
-        int thumb_y = track_y;
-        if (max_scroll > 0) {
-            thumb_y = track_y + (scroll * (track_h - thumb_h)) / max_scroll;
-        }
-
-        RECT thumb = { (H)(x + 1), (H)thumb_y, (H)(x + w - 1), (H)(thumb_y + thumb_h) };
-        fill_rec(dev, &thumb, COLOR_GRAY);
-        drw_rec(dev, &thumb);
-        drw_lin(dev, (H)(x + 2), (H)(thumb_y + 1), (H)(x + w - 3), (H)(thumb_y + 1));
-        drw_lin(dev, (H)(x + 2), (H)(thumb_y + 1), (H)(x + 2), (H)(thumb_y + thumb_h - 2));
-    }
+    RECT r = { (H)x, (H)y, (H)(x + w), (H)(y + h) };
+    UI_SB_PAL pal = ui_sb_pal_light();
+    ui_scrollbar_draw_v(dev, &r, view_h + max_scroll, view_h, scroll, UI_SB_HIT_NONE, &pal);
 }
 
 static void paint_scrollbar_h(GDEV *dev, int x, int y, int w, int h,
                               int scroll, int max_scroll, int view_w)
 {
-    RECT bg = { (H)x, (H)y, (H)(x + w), (H)(y + h) };
-    fill_rec(dev, &bg, COLOR_LTGRAY);
-    drw_lin(dev, (H)x, (H)y, (H)(x + w), (H)y);
-
-    /* Left Button */
-    RECT lt_btn = { (H)x, (H)y, (H)(x + 16), (H)(y + h) };
-    fill_rec(dev, &lt_btn, COLOR_LTGRAY);
-    drw_rec(dev, &lt_btn);
-    drw_lin(dev, (H)(x + 4), (H)(y + 8), (H)(x + 11), (H)(y + 4));
-    drw_lin(dev, (H)(x + 4), (H)(y + 8), (H)(x + 11), (H)(y + 12));
-    drw_lin(dev, (H)(x + 11), (H)(y + 4), (H)(x + 11), (H)(y + 12));
-
-    /* Right Button */
-    int rx_b = x + w - 16;
-    RECT rt_btn = { (H)rx_b, (H)y, (H)(x + w), (H)(y + h) };
-    fill_rec(dev, &rt_btn, COLOR_LTGRAY);
-    drw_rec(dev, &rt_btn);
-    drw_lin(dev, (H)(rx_b + 5), (H)(y + 4),  (H)(rx_b + 12), (H)(y + 8));
-    drw_lin(dev, (H)(rx_b + 5), (H)(y + 12), (H)(rx_b + 12), (H)(y + 8));
-    drw_lin(dev, (H)(rx_b + 5), (H)(y + 4),  (H)(rx_b + 5),  (H)(y + 12));
-
-    /* Elevator Thumb */
-    int track_x = x + 16;
-    int track_w = w - 32;
-    if (track_w > 20) {
-        int thumb_w = (max_scroll > 0) ? (track_w * view_w) / (view_w + max_scroll) : track_w;
-        if (thumb_w < 16) thumb_w = 16;
-        if (thumb_w > track_w) thumb_w = track_w;
-
-        int thumb_x = track_x;
-        if (max_scroll > 0) {
-            thumb_x = track_x + (scroll * (track_w - thumb_w)) / max_scroll;
-        }
-
-        RECT thumb = { (H)thumb_x, (H)(y + 1), (H)(thumb_x + thumb_w), (H)(y + h - 1) };
-        fill_rec(dev, &thumb, COLOR_GRAY);
-        drw_rec(dev, &thumb);
-        drw_lin(dev, (H)(thumb_x + 1), (H)(y + 2), (H)(thumb_x + thumb_w - 2), (H)(y + 2));
-        drw_lin(dev, (H)(thumb_x + 1), (H)(y + 2), (H)(thumb_x + 1), (H)(y + h - 3));
-    }
+    RECT r = { (H)x, (H)y, (H)(x + w), (H)(y + h) };
+    UI_SB_PAL pal = ui_sb_pal_light();
+    ui_scrollbar_draw_h(dev, &r, view_w + max_scroll, view_w, scroll, UI_SB_HIT_NONE, &pal);
 }
 
 /* ------------------------------------------------------------------ */
@@ -387,17 +314,19 @@ void review_render_page(ReviewApp *app, int page_num) {
     /* 1. Render Base Vector PDF Document */
     pdf_reader_render_page(app, page_num);
 
-    /* 2. Vertical & Horizontal Scrollbars */
-    paint_scrollbar_v(dev, avail_w, APP_MENU_BAR_HEIGHT, SCROLLBAR_SIZE, avail_h,
+    /* 2. Vertical & Horizontal System Scrollbars (flush below menu bar) */
+    paint_scrollbar_v(dev, avail_w, APP_MENU_BAR_HEIGHT + 1, SCROLLBAR_SIZE, avail_h - 1,
                       app->scroll_y, max_sy, avail_h);
     paint_scrollbar_h(dev, 0, APP_MENU_BAR_HEIGHT + avail_h, avail_w, SCROLLBAR_SIZE,
                       app->scroll_x, max_sx, avail_w);
 
-    /* Scrollbar junction corner */
+    /* Scrollbar junction corner (flush against frame / right rail) */
     RECT junc = { (H)avail_w, (H)(APP_MENU_BAR_HEIGHT + avail_h),
                   (H)(avail_w + SCROLLBAR_SIZE), (H)(APP_MENU_BAR_HEIGHT + avail_h + SCROLLBAR_SIZE) };
     fill_rec(dev, &junc, COLOR_LTGRAY);
-    drw_rec(dev, &junc);
+    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
+    drw_lin(dev, junc.left, junc.top, (H)(junc.right - 1), junc.top);
+    drw_lin(dev, junc.left, junc.top, junc.left, (H)(junc.bottom - 1));
 
     /* 3. Render Marginalia Right Rail (if window is wide enough) */
     if (rail_w > 0) {
