@@ -147,6 +147,11 @@ typedef struct {
     RECT                tools_menu_rect;
     RECT                tools_dropdown_rect;
 
+    /* Pointer position (client coords) for button Hover state */
+    int                 mouse_x, mouse_y;
+    bool                mouse_valid;
+    const RECT         *press_btn;      /* button captured on mouse-down */
+
     /* Button hit-test rects */
     RECT                btn_try_live;
     RECT                btn_install_mode;

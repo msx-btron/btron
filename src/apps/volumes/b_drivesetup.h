@@ -160,6 +160,10 @@ typedef struct {
 
     /* Storage Devices List scrollbar state (4 items high viewport) */
     int                 dev_scroll_offset;    /* 0..max(0, device_count - 4) */
+    int                 hover_btn;            /* action bar: 0=none, 1..5 hovered */
+    int                 dlg_hover_btn;        /* dialog: 0=none, 1=OK, 2=Cancel */
+    int                 dlg_press_btn;        /* dialog: captured on mouse-down */
+    int                 press_btn;            /* action bar: 0=none, 1..5 captured on mouse-down */
     bool                sb_dragging;          /* True while dragging scroll thumb */
     int                 sb_drag_start_y;      /* Initial mouse Y on thumb drag */
     int                 sb_drag_start_offset; /* Initial scroll offset on thumb drag */

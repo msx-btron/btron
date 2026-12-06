@@ -195,6 +195,9 @@ int main(void) {
     evt.pos.x = gst->btn_try_live.left + 5;
     evt.pos.y = gst->btn_try_live.top + 5;
     installer_event_handler(wnd, &evt);
+    evt.type = EV_BUT_UP;   /* buttons fire on release */
+    installer_event_handler(wnd, &evt);
+    evt.type = EV_BUT_DOWN;
     printf("  [PASS] Window UI, painting, and mouse event dispatch verified.\n");
 
     /* 10. Screen coordinate translation test (window offset at 80, 60) */
@@ -207,6 +210,9 @@ int main(void) {
     evt.pos.x = wnd->client.left + gst->btn_install_mode.left + 10;
     evt.pos.y = wnd->client.top  + gst->btn_install_mode.top  + 10;
     installer_event_handler(wnd, &evt);
+    evt.type = EV_BUT_UP;   /* buttons fire on release */
+    installer_event_handler(wnd, &evt);
+    evt.type = EV_BUT_DOWN;
     assert(gst->mode == INSTALLER_STATE_SETUP);
     printf("  [PASS] Mouse click with window offset (80,60) correctly triggered 'Install B-System...'.\n");
 
@@ -311,6 +317,9 @@ int main(void) {
     evt.pos.x = wnd->client.left + gst->btn_restart.left + 10;
     evt.pos.y = wnd->client.top  + gst->btn_restart.top  + 10;
     installer_event_handler(wnd, &evt);
+    evt.type = EV_BUT_UP;   /* buttons fire on release */
+    installer_event_handler(wnd, &evt);
+    evt.type = EV_BUT_DOWN;
     assert(g_test_reboot_called == 1);
 
     printf("  [PASS] Blank target drive automatically partitioned with ESP (0xEF), active BTRON (0x80), unique label %s, and restart handler verified.\n", gst->unique_disk_label);

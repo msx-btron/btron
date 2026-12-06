@@ -352,9 +352,10 @@ void btron_desktop_step(void) {
     (void)comp_pass(&s_posix_comp);
 }
 
+extern volatile int g_posix_reboot_requested;
+
 int main(int argc, char **argv) {
     (void)argc;
-    (void)argv;
 
 #if !defined(_WIN32)
     set_terminal_raw_tty();
@@ -399,5 +400,14 @@ int main(int argc, char **argv) {
     printf("[B-System] Shutting down B-System Retro OS Environment.\n");
     cls_dev(s_desktop_screen_dev);
     shutdown_sdl_backend();
+#if !defined(_WIN32)
+    if (g_posix_reboot_requested && argv && argv[0]) {
+        printf("[B-System] Rebooting: restarting %s ...\n", argv[0]);
+        fflush(stdout);
+        restore_terminal_tty();
+        execv(argv[0], argv);
+        perror("[B-System] reboot execv failed");
+    }
+#endif
     return 0;
 }

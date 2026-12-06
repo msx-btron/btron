@@ -635,3 +635,16 @@ void btron_cooperative_input_pump(void)
     if (s_posix_input_tskid > 0) wup_tsk(s_posix_input_tskid);
 }
 
+/* Hosted "reboot": never spin or fall through on a live desktop.  Flag a restart and ask the
+ * desktop loop to exit; main() then re-execs the binary after tearing SDL/tty state down. */
+volatile int g_posix_reboot_requested = 0;
+
+void btron_core_reboot(void)
+{
+    g_posix_reboot_requested = 1;
+    EVT ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = EV_WND_CLOSE;
+    (void)snd_evt(&ev);
+}
+

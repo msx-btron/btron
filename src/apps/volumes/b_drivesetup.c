@@ -27,6 +27,7 @@
 #include <fs/vol_api.h>
 #include <fs/volume.h>
 #include <btron/settings_dlg.h>
+#include <btron/ui_button.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -207,30 +208,51 @@ static void paint_beveled_box(GDEV *dev, const RECT *r, bool sunken) {
     (void)c_tl; (void)c_br;
 }
 
-/* 3D Push Button Widget */
-static void paint_ui_button(GDEV *dev, const RECT *r, const char *label, bool pressed, bool focused) {
-    if (!dev || !r) return;
-    fill_rec(dev, r, pressed ? DS_COL_PANEL_BG : DS_COL_BG);
-    drw_rec(dev, r);
+/* Push Button: Global Button Architecture pilot (include/btron/ui_button.h) */
+static void paint_ui_button_ex(GDEV *dev, const RECT *r, const char *label, unsigned flags) {
+    UI_BTN_PAL pal = ui_btn_pal_normal();
+    ui_button_draw(dev, r, label, flags, &pal);
+}
+/* Action-bar button flags: Hover / Pressed (only while no modal dialog is up). */
+static unsigned ds_bar_flags(const DriveSetupState *st, int id) {
+    if (st->active_dialog != DIALOG_NONE) return UI_BTN_NORMAL;
+    unsigned f = UI_BTN_NORMAL;
+    if (st->hover_btn == id) f |= UI_BTN_HOVER;
+    if (st->press_btn == id && st->hover_btn == id) f |= UI_BTN_PRESSED;
+    return f;
+}
 
-    /* 3D Relief edges */
-    drw_lin(dev, r->left + 1, r->top + 1, r->right - 2, r->top + 1);
-    drw_lin(dev, r->left + 1, r->top + 1, r->left + 1, r->bottom - 2);
-    drw_lin(dev, r->left + 1, r->bottom - 2, r->right - 2, r->bottom - 2);
-    drw_lin(dev, r->right - 2, r->top + 1, r->right - 2, r->bottom - 2);
+/* Which action-bar button (1..5) is under the pointer, 0 if none. */
+static int ds_bar_hit(const DS_Layout *lo, int x, int y) {
+    if (y < lo->btn1.top || y > lo->btn1.bottom) return 0;
+    const RECT *b[5] = { &lo->btn1, &lo->btn2, &lo->btn3, &lo->btn4, &lo->btn5 };
+    for (int i = 0; i < 5; i++) if (x >= b[i]->left && x <= b[i]->right) return i + 1;
+    return 0;
+}
 
-    /* Visual keyboard focus rectangle */
-    if (focused) {
-        RECT foc_r = { r->left + 2, r->top + 2, r->right - 2, r->bottom - 2 };
-        drw_rec(dev, &foc_r);
+/* Run the action for action-bar button id (called on mouse-up). */
+static void ds_bar_activate(WND *wnd, DriveSetupState *st, int id) {
+    switch (id) {
+    case 1: b_drivesetup_open_dialog(st, DIALOG_INIT_DISK); break;
+    case 2: b_drivesetup_open_dialog(st, DIALOG_CREATE_SLICE); break;
+    case 3: b_drivesetup_open_dialog(st, DIALOG_FORMAT_BFS); break;
+    case 4:
+        if (st->selected_dev_idx >= 0 && st->selected_part_idx >= 0 &&
+            st->selected_dev_idx < st->device_count) {
+            b_drivesetup_make_bootable(st, st->selected_dev_idx, st->selected_part_idx);
+        } else if (st->selected_dev_idx >= 0 && st->selected_dev_idx < st->device_count) {
+            b_drivesetup_make_disk_bootable(st, st->selected_dev_idx);
+        }
+        break;
+    case 5:
+        if (st->selected_dev_idx >= 0 && st->selected_part_idx >= 0) {
+            DriveSetupPartition *part = &st->devices[st->selected_dev_idx].partitions[st->selected_part_idx];
+            if (part->mounted) b_drivesetup_unmount(st, st->selected_dev_idx, st->selected_part_idx);
+            else               b_drivesetup_mount(st, st->selected_dev_idx, st->selected_part_idx);
+        }
+        break;
     }
-
-    int text_len = (int)strlen(label);
-    H tx = r->left + (r->right - r->left - text_len * 8) / 2;
-    if (tx < r->left + 4) tx = r->left + 4;
-    H ty = r->top + (r->bottom - r->top - 16) / 2;
-    if (pressed) { tx++; ty++; }
-    drw_tc_string(dev, tx, ty, label, focused ? COLOR_NAVY : DS_COL_TEXT_BLACK, pressed ? DS_COL_PANEL_BG : DS_COL_BG);
+    inval_wnd(wnd);
 }
 
 /* 3D Text Input Box Widget */
@@ -304,15 +326,39 @@ static void paint_dialog_frame(GDEV *dev, const RECT *dlg_r, const char *title) 
     drw_tc_string(dev, dlg_title.left + 8, dlg_title.top + 4, title, COLOR_WHITE, COLOR_NAVY);
 }
 
-/* Modal Dialog Action Buttons (OK / Cancel) */
+/* Modal Dialog Action Buttons (OK / Cancel): one geometry for paint AND hit-test */
+static int ds_dlg_margin(int dialog) { return dialog == DIALOG_FORMAT_BFS ? 40 : 30; }
+
+static void ds_dlg_btn_rects(const RECT *dlg_r, int margin, RECT *ok, RECT *ca) {
+    int d_bw = (dlg_r->right - dlg_r->left - margin * 2 - 20) / 2;
+    *ok = (RECT){ dlg_r->left + margin, dlg_r->bottom - 44, dlg_r->left + margin + d_bw, dlg_r->bottom - 14 };
+    *ca = (RECT){ dlg_r->right - margin - d_bw, dlg_r->bottom - 44, dlg_r->right - margin, dlg_r->bottom - 14 };
+}
+
+/* 1 = OK, 2 = Cancel, 0 = none */
+static int ds_dlg_hit(int dialog, const RECT *dlg_r, int x, int y) {
+    RECT ok, ca;
+    ds_dlg_btn_rects(dlg_r, ds_dlg_margin(dialog), &ok, &ca);
+    if (x >= ok.left && x <= ok.right && y >= ok.top && y <= ok.bottom) return 1;
+    if (x >= ca.left && x <= ca.right && y >= ca.top && y <= ca.bottom) return 2;
+    return 0;
+}
+
+static unsigned ds_dlg_flags(int id, bool is_default, bool focused) {
+    const DriveSetupState *st = &g_drivesetup_state;
+    unsigned f = (is_default ? UI_BTN_DEFAULT : 0) | (focused ? UI_BTN_FOCUSED : 0);
+    if (st->dlg_hover_btn == id) f |= UI_BTN_HOVER;
+    if (st->dlg_press_btn == id && st->dlg_hover_btn == id) f |= UI_BTN_PRESSED;
+    return f;
+}
+
 static void paint_dialog_buttons(GDEV *dev, const RECT *dlg_r, int margin,
                                  const char *ok_lbl, bool ok_foc,
                                  const char *ca_lbl, bool ca_foc) {
-    int d_bw = (dlg_r->right - dlg_r->left - margin * 2 - 20) / 2;
-    RECT d_btn_ok = { dlg_r->left + margin, dlg_r->bottom - 44, dlg_r->left + margin + d_bw, dlg_r->bottom - 14 };
-    RECT d_btn_ca = { dlg_r->right - margin - d_bw, dlg_r->bottom - 44, dlg_r->right - margin, dlg_r->bottom - 14 };
-    paint_ui_button(dev, &d_btn_ok, ok_lbl, false, ok_foc);
-    paint_ui_button(dev, &d_btn_ca, ca_lbl, false, ca_foc);
+    RECT d_btn_ok, d_btn_ca;
+    ds_dlg_btn_rects(dlg_r, margin, &d_btn_ok, &d_btn_ca);
+    paint_ui_button_ex(dev, &d_btn_ok, ok_lbl, ds_dlg_flags(1, true, ok_foc));
+    paint_ui_button_ex(dev, &d_btn_ca, ca_lbl, ds_dlg_flags(2, false, ca_foc));
 }
 
 /* ── Lifecycle & Operations API ─────────────────────────────────── */
@@ -2480,17 +2526,22 @@ void drivesetup_paint(WND *wnd, GDEV *dev) {
 
     /* 6. Action Pushbuttons Bar (Evenly Distributed) */
     int bw = lo.btn1.right - lo.btn1.left;
-    const char *lbl1 = (bw >= 90) ? "\xe3\x83\x87\xe3\x82\xa3\xe3\x82\xb9\xe3\x82\xaf\xe5\x88\x9d\xe6\x9c\x9f\xe5\x8c\x96..." : "\xe5\x88\x9d\xe6\x9c\x9f\xe5\x8c\x96...";
-    const char *lbl2 = (bw >= 90) ? "\xe5\x8c\xba\xe7\x94\xbb\xe4\xbd\x9c\xe6\x88\x90..." : "\xe4\xbd\x9c\xe6\x88\x90...";
-    const char *lbl3 = (bw >= 90) ? "B-FS \xe3\x83\x95\xe3\x82\xa9\xe3\x83\xbc\xe3\x83\x9e\xe3\x83\x83\xe3\x83\x88..." : "\xe6\x9b\xb8\xe5\xbc\x8f\xe5\x8c\x96...";
-    const char *lbl4 = (bw >= 90) ? "\xe3\x83\x96\xe3\x83\xbc\xe3\x83\x88\xe8\xa8\xad\xe5\xae\x9a" : "\xe3\x83\x96\xe3\x83\xbc\xe3\x83\x88";
-    const char *lbl5 = (bw >= 90) ? "\xe3\x83\x9e\xe3\x82\xa6\xe3\x83\xb3\xe3\x83\x88\xe5\x88\x87\xe6\x9b\xbf" : "\xe6\x8e\xa5\xe7\xb6\x9a";
+    bool sel_mounted = false;
+    if (st->selected_dev_idx >= 0 && st->selected_dev_idx < st->device_count &&
+        st->selected_part_idx >= 0)
+        sel_mounted = st->devices[st->selected_dev_idx].partitions[st->selected_part_idx].mounted;
+    bool wide = (bw >= 110);
+    const char *lbl1 = wide ? "Initialize..."   : "Init...";
+    const char *lbl2 = wide ? "Create Slice..." : "Slice...";
+    const char *lbl3 = wide ? "Format B-FS..."  : "Format...";
+    const char *lbl4 = wide ? "Make Bootable"   : "Boot";
+    const char *lbl5 = sel_mounted ? "Unmount" : "Mount";
 
-    paint_ui_button(dev, &lo.btn1, lbl1, false, false);
-    paint_ui_button(dev, &lo.btn2, lbl2, false, false);
-    paint_ui_button(dev, &lo.btn3, lbl3, false, false);
-    paint_ui_button(dev, &lo.btn4, lbl4, false, false);
-    paint_ui_button(dev, &lo.btn5, lbl5, false, false);
+    paint_ui_button_ex(dev, &lo.btn1, lbl1, ds_bar_flags(st, 1));
+    paint_ui_button_ex(dev, &lo.btn2, lbl2, ds_bar_flags(st, 2));
+    paint_ui_button_ex(dev, &lo.btn3, lbl3, ds_bar_flags(st, 3));
+    paint_ui_button_ex(dev, &lo.btn4, lbl4, ds_bar_flags(st, 4));
+    paint_ui_button_ex(dev, &lo.btn5, lbl5, ds_bar_flags(st, 5));
 
     /* 7. Status Bar at window bottom */
     fill_rec(dev, &lo.sb_stat, DS_COL_BG);
@@ -2523,8 +2574,8 @@ void drivesetup_paint(WND *wnd, GDEV *dev) {
                           (st->dlg_check_flags & 2) != 0, st->dlg_focus_idx == 3);
 
         paint_dialog_buttons(dev, &dlg_r, 30,
-                             "\xe5\x88\x9d\xe6\x9c\x9f\xe5\x8c\x96 (Init)", st->dlg_focus_idx == 4,
-                             "\xe5\x8f\x96\xe6\xb6\x88 (Cancel)", st->dlg_focus_idx == 5);
+                             "Initialize", st->dlg_focus_idx == 4,
+                             "Cancel", st->dlg_focus_idx == 5);
     } else if (st->active_dialog == DIALOG_CREATE_SLICE) {
         RECT dlg_r;
         drivesetup_calc_dialog_rect(dev->width, dev->height, 500, 270, &dlg_r);
@@ -2548,8 +2599,8 @@ void drivesetup_paint(WND *wnd, GDEV *dev) {
         paint_ui_radio(dev, dlg_r.left + 380, dlg_r.top + 104, "RAW (0x83)", st->dlg_radio_sel2 == 2, st->dlg_focus_idx == 6);
 
         paint_dialog_buttons(dev, &dlg_r, 30,
-                             "\xe4\xbd\x9c\xe6\x88\x90 (Create)", st->dlg_focus_idx == 7,
-                             "\xe5\x8f\x96\xe6\xb6\x88 (Cancel)", st->dlg_focus_idx == 8);
+                             "Create", st->dlg_focus_idx == 7,
+                             "Cancel", st->dlg_focus_idx == 8);
     } else if (st->active_dialog == DIALOG_CREATE_IMAGE) {
         RECT dlg_r;
         drivesetup_calc_dialog_rect(dev->width, dev->height, 500, 270, &dlg_r);
@@ -2569,8 +2620,8 @@ void drivesetup_paint(WND *wnd, GDEV *dev) {
         paint_ui_radio(dev, dlg_r.left + 320, dlg_r.top + 104, "B-FS V2 Volume (.vol)", st->dlg_radio_sel2 == 1, st->dlg_focus_idx == 5);
 
         paint_dialog_buttons(dev, &dlg_r, 30,
-                             "\xe4\xbd\x9c\xe6\x88\x90 (Create)", st->dlg_focus_idx == 6,
-                             "\xe5\x8f\x96\xe6\xb6\x88 (Cancel)", st->dlg_focus_idx == 7);
+                             "Create", st->dlg_focus_idx == 6,
+                             "Cancel", st->dlg_focus_idx == 7);
     } else if (st->active_dialog == DIALOG_FORMAT_BFS) {
         RECT dlg_r;
         drivesetup_calc_dialog_rect(dev->width, dev->height, 560, 410, &dlg_r);
@@ -2623,8 +2674,8 @@ void drivesetup_paint(WND *wnd, GDEV *dev) {
                       "\xe5\x89\xb2\xe5\xbd\x93\xe3\x82\xb0\xe3\x83\xab\xe3\x83\xbc\xe3\x83\x97: 24 AGs (65,536 blocks/AG)", COLOR_BLACK, DS_COL_CARD_BG);
 
         paint_dialog_buttons(dev, &dlg_r, 40,
-                             "\xe3\x83\x95\xe3\x82\xa9\xe3\x83\xbc\xe3\x83\x9e\xe3\x83\x83\xe3\x83\x88 (Format)", st->dlg_focus_idx == 11,
-                             "\xe5\x8f\x96\xe6\xb6\x88 (Cancel)", st->dlg_focus_idx == 12);
+                             "Format", st->dlg_focus_idx == 11,
+                             "Cancel", st->dlg_focus_idx == 12);
     } else if (st->active_dialog == DIALOG_WARN_WRITE) {
         RECT dlg_r;
         drivesetup_calc_dialog_rect(dev->width, dev->height, 520, 260, &dlg_r);
@@ -2663,8 +2714,8 @@ void drivesetup_paint(WND *wnd, GDEV *dev) {
                       COLOR_BLACK, DS_COL_BG);
 
         paint_dialog_buttons(dev, &dlg_r, 30,
-                             "\xe6\x9b\xb8\xe3\x81\x8d\xe8\xbe\xbc\xe3\x81\xbf\xe5\xae\x9f\xe8\xa1\x8c (Write)", st->dlg_focus_idx == 0,
-                             "\xe5\x8f\x96\xe6\xb6\x88 (Cancel)", st->dlg_focus_idx == 1);
+                             "Write", st->dlg_focus_idx == 0,
+                             "Cancel", st->dlg_focus_idx == 1);
     }
 
     /* 9. Active Menu Dropdown (floats on top of all window contents) */
@@ -2699,6 +2750,17 @@ void drivesetup_event_handler(WND *wnd, const EVT *evt) {
                        (cur_pcount - DRIVESETUP_VISIBLE_PARTS) : 0;
 
     if (evt->type == EV_MOUSE_MOVE) {
+        {   /* Action-bar hover tracking: repaint only on change */
+            int hov = (st->active_dialog == DIALOG_NONE) ? ds_bar_hit(&lo, rel_x, rel_y) : 0;
+            if (hov != st->hover_btn) { st->hover_btn = hov; inval_wnd(wnd); }
+            int dh = 0;
+            if (st->active_dialog != DIALOG_NONE) {
+                RECT dr;
+                if (drivesetup_get_dialog_rect(cli_w, cli_h, st->active_dialog, &dr))
+                    dh = ds_dlg_hit(st->active_dialog, &dr, rel_x, rel_y);
+            }
+            if (dh != st->dlg_hover_btn) { st->dlg_hover_btn = dh; inval_wnd(wnd); }
+        }
         if (app_menu_handle_mouse_move(&st->menu_bar, rel_x, rel_y)) {
             inval_wnd(wnd);
             return;
@@ -2731,6 +2793,35 @@ void drivesetup_event_handler(WND *wnd, const EVT *evt) {
     }
 
     if (evt->type == EV_BUT_UP) {
+        if (st->dlg_press_btn) {
+            int id = st->dlg_press_btn;
+            st->dlg_press_btn = 0;
+            RECT dr;
+            if (st->active_dialog != DIALOG_NONE &&
+                drivesetup_get_dialog_rect(cli_w, cli_h, st->active_dialog, &dr) &&
+                ds_dlg_hit(st->active_dialog, &dr, rel_x, rel_y) == id) {
+                if (st->active_dialog == DIALOG_WARN_WRITE) {
+                    st->dlg_focus_idx = (id == 1) ? 0 : 1;   /* commit decides by focus */
+                    b_drivesetup_commit_dialog(st);
+                } else if (id == 1) {
+                    b_drivesetup_commit_dialog(st);
+                } else {
+                    b_drivesetup_close_dialog(st);
+                }
+            }
+            inval_wnd(wnd);
+            return;
+        }
+        if (st->press_btn) {
+            int id = st->press_btn;
+            st->press_btn = 0;
+            if (st->active_dialog == DIALOG_NONE && ds_bar_hit(&lo, rel_x, rel_y) == id) {
+                ds_bar_activate(wnd, st, id);
+            } else {
+                inval_wnd(wnd);
+            }
+            return;
+        }
         if (st->sb_dragging) {
             st->sb_dragging = false;
             inval_wnd(wnd);
@@ -2830,6 +2921,15 @@ void drivesetup_event_handler(WND *wnd, const EVT *evt) {
         if (st->active_dialog != DIALOG_NONE) {
             RECT dlg_r;
             if (!drivesetup_get_dialog_rect(cli_w, cli_h, st->active_dialog, &dlg_r)) return;
+            {   /* OK / Cancel: capture on press, fire on release (EV_BUT_UP) */
+                int hit = ds_dlg_hit(st->active_dialog, &dlg_r, rel_x, rel_y);
+                if (hit) {
+                    st->dlg_press_btn = hit;
+                    st->dlg_hover_btn = hit;
+                    inval_wnd(wnd);
+                    return;
+                }
+            }
             if (st->active_dialog == DIALOG_INIT_DISK) {
                 int d_bw = (dlg_r.right - dlg_r.left - 100) / 2;
                 RECT d_btn_ok = { dlg_r.left + 30, dlg_r.bottom - 44, dlg_r.left + 30 + d_bw, dlg_r.bottom - 14 };
@@ -3106,40 +3206,14 @@ void drivesetup_event_handler(WND *wnd, const EVT *evt) {
             }
         }
 
-        /* 4. Action Buttons Click */
-        if (rel_y >= lo.btn1.top && rel_y <= lo.btn1.bottom) {
-            if (rel_x >= lo.btn1.left && rel_x <= lo.btn1.right) {
-                b_drivesetup_open_dialog(st, DIALOG_INIT_DISK);
+        /* 4. Action Buttons: capture on press, fire on release (EV_BUT_UP) */
+        {
+            int hit = ds_bar_hit(&lo, rel_x, rel_y);
+            if (hit) {
+                st->press_btn = hit;
+                st->hover_btn = hit;
                 inval_wnd(wnd);
                 return;
-            } else if (rel_x >= lo.btn2.left && rel_x <= lo.btn2.right) {
-                b_drivesetup_open_dialog(st, DIALOG_CREATE_SLICE);
-                inval_wnd(wnd);
-                return;
-            } else if (rel_x >= lo.btn3.left && rel_x <= lo.btn3.right) {
-                b_drivesetup_open_dialog(st, DIALOG_FORMAT_BFS);
-                inval_wnd(wnd);
-                return;
-            } else if (rel_x >= lo.btn4.left && rel_x <= lo.btn4.right) {
-                if (st->selected_dev_idx >= 0 && st->selected_part_idx >= 0 &&
-                    st->selected_dev_idx < st->device_count) {
-                    b_drivesetup_make_bootable(st, st->selected_dev_idx, st->selected_part_idx);
-                } else if (st->selected_dev_idx >= 0 && st->selected_dev_idx < st->device_count) {
-                    b_drivesetup_make_disk_bootable(st, st->selected_dev_idx);
-                }
-                inval_wnd(wnd);
-                return;
-            } else if (rel_x >= lo.btn5.left && rel_x <= lo.btn5.right) {
-                if (st->selected_dev_idx >= 0 && st->selected_part_idx >= 0) {
-                    DriveSetupPartition *part = &st->devices[st->selected_dev_idx].partitions[st->selected_part_idx];
-                    if (part->mounted) {
-                        b_drivesetup_unmount(st, st->selected_dev_idx, st->selected_part_idx);
-                    } else {
-                        b_drivesetup_mount(st, st->selected_dev_idx, st->selected_part_idx);
-                    }
-                    inval_wnd(wnd);
-                    return;
-                }
             }
         }
     }

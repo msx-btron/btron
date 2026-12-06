@@ -29,6 +29,7 @@
 #include <btron/settings_dlg.h>
 #include <fs/vol_api.h>
 #include <btron/libc_shim.h>
+#include <btron/ui_button.h>
 
 extern void uart_puts_raw(const char *s);
 extern Volume *g_sys_vol;
@@ -123,50 +124,20 @@ static void draw_down_triangle(GDEV *dev, int cx, int cy, int size, COLOR col) {
     set_col(dev, COLOR_BLACK, COLOR_WHITE);
 }
 
-static void draw_bevel_btn(GDEV *dev, const RECT *r, const char *label, bool pressed, bool enabled, bool primary) {
-    COLOR bg_col = pressed ? 0xFFCFCAC0 : (primary ? 0xFFDFE6F0 : COLOR_LTGRAY);
-    fill_rec(dev, r, bg_col);
+/* Global Button Architecture pilot: all Installer buttons go through ui_button_draw(). */
+static void draw_bevel_btn(GDEV *dev, const RECT *r, const char *label, unsigned flags) {
+    UI_BTN_PAL pal = ui_btn_pal_normal();
+    ui_button_draw(dev, r, label, flags, &pal);
+}
 
-    if (!enabled) {
-        set_col(dev, INST_COL_SHADOW, bg_col);
-        drw_rec(dev, r);
-        set_col(dev, INST_COL_HIGHLIGHT, bg_col);
-        drw_lin(dev, r->left + 1, r->top + 1, r->right - 2, r->top + 1);
-        drw_lin(dev, r->left + 1, r->top + 1, r->left + 1, r->bottom - 2);
-    } else if (pressed) {
-        draw_3d_frame(dev, r, true);
-    } else if (primary) {
-        /* 2px Primary Button: 1px outer accent keyline + 1px inner 3D bevel */
-        set_col(dev, INST_COL_BLUE_ACCENT, bg_col);
-        drw_lin(dev, r->left, r->top, r->right - 1, r->top);
-        drw_lin(dev, r->left, r->top, r->left, r->bottom - 1);
-        set_col(dev, INST_COL_TEXT_BLACK, bg_col);
-        drw_lin(dev, r->left, r->bottom - 1, r->right - 1, r->bottom - 1);
-        drw_lin(dev, r->right - 1, r->top, r->right - 1, r->bottom - 1);
-
-        set_col(dev, COLOR_WHITE, bg_col);
-        drw_lin(dev, r->left + 1, r->top + 1, r->right - 2, r->top + 1);
-        drw_lin(dev, r->left + 1, r->top + 1, r->left + 1, r->bottom - 2);
-        set_col(dev, INST_COL_SHADOW, bg_col);
-        drw_lin(dev, r->left + 1, r->bottom - 2, r->right - 2, r->bottom - 2);
-        drw_lin(dev, r->right - 2, r->top + 1, r->right - 2, r->bottom - 2);
-    } else {
-        draw_3d_frame(dev, r, false);
-    }
-    set_col(dev, COLOR_BLACK, bg_col);
-
-    if (label) {
-        int text_w = (int)strlen(label) * 8;
-        int tx = r->left + (r->right - r->left - text_w) / 2;
-        int ty = r->top + (r->bottom - r->top - 14) / 2;
-        if (pressed && enabled) { tx++; ty++; }
-
-        if (!enabled) {
-            drw_tc_string(dev, tx + 1, ty + 1, label, COLOR_WHITE, bg_col);
-        }
-        COLOR fg = enabled ? (primary ? 0xFF1B4F8A : COLOR_BLACK) : COLOR_GRAY;
-        drw_tc_string(dev, tx, ty, label, fg, bg_col);
-    }
+/* Resolve button flags from window state: Disabled / Default / Hover (pointer). */
+static unsigned ibtn_flags(const InstallerState *st, const RECT *r, bool enabled, bool is_default) {
+    unsigned f = UI_BTN_NORMAL;
+    if (!enabled) return UI_BTN_DISABLED | (is_default ? UI_BTN_DEFAULT : 0);
+    if (is_default) f |= UI_BTN_DEFAULT;
+    if (st->mouse_valid) f |= ui_btn_hover_flag(r, st->mouse_x, st->mouse_y);
+    if (st->press_btn == r && (f & UI_BTN_HOVER)) f |= UI_BTN_PRESSED;
+    return f;
 }
 
 static void draw_haiku_combobox(GDEV *dev, const RECT *r, const char *text, bool is_open) {
@@ -1250,8 +1221,8 @@ void installer_paint(WND *wnd, GDEV *dev) {
         }
 
         /* Bottom Action Buttons */
-        draw_bevel_btn(dev, &st->btn_setup_partitions, "Set up targets...", false, true, false);
-        draw_bevel_btn(dev, &st->btn_begin, "Begin", false, (st->target_count > 0), true);
+        draw_bevel_btn(dev, &st->btn_setup_partitions, "Set up targets...", ibtn_flags(st, &st->btn_setup_partitions, true, false));
+        draw_bevel_btn(dev, &st->btn_begin, "Begin", ibtn_flags(st, &st->btn_begin, (st->target_count > 0), true));
 
     } else if (st->mode == INSTALLER_STATE_COPYING) {
         /* Copying / Progress Screen with Haiku BStatusBar Control */
@@ -1267,7 +1238,7 @@ void installer_paint(WND *wnd, GDEV *dev) {
         drw_tc_string(dev, 24, 224, st->status_msg, INST_COL_TEXT_BLACK, INST_COL_BG);
 
         /* Cancel Button */
-        draw_bevel_btn(dev, &st->btn_close, "Cancel", false, true, false);
+        draw_bevel_btn(dev, &st->btn_close, "Cancel", ibtn_flags(st, &st->btn_close, true, false));
 
     } else if (st->mode == INSTALLER_STATE_COMPLETE) {
         /* Complete Screen: Japanese Card Congratulatory Panel */
@@ -1296,8 +1267,8 @@ void installer_paint(WND *wnd, GDEV *dev) {
                       INST_COL_TEXT_MUTED, INST_COL_CARD_WHITE);
 
         /* Action Buttons */
-        draw_bevel_btn(dev, &st->btn_close, "Quit", false, true, false);
-        draw_bevel_btn(dev, &st->btn_restart, "Reboot", false, true, true);
+        draw_bevel_btn(dev, &st->btn_close, "Quit", ibtn_flags(st, &st->btn_close, true, false));
+        draw_bevel_btn(dev, &st->btn_restart, "Reboot", ibtn_flags(st, &st->btn_restart, true, true));
     }
 
     /* ── Dropdown Overlays (Rendered last so they sit on top of everything) ── */
@@ -1408,6 +1379,86 @@ static void installer_destroy(WND *wnd) {
     desktop_set_icons_visible(TRUE);
 }
 
+/* Perform the action of the button under (mx,my) for the current mode.
+ * Called on button RELEASE (Mac/Win semantics) after press-capture matched. */
+static void installer_activate(WND *wnd, InstallerState *st, int mx, int my) {
+    if (st->mode == INSTALLER_STATE_WELCOME) {
+        if (pt_in_rect(mx, my, &st->btn_try_live)) {
+            /* User selected Try Live Session -> close window and restore full desktop */
+            cls_wnd(wnd);
+            g_installer_wnd = NULL;
+            desktop_set_icons_visible(TRUE);
+            if (&open_vobj_manager_window && open_vobj_manager_window) open_vobj_manager_window();
+            if (&open_t_editor_window && open_t_editor_window)         open_t_editor_window();
+            if (&open_gterm_window && open_gterm_window)               open_gterm_window();
+#if defined(BTRON_UEFI_TARGET)
+            if (&open_glgears_window && open_glgears_window)           open_glgears_window();
+#endif
+            return;
+        } else if (pt_in_rect(mx, my, &st->btn_install_mode)) {
+            st->mode = INSTALLER_STATE_SETUP;
+            b_installer_scan_targets(st);
+            inval_wnd(wnd);
+            return;
+        }
+    }
+
+    if (st->mode == INSTALLER_STATE_SETUP || st->mode == INSTALLER_STATE_WELCOME) {
+        if (pt_in_rect(mx, my, &st->btn_setup_partitions)) {
+            if (&open_drivesetup_window && open_drivesetup_window) {
+                open_drivesetup_window();
+            }
+        } else if (pt_in_rect(mx, my, &st->btn_begin)) {
+            if (b_installer_start_install(st)) {
+                (void)b_installer_spawn_copy_task(st);
+            }
+            inval_wnd(wnd);
+        } else if (pt_in_rect(mx, my, &st->btn_refresh)) {
+            b_installer_scan_targets(st);
+            inval_wnd(wnd);
+        }
+    } else if (st->mode == INSTALLER_STATE_COPYING) {
+        if (pt_in_rect(mx, my, &st->btn_close)) {
+            if (st->copy_tskid > 0) {
+                st->cancel_requested = true;
+            } else {
+                b_installer_cancel_install(st);
+            }
+            inval_wnd(wnd);
+            return;
+        }
+    } else if (st->mode == INSTALLER_STATE_COMPLETE) {
+        if (pt_in_rect(mx, my, &st->btn_restart)) {
+            btron_core_reboot();
+            cls_wnd(wnd);
+            g_installer_wnd = NULL;
+            return;
+        } else if (pt_in_rect(mx, my, &st->btn_close)) {
+            cls_wnd(wnd);
+            g_installer_wnd = NULL;
+            desktop_set_icons_visible(TRUE);
+            return;
+        }
+    }
+}
+
+/* Which action button (if any) is live under the pointer in the current mode. */
+static const RECT *installer_btn_at(const InstallerState *st, int mx, int my) {
+    const RECT *c[3]; int n = 0;
+    switch (st->mode) {
+        case INSTALLER_STATE_WELCOME: c[n++] = &st->btn_try_live; c[n++] = &st->btn_install_mode;
+                                      c[n++] = &st->btn_setup_partitions; break;
+        case INSTALLER_STATE_SETUP:   c[n++] = &st->btn_setup_partitions;
+                                      if (st->target_count > 0) c[n++] = &st->btn_begin;
+                                      c[n++] = &st->btn_refresh; break;
+        case INSTALLER_STATE_COPYING: c[n++] = &st->btn_close; break;
+        case INSTALLER_STATE_COMPLETE: c[n++] = &st->btn_restart; c[n++] = &st->btn_close; break;
+        default: break;
+    }
+    for (int i = 0; i < n; i++) if (pt_in_rect(mx, my, c[i])) return c[i];
+    return NULL;
+}
+
 void installer_event_handler(WND *wnd, const EVT *evt) {
     if (!wnd || !evt) return;
     InstallerState *st = &g_installer_state;
@@ -1415,6 +1466,18 @@ void installer_event_handler(WND *wnd, const EVT *evt) {
     if (evt->type == EV_MOUSE_MOVE) {
         int mx = evt->pos.x - wnd->client.left;
         int my = evt->pos.y - wnd->client.top;
+
+        /* Button hover tracking (repaint only when the hovered button changes) */
+        {
+            const RECT *bt[] = { &st->btn_setup_partitions, &st->btn_begin, &st->btn_close,
+                                 &st->btn_restart, &st->btn_refresh };
+            bool changed = !st->mouse_valid;
+            for (unsigned i = 0; i < sizeof(bt)/sizeof(bt[0]); i++) {
+                if (pt_in_rect(mx, my, bt[i]) != pt_in_rect(st->mouse_x, st->mouse_y, bt[i])) changed = true;
+            }
+            st->mouse_x = mx; st->mouse_y = my; st->mouse_valid = true;
+            if (changed) inval_wnd(wnd);
+        }
 
         if (st->menu_bar.active_menu >= 0 || my < APP_MENU_BAR_HEIGHT) {
             if (app_menu_handle_mouse_move(&st->menu_bar, (H)mx, (H)my)) {
@@ -1465,6 +1528,15 @@ void installer_event_handler(WND *wnd, const EVT *evt) {
             }
             inval_wnd(wnd);
             return;
+        }
+
+        /* Enter/Return activates the Default button (Begin / Reboot) */
+        if (!st->source_dropdown_open && !st->target_dropdown_open &&
+            (evt->key == BTRON_KEY_RETURN || evt->key == '\r' || evt->key == '\n')) {
+            const RECT *d = NULL;
+            if (st->mode == INSTALLER_STATE_SETUP && st->target_count > 0) d = &st->btn_begin;
+            else if (st->mode == INSTALLER_STATE_COMPLETE) d = &st->btn_restart;
+            if (d) { installer_activate(wnd, st, (d->left + d->right) / 2, (d->top + d->bottom) / 2); return; }
         }
 
         if (st->source_dropdown_open || st->target_dropdown_open) {
@@ -1606,63 +1678,17 @@ void installer_event_handler(WND *wnd, const EVT *evt) {
             }
         }
 
-        if (st->mode == INSTALLER_STATE_WELCOME) {
-            if (pt_in_rect(mx, my, &st->btn_try_live)) {
-                /* User selected Try Live Session -> close window and restore full desktop */
-                cls_wnd(wnd);
-                g_installer_wnd = NULL;
-                desktop_set_icons_visible(TRUE);
-                if (&open_vobj_manager_window && open_vobj_manager_window) open_vobj_manager_window();
-                if (&open_t_editor_window && open_t_editor_window)         open_t_editor_window();
-                if (&open_gterm_window && open_gterm_window)               open_gterm_window();
-#if defined(BTRON_UEFI_TARGET)
-                if (&open_glgears_window && open_glgears_window)           open_glgears_window();
-#endif
-                return;
-            } else if (pt_in_rect(mx, my, &st->btn_install_mode)) {
-                st->mode = INSTALLER_STATE_SETUP;
-                b_installer_scan_targets(st);
-                inval_wnd(wnd);
-                return;
-            }
-        }
-
-        if (st->mode == INSTALLER_STATE_SETUP || st->mode == INSTALLER_STATE_WELCOME) {
-            if (pt_in_rect(mx, my, &st->btn_setup_partitions)) {
-                if (&open_drivesetup_window && open_drivesetup_window) {
-                    open_drivesetup_window();
-                }
-            } else if (pt_in_rect(mx, my, &st->btn_begin)) {
-                if (b_installer_start_install(st)) {
-                    (void)b_installer_spawn_copy_task(st);
-                }
-                inval_wnd(wnd);
-            } else if (pt_in_rect(mx, my, &st->btn_refresh)) {
-                b_installer_scan_targets(st);
-                inval_wnd(wnd);
-            }
-        } else if (st->mode == INSTALLER_STATE_COPYING) {
-            if (pt_in_rect(mx, my, &st->btn_close)) {
-                if (st->copy_tskid > 0) {
-                    st->cancel_requested = true;
-                } else {
-                    b_installer_cancel_install(st);
-                }
-                inval_wnd(wnd);
-                return;
-            }
-        } else if (st->mode == INSTALLER_STATE_COMPLETE) {
-            if (pt_in_rect(mx, my, &st->btn_restart)) {
-                btron_core_reboot();
-                cls_wnd(wnd);
-                g_installer_wnd = NULL;
-                return;
-            } else if (pt_in_rect(mx, my, &st->btn_close)) {
-                cls_wnd(wnd);
-                g_installer_wnd = NULL;
-                desktop_set_icons_visible(TRUE);
-                return;
-            }
+        /* Press-capture: remember the button; action fires on EV_BUT_UP */
+        st->press_btn = installer_btn_at(st, mx, my);
+        if (st->press_btn) inval_wnd(wnd);
+    } else if (evt->type == EV_BUT_UP) {
+        int mx = evt->pos.x - wnd->client.left;
+        int my = evt->pos.y - wnd->client.top;
+        const RECT *pressed = st->press_btn;
+        st->press_btn = NULL;
+        if (pressed) {
+            inval_wnd(wnd);
+            if (installer_btn_at(st, mx, my) == pressed) installer_activate(wnd, st, mx, my);
         }
     }
 }
