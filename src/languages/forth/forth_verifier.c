@@ -243,6 +243,27 @@ static int vendor_effect(uint8_t sub, int *dd, int *rd) {
     case FORTH_VEND_LOAD_FILE:
         *dd = -3;
         return 0;
+    case FORTH_VEND_CAB_COUNT:
+    case FORTH_VEND_VOL_INFO:
+        *dd = 0;
+        return 0;
+    case FORTH_VEND_CAB_OPEN:
+    case FORTH_VEND_CAB_ITEM_SIZE:
+    case FORTH_VEND_CAB_SEL_CLEAR:
+    case FORTH_VEND_VOL_CHECK:
+    case FORTH_VEND_VOL_CLEAN:
+        *dd = -1;
+        return 0;
+    case FORTH_VEND_CAB_SEL_ADD:
+    case FORTH_VEND_CAB_COPY_SEL:
+        *dd = -2;
+        return 0;
+    case FORTH_VEND_CAB_PLACE:
+        *dd = -5;
+        return 0;
+    case FORTH_VEND_COPY_STATUS:
+        *dd = 2;
+        return 0;
     default:
         return -1;
     }

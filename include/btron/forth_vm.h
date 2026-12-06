@@ -167,6 +167,19 @@ struct ForthVM {
     void         (*wnd_on_paint_fn)(ForthVM *vm, forth_cell_t wnd, forth_cell_t xt);
     void         (*ms_fn)(ForthVM *vm, forth_cell_t ms);
     forth_cell_t (*file_read_fn)(ForthVM *vm, forth_cell_t dst_addr, forth_cell_t max_bytes, const char *path);
+
+    /* Cabinet, Async File Copy & Volume Integrity Automation Hooks */
+    forth_cell_t (*cab_open_fn)(ForthVM *vm, const char *dir_path);
+    void         (*cab_place_fn)(ForthVM *vm, forth_cell_t wnd, forth_cell_t x, forth_cell_t y, forth_cell_t w, forth_cell_t h);
+    forth_cell_t (*cab_count_fn)(ForthVM *vm, forth_cell_t wnd);
+    forth_cell_t (*cab_item_size_fn)(ForthVM *vm, forth_cell_t wnd, forth_cell_t idx);
+    void         (*cab_sel_clear_fn)(ForthVM *vm, forth_cell_t wnd);
+    void         (*cab_sel_add_fn)(ForthVM *vm, forth_cell_t wnd, forth_cell_t idx);
+    forth_cell_t (*cab_copy_sel_fn)(ForthVM *vm, forth_cell_t wnd, const char *dst_dir);
+    void         (*copy_status_fn)(ForthVM *vm, forth_cell_t *out_active, forth_cell_t *out_errs);
+    void         (*vol_info_fn)(ForthVM *vm, const char *vol_name, forth_cell_t *out_free_kb, forth_cell_t *out_total_kb);
+    forth_cell_t (*vol_check_fn)(ForthVM *vm, const char *vol_name);
+    forth_cell_t (*vol_clean_fn)(ForthVM *vm, const char *dir_path);
 #endif
 
     /* Error and status */

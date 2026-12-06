@@ -18,11 +18,13 @@
 #include <btron/troncode.h>
 #include <btron/event.h>
 #include <btron/libc_shim.h>
+#include "../../apps/clu/vfs.h"
 
 #if BTRON_HOSTED
 #include <stdio.h>
 #include <dirent.h>
 #include <errno.h>
+#include <pthread.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -44,6 +46,15 @@ __attribute__((weak)) ER fs_copy_file_vol(Volume *src_vol, FID src_fid, Volume *
 }
 __attribute__((weak)) ER fs_add_vobj_link_vol(Volume *dst_vol, FID parent_fid, FID child_fid, const char *child_name) {
     (void)dst_vol; (void)parent_fid; (void)child_fid; (void)child_name; return E_NOSPT;
+}
+__attribute__((weak)) FID fs_resolve_dir_fid_vol(Volume *v, const char *path) {
+    (void)v; (void)path; return FID_ROOT;
+}
+__attribute__((weak)) ER fs_create_dir_vol(Volume *dst_vol, FID parent_fid, const char *dir_name, FID *out_dir_fid) {
+    (void)dst_vol; (void)parent_fid; (void)dir_name; if (out_dir_fid) *out_dir_fid = FID_INVALID; return E_NOSPT;
+}
+__attribute__((weak)) int vfs_list_dir(const char *path, VfsEntry *entries, int max_entries) {
+    (void)path; (void)entries; (void)max_entries; return 0;
 }
 __attribute__((weak)) void vol_sync(Volume *v) { (void)v; }
 #endif
@@ -82,6 +93,26 @@ typedef struct {
 
 static BTRON_COPY_MGR g_copy_mgr;
 static uint8_t        s_copy_chunk_buf[BTRON_COPY_CHUNK_BYTES];
+
+#if BTRON_HOSTED
+static pthread_mutex_t s_fc_lock;
+static BOOL            s_fc_lock_ready = FALSE;
+static void fc_lock_init(void) {
+    if (s_fc_lock_ready) return;
+    pthread_mutexattr_t attr;
+    pthread_mutexattr_init(&attr);
+    pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_init(&s_fc_lock, &attr);
+    pthread_mutexattr_destroy(&attr);
+    s_fc_lock_ready = TRUE;
+}
+#define FC_LOCK()   do { if (s_fc_lock_ready) pthread_mutex_lock(&s_fc_lock); } while (0)
+#define FC_UNLOCK() do { if (s_fc_lock_ready) pthread_mutex_unlock(&s_fc_lock); } while (0)
+#else
+static void fc_lock_init(void) {}
+#define FC_LOCK()   do {} while (0)
+#define FC_UNLOCK() do {} while (0)
+#endif
 
 /* ── Cleanroom RFC 1321 MD5 Implementation (NASA/JPL Rule 3 Static) ────── */
 
@@ -519,6 +550,159 @@ static void fc_notify_complete(BTRON_COPY_JOB *job) {
     }
 }
 
+static const char* fc_vol_err_str(ER er) {
+    switch (er) {
+        case ER_NODSK:     return "No space left on target volume";
+        case ER_FS_FRAG:   return "Target volume fragmented";
+        case ER_RONLY:     return "Target volume is read-only";
+        case ER_FS_NOFID:  return "No free file IDs on target volume";
+        case E_NOEXS:      return "Source file not found on volume";
+        case ER_IO:        return "Volume block I/O error";
+        case E_NOSPT:      return "Unsupported volume block size";
+        default:           return "Volume copy error";
+    }
+}
+
+static VfsEntry s_vol_scan_entries[64];
+
+typedef struct {
+    char src_path[BTRON_COPY_PATH_MAX];
+    char dst_dir[BTRON_COPY_PATH_MAX];
+} FC_VOL_DIR_Q;
+
+static void fc_scan_volume_rec(BTRON_COPY_JOB *job, const char *src_path,
+                               const char *dst_parent_dir, const char *name,
+                               FID src_fid, BOOL is_dir, int depth) {
+    (void)depth;
+    if (!job || !src_path || !dst_parent_dir) return;
+    if (job->item_count >= BTRON_COPY_MAX_ITEMS) return;
+
+    const char *base = (name && name[0]) ? name : fc_basename(src_path);
+    if (!is_dir) {
+        UW fsize = 4096U;
+        FID resolved_fid = src_fid;
+        /* Look up actual size & FID from parent directory listing when available */
+        if (vfs_list_dir) {
+            char pdir[BTRON_COPY_PATH_MAX];
+            fc_dirname(src_path, pdir, sizeof(pdir));
+            if (pdir[0]) {
+                int n = vfs_list_dir(pdir, s_vol_scan_entries, 64);
+                for (int i = 0; i < n; i++) {
+                    if ((resolved_fid > 0 && s_vol_scan_entries[i].fid == resolved_fid) ||
+                        strcmp(s_vol_scan_entries[i].name, base) == 0) {
+                        if (resolved_fid == 0 && s_vol_scan_entries[i].fid != VFS_NO_FID) {
+                            resolved_fid = (FID)s_vol_scan_entries[i].fid;
+                        }
+                        if (s_vol_scan_entries[i].size > 0) fsize = s_vol_scan_entries[i].size;
+                        break;
+                    }
+                }
+            }
+        }
+        if (resolved_fid == 0 || resolved_fid == FID_INVALID) return;
+        BTRON_COPY_ITEM *it = &job->items[job->item_count++];
+        memset(it, 0, sizeof(*it));
+        fc_strlcpy(it->src_path, sizeof(it->src_path), src_path);
+        fc_strlcpy(it->dst_path, sizeof(it->dst_path), dst_parent_dir);
+        fc_strlcpy(it->name, sizeof(it->name), base);
+        it->src_fid     = resolved_fid;
+        it->size_bytes  = fsize;
+        it->work_weight = btron_copy_calc_work_weight(fsize);
+        it->is_dir      = FALSE;
+        job->total_files++;
+        job->total_bytes += fsize;
+        job->total_work  += it->work_weight;
+        return;
+    }
+
+    /* NASA/JPL Rule 1: iterative BFS folder scan (zero recursion, bounded stack) */
+    static FC_VOL_DIR_Q s_dir_q[16];
+    int q_head = 0, q_tail = 0;
+
+    BTRON_COPY_ITEM *dit = &job->items[job->item_count++];
+    memset(dit, 0, sizeof(*dit));
+    fc_strlcpy(dit->src_path, sizeof(dit->src_path), src_path);
+    fc_strlcpy(dit->dst_path, sizeof(dit->dst_path), dst_parent_dir);
+    fc_strlcpy(dit->name, sizeof(dit->name), base);
+    dit->src_fid     = src_fid;
+    dit->size_bytes  = 0;
+    dit->work_weight = btron_copy_calc_work_weight(0);
+    dit->is_dir      = TRUE;
+    job->total_work += dit->work_weight;
+
+    fc_strlcpy(s_dir_q[q_tail].src_path, sizeof(s_dir_q[q_tail].src_path), src_path);
+    size_t dlen = strlen(dst_parent_dir);
+    if (dlen > 0 && dst_parent_dir[dlen - 1] == '/') {
+        snprintf(s_dir_q[q_tail].dst_dir, sizeof(s_dir_q[q_tail].dst_dir), "%s%s", dst_parent_dir, base);
+    } else {
+        snprintf(s_dir_q[q_tail].dst_dir, sizeof(s_dir_q[q_tail].dst_dir), "%s/%s", dst_parent_dir, base);
+    }
+    q_tail++;
+
+    if (!vfs_list_dir) return;
+
+    while (q_head < q_tail && job->item_count < BTRON_COPY_MAX_ITEMS) {
+        const char *cur_src = s_dir_q[q_head].src_path;
+        const char *cur_dst = s_dir_q[q_head].dst_dir;
+        q_head++;
+
+        int count = vfs_list_dir(cur_src, s_vol_scan_entries, 64);
+        for (int i = 0; i < count && job->item_count < BTRON_COPY_MAX_ITEMS; i++) {
+            if (strcmp(s_vol_scan_entries[i].name, ".") == 0 ||
+                strcmp(s_vol_scan_entries[i].name, "..") == 0) continue;
+
+            char csrc[BTRON_COPY_PATH_MAX];
+            size_t slen = strlen(cur_src);
+            if (slen > 0 && cur_src[slen - 1] == '/') {
+                snprintf(csrc, sizeof(csrc), "%s%s", cur_src, s_vol_scan_entries[i].name);
+            } else {
+                snprintf(csrc, sizeof(csrc), "%s/%s", cur_src, s_vol_scan_entries[i].name);
+            }
+            FID cfid = (s_vol_scan_entries[i].fid != VFS_NO_FID) ? (FID)s_vol_scan_entries[i].fid : 0;
+
+            if (s_vol_scan_entries[i].is_dir) {
+                BTRON_COPY_ITEM *sdit = &job->items[job->item_count++];
+                memset(sdit, 0, sizeof(*sdit));
+                fc_strlcpy(sdit->src_path, sizeof(sdit->src_path), csrc);
+                fc_strlcpy(sdit->dst_path, sizeof(sdit->dst_path), cur_dst);
+                fc_strlcpy(sdit->name, sizeof(sdit->name), s_vol_scan_entries[i].name);
+                sdit->src_fid     = cfid;
+                sdit->size_bytes  = 0;
+                sdit->work_weight = btron_copy_calc_work_weight(0);
+                sdit->is_dir      = TRUE;
+                job->total_work  += sdit->work_weight;
+
+                if (q_tail < 16) {
+                    fc_strlcpy(s_dir_q[q_tail].src_path, sizeof(s_dir_q[q_tail].src_path), csrc);
+                    size_t cdlen = strlen(cur_dst);
+                    if (cdlen > 0 && cur_dst[cdlen - 1] == '/') {
+                        snprintf(s_dir_q[q_tail].dst_dir, sizeof(s_dir_q[q_tail].dst_dir),
+                                 "%s%s", cur_dst, s_vol_scan_entries[i].name);
+                    } else {
+                        snprintf(s_dir_q[q_tail].dst_dir, sizeof(s_dir_q[q_tail].dst_dir),
+                                 "%s/%s", cur_dst, s_vol_scan_entries[i].name);
+                    }
+                    q_tail++;
+                }
+            } else {
+                if (cfid == 0 || cfid == FID_INVALID) continue;
+                BTRON_COPY_ITEM *fit = &job->items[job->item_count++];
+                memset(fit, 0, sizeof(*fit));
+                fc_strlcpy(fit->src_path, sizeof(fit->src_path), csrc);
+                fc_strlcpy(fit->dst_path, sizeof(fit->dst_path), cur_dst);
+                fc_strlcpy(fit->name, sizeof(fit->name), s_vol_scan_entries[i].name);
+                fit->src_fid     = cfid;
+                fit->size_bytes  = s_vol_scan_entries[i].size > 0 ? s_vol_scan_entries[i].size : 1024U;
+                fit->work_weight = btron_copy_calc_work_weight(fit->size_bytes);
+                fit->is_dir      = FALSE;
+                job->total_files++;
+                job->total_bytes += fit->size_bytes;
+                job->total_work  += fit->work_weight;
+            }
+        }
+    }
+}
+
 static BOOL fc_step_job(BTRON_COPY_JOB *job) {
     if (!job) return FALSE;
     if (job->state != COPY_STATE_SCANNING && job->state != COPY_STATE_RUNNING) {
@@ -556,26 +740,14 @@ static BOOL fc_step_job(BTRON_COPY_JOB *job) {
         if (job->is_volume_job) {
             if (job->batch_src_count > 0) {
                 for (int b = 0; b < job->batch_src_count && job->item_count < BTRON_COPY_MAX_ITEMS; b++) {
-                    BTRON_COPY_ITEM *it = &job->items[job->item_count++];
-                    memset(it, 0, sizeof(*it));
-                    fc_strlcpy(it->name, sizeof(it->name), job->batch_srcs[b].name);
-                    it->src_fid     = job->batch_srcs[b].src_fid;
-                    it->size_bytes  = 4096U;
-                    it->work_weight = btron_copy_calc_work_weight(it->size_bytes);
-                    job->total_files++;
-                    job->total_bytes += it->size_bytes;
-                    job->total_work  += it->work_weight;
+                    fc_scan_volume_rec(job, job->batch_srcs[b].src_path, job->dst_dir,
+                                       job->batch_srcs[b].name, job->batch_srcs[b].src_fid,
+                                       job->batch_srcs[b].is_dir, 0);
                 }
             } else {
-                BTRON_COPY_ITEM *it = &job->items[job->item_count++];
-                memset(it, 0, sizeof(*it));
-                fc_strlcpy(it->name, sizeof(it->name), job->title_label);
-                it->src_fid     = job->root_src_fid;
-                it->size_bytes  = 4096U;
-                it->work_weight = btron_copy_calc_work_weight(it->size_bytes);
-                job->total_files = 1;
-                job->total_bytes = it->size_bytes;
-                job->total_work  = it->work_weight;
+                fc_scan_volume_rec(job, job->src_root, job->dst_dir,
+                                   job->title_label, job->root_src_fid,
+                                   job->root_is_dir, 0);
             }
         } else {
 #if BTRON_HOSTED
@@ -649,24 +821,62 @@ static BOOL fc_step_job(BTRON_COPY_JOB *job) {
 
     if (job->is_volume_job) {
         if (fs_copy_file_vol && fs_add_vobj_link_vol && job->src_vol && job->dst_vol) {
-            FID dst_fid = FID_INVALID;
-            UW copied_b = 0;
-            ER er = fs_copy_file_vol(job->src_vol, it->src_fid, job->dst_vol,
-                                     it->name, &dst_fid, &copied_b);
-            if (er != E_OK) {
-                job->state = COPY_STATE_ERROR;
-                job->last_err = er;
-                snprintf(job->error_msg, sizeof(job->error_msg), "Volume copy error (%d)", (int)er);
-                fc_sync_progress_bar(job);
-                job->ui_dirty = TRUE;
-                return FALSE;
+            const char *parent_path = it->dst_path[0] ? it->dst_path : job->dst_dir;
+            FID parent_fid = FID_ROOT;
+            if (fs_resolve_dir_fid_vol) {
+                FID rf = fs_resolve_dir_fid_vol(job->dst_vol, parent_path);
+                if (rf != FID_INVALID) parent_fid = rf;
             }
-            (void)fs_add_vobj_link_vol(job->dst_vol, FID_ROOT, dst_fid, it->name);
-            job->copied_bytes += copied_b;
+            if (it->is_dir) {
+                if (fs_create_dir_vol) {
+                    FID new_dir_fid = FID_INVALID;
+                    ER er = fs_create_dir_vol(job->dst_vol, parent_fid, it->name, &new_dir_fid);
+                    if (er != E_OK) {
+                        job->state = COPY_STATE_ERROR;
+                        job->last_err = er;
+                        snprintf(job->error_msg, sizeof(job->error_msg), "%s (%d)",
+                                 fc_vol_err_str(er), (int)er);
+                        fc_sync_progress_bar(job);
+                        job->ui_dirty = TRUE;
+                        return FALSE;
+                    }
+                }
+                job->done_work += it->work_weight;
+                job->cursor++;
+            } else {
+                FID dst_fid = FID_INVALID;
+                UW copied_b = 0;
+                ER er = fs_copy_file_vol(job->src_vol, it->src_fid, job->dst_vol,
+                                         it->name, &dst_fid, &copied_b);
+                if (er != E_OK) {
+                    job->state = COPY_STATE_ERROR;
+                    job->last_err = er;
+                    snprintf(job->error_msg, sizeof(job->error_msg), "%s (%d)",
+                             fc_vol_err_str(er), (int)er);
+                    fc_sync_progress_bar(job);
+                    job->ui_dirty = TRUE;
+                    return FALSE;
+                }
+                ER ler = fs_add_vobj_link_vol(job->dst_vol, parent_fid, dst_fid, it->name);
+                if (ler != E_OK) {
+                    job->state = COPY_STATE_ERROR;
+                    job->last_err = ler;
+                    snprintf(job->error_msg, sizeof(job->error_msg), "Link failed: %s (%d)",
+                             fc_vol_err_str(ler), (int)ler);
+                    fc_sync_progress_bar(job);
+                    job->ui_dirty = TRUE;
+                    return FALSE;
+                }
+                job->copied_bytes += copied_b;
+                job->done_work += it->work_weight;
+                job->copied_files++;
+                job->cursor++;
+            }
+        } else {
+            job->done_work += it->work_weight;
+            job->copied_files++;
+            job->cursor++;
         }
-        job->done_work += it->work_weight;
-        job->copied_files++;
-        job->cursor++;
     } else {
 #if BTRON_HOSTED
         if (it->is_dir) {
@@ -856,6 +1066,7 @@ BOOL btron_file_copy_spawn_task(void) {
 }
 
 BOOL btron_file_copy_step_all(void) {
+    FC_LOCK();
     BOOL progressed = FALSE;
     for (int i = 0; i < BTRON_COPY_MAX_JOBS; i++) {
         BTRON_COPY_JOB *j = &g_copy_mgr.jobs[i];
@@ -863,6 +1074,7 @@ BOOL btron_file_copy_step_all(void) {
             if (fc_step_job(j)) progressed = TRUE;
         }
     }
+    FC_UNLOCK();
     return progressed;
 }
 
@@ -891,6 +1103,7 @@ static void fc_draw_3d_btn(GDEV *dev, const RECT *r, const char *glyph, COLOR fg
 
 static void fc_paint_dialog(WND *wnd, GDEV *dev) {
     if (!wnd || !dev) return;
+    FC_LOCK();
     H w = dev->width;
     H h = dev->height;
 
@@ -957,6 +1170,7 @@ static void fc_paint_dialog(WND *wnd, GDEV *dev) {
     if (vis_idx == 0) {
         drw_tc_string(dev, 16, 24, "No active file operations.", FC_COL_TEXT_MUTED, FC_COL_BG);
     }
+    FC_UNLOCK();
 }
 
 static void fc_handle_event(WND *wnd, const EVT *evt) {
@@ -1019,10 +1233,15 @@ static void fc_sync_dialog_height(void) {
 
 void btron_file_copy_init(void) {
     if (g_copy_mgr.inited) return;
-    memset(&g_copy_mgr, 0, sizeof(g_copy_mgr));
-    g_copy_mgr.next_job_id   = 1;
-    g_copy_mgr.test_delay_ms = BTRON_COPY_DEFAULT_TEST_DELAY_MS;
-    g_copy_mgr.inited        = TRUE;
+    fc_lock_init();
+    FC_LOCK();
+    if (!g_copy_mgr.inited) {
+        memset(&g_copy_mgr, 0, sizeof(g_copy_mgr));
+        g_copy_mgr.next_job_id   = 1;
+        g_copy_mgr.test_delay_ms = BTRON_COPY_DEFAULT_TEST_DELAY_MS;
+        g_copy_mgr.inited        = TRUE;
+    }
+    FC_UNLOCK();
 }
 
 void btron_file_copy_set_test_delay_ms(uint32_t delay_ms) {
@@ -1071,8 +1290,10 @@ int btron_file_copy_enqueue(const char *src_path, const char *dst_dir,
                             ID src_fid, BOOL is_dir) {
     if (!src_path || !src_path[0] || !dst_dir || !dst_dir[0]) return -1;
     if (is_dir && fc_is_self_or_descendant(src_path, dst_dir)) return -1;
+    btron_file_copy_init();
+    FC_LOCK();
     int slot = fc_alloc_slot();
-    if (slot < 0) return -1;
+    if (slot < 0) { FC_UNLOCK(); return -1; }
 
     BTRON_COPY_JOB *job = &g_copy_mgr.jobs[slot];
     memset(job, 0, sizeof(*job));
@@ -1093,7 +1314,7 @@ int btron_file_copy_enqueue(const char *src_path, const char *dst_dir,
         const char *s_suf = NULL, *d_suf = NULL;
         Volume *sv = vol_find_by_prefix(src_path, &s_suf);
         Volume *dv = vol_find_by_prefix(dst_dir, &d_suf);
-        if (sv && dv && src_fid > 0) {
+        if (sv && dv) {
             job->is_volume_job = TRUE;
             job->src_vol = sv;
             job->dst_vol = dv;
@@ -1107,7 +1328,9 @@ int btron_file_copy_enqueue(const char *src_path, const char *dst_dir,
 
     btron_file_copy_open_dialog();
     (void)btron_file_copy_spawn_task();
-    return job->job_id;
+    int jid = job->job_id;
+    FC_UNLOCK();
+    return jid;
 }
 
 int btron_file_copy_enqueue_batch(const BTRON_COPY_BATCH_SRC *srcs, int src_count,
@@ -1156,7 +1379,9 @@ int btron_file_copy_enqueue_vol(Volume *src_vol, FID src_fid,
 
     btron_file_copy_open_dialog();
     (void)btron_file_copy_spawn_task();
-    return job->job_id;
+    int jid = job->job_id;
+    FC_UNLOCK();
+    return jid;
 }
 
 void btron_file_copy_pause_toggle(int slot_idx) {
@@ -1231,6 +1456,7 @@ WND* btron_file_copy_get_wnd(void) {
 
 void btron_file_copy_ui_tick(void) {
     if (!g_copy_mgr.inited) return;
+    FC_LOCK();
 
     /* Cooperative stepping fallback with non-blocking human-visible test delay pacing */
     if (g_copy_mgr.worker_tskid <= 0 && btron_file_copy_active_count() > 0) {
@@ -1270,6 +1496,7 @@ void btron_file_copy_ui_tick(void) {
     if (any_dirty && g_copy_mgr.wnd) {
         inval_wnd(g_copy_mgr.wnd);
     }
+    FC_UNLOCK();
 }
 
 int btron_file_copy_active_count(void) {

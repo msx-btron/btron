@@ -145,6 +145,34 @@ __attribute__((weak)) BlkDev *blk_mbr_find_btron_partition(BlkDev *dev, UW fs_bl
 void btron_core_hfds_log(void) {
     printf("[HFDS] POSIX file I/O: host filesystem passthrough  [OK]\n");
     printf("[HFDS] HFDS Hierarchical File/Data Set: INIT  [OK]\n");
+    /* ── Prefer 32 MiB POSIX playground volumes when BTRON_DISK_IMAGE is not forced ── */
+    {
+        const char *disk_env_check = getenv("BTRON_DISK_IMAGE");
+        if (!disk_env_check || !disk_env_check[0]) {
+            if (!g_sys_vol) {
+                BlkDev *psys = blk_file_create("downloads/btron_sys_posix.vol", 0, 0);
+                if (!psys) psys = blk_file_create("../btron_sys_posix.vol", 0, 0);
+                if (psys) {
+                    g_sys_vol = vol_mount(psys);
+                    if (g_sys_vol)
+                        printf("[FS  ] Mounted btron_sys_posix.vol (32 MiB) as /SYS  [OK]\n");
+                    else
+                        blk_destroy(psys);
+                }
+            }
+            if (!g_anders_vol) {
+                BlkDev *pand = blk_file_create("downloads/btron_anders_posix.vol", 0, 0);
+                if (!pand) pand = blk_file_create("../btron_anders_posix.vol", 0, 0);
+                if (pand) {
+                    g_anders_vol = vol_mount(pand);
+                    if (g_anders_vol)
+                        printf("[FS  ] Mounted btron_anders_posix.vol (32 MiB) as /ANDERS  [OK]\n");
+                    else
+                        blk_destroy(pand);
+                }
+            }
+        }
+    }
     /* ── Mount unified partitioned disk image first (unless BTRON_ALLOW_VOL_BOOT=1) ── */
     if (!g_sys_vol && !getenv("BTRON_ALLOW_VOL_BOOT")) {
         const char *disk_env = getenv("BTRON_DISK_IMAGE");
@@ -228,6 +256,19 @@ void btron_core_hfds_log(void) {
                 if (g_anders_vol)
                     printf("[FS  ] /ANDERS mounted on RAM disk (1 MiB)  [OK]\n");
             }
+        }
+    }
+    /* ── Mount /MSX volume (optional, if btron_msx.vol is present) ──── */
+    {
+        BlkDev *msx_blk = blk_file_create("downloads/btron_msx.vol", 0, 0);
+        if (!msx_blk) msx_blk = blk_file_create("../btron_msx.vol", 0, 0);
+        if (!msx_blk) msx_blk = blk_file_create("btron_msx.vol", 0, 0);
+        if (msx_blk) {
+            Volume *msx_vol = vol_mount(msx_blk);
+            if (msx_vol)
+                printf("[FS  ] Mounted btron_msx.vol as /MSX  [OK]\n");
+            else
+                blk_destroy(msx_blk);
         }
     }
     /* ── Mount /CHOKANJI volume (B-right/V 4.02 disk image) ─────────── */

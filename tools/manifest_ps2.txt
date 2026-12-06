@@ -50,6 +50,7 @@ FILE "sample.ps"                     TXT   doc/ps/sample.ps ps
 FILE "ackermann.fth"             TXT   assets/forth/ackermann.fth
 FILE "mandelbrot.fth"            TXT   assets/forth/mandelbrot.fth
 FILE "mars.fth"                  TXT   assets/forth/mars.fth
+FILE "dnd.fth"                   TXT   assets/forth/dnd.fth
 FILE "mars_height.bin"           BIN   assets/forth/mars_height.bin
 FILE "mars_shade.bin"            BIN   assets/forth/mars_shade.bin
 FILE "mars_sky.bin"              BIN   assets/forth/mars_sky.bin

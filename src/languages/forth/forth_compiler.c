@@ -9,6 +9,8 @@
 #include <btron/itron.h>
 #include <btron/wnd.h>
 #include <btron/event.h>
+#include <btron/file_copy.h>
+#include <fs/vol_api.h>
 #include <btron/libc_shim.h>
 #include <time.h>
 #if BTRON_HOSTED || defined(FORTH_STANDALONE)
@@ -59,6 +61,40 @@ static int forth_parse_internal(ForthVM *vm, const char *line) {
         if (tok_len == 1 && tok[0] == '(') {
             while (*p && *p != ')') p++;
             if (*p == ')') p++;
+            continue;
+        }
+
+        /* IEEE 1275 / ANS Forth string literals: S" ..." and ." ..." */
+        if (tok_len == 2 && tok[1] == '"' && (tok[0] == 'S' || tok[0] == 's' || tok[0] == '.')) {
+            bool do_print = (tok[0] == '.');
+            if (*p == ' ') p++;
+            const char *sstart = p;
+            while (*p && *p != '"' && *p != '\r' && *p != '\n') p++;
+            size_t slen = (size_t)(p - sstart);
+            if (*p == '"') p++;
+            if (slen > 255) slen = 255;
+            if (vm->state) {
+                if (emit_u8(vm, FORTH_TOK_BQUOTE) && emit_u8(vm, (uint8_t)slen)) {
+                    for (size_t si = 0; si < slen; si++) {
+                        emit_u8(vm, (uint8_t)sstart[si]);
+                    }
+                    if (do_print) emit_u8(vm, FORTH_TOK_TYPE);
+                }
+            } else {
+                if (do_print) {
+                    if (vm->emit_fn) {
+                        for (size_t si = 0; si < slen; si++) vm->emit_fn(sstart[si]);
+                    }
+                } else {
+                    forth_cell_t saddr = vm->here;
+                    if (saddr + (forth_cell_t)slen < (forth_cell_t)vm->arena_cap) {
+                        memcpy(&vm->arena[saddr], sstart, slen);
+                        vm->here += (forth_cell_t)slen;
+                        forth_push(vm, saddr);
+                        forth_push(vm, (forth_cell_t)slen);
+                    }
+                }
+            }
             continue;
         }
 
@@ -1766,6 +1802,56 @@ __attribute__((weak)) ER inval_wnd(WND *wnd) {
     (void)wnd;
     return E_OK;
 }
+__attribute__((weak)) ER mov_wnd(WND *wnd, H x, H y) {
+    (void)wnd; (void)x; (void)y;
+    return E_OK;
+}
+__attribute__((weak)) ER rsz_wnd(WND *wnd, H w, H h) {
+    (void)wnd; (void)w; (void)h;
+    return E_OK;
+}
+__attribute__((weak)) WND* open_vobj_manager_window_at(const char *dir_path, H x, H y, H w, H h) {
+    (void)dir_path; (void)x; (void)y; (void)w; (void)h;
+    return NULL;
+}
+__attribute__((weak)) int cabinet_wnd_item_count(const WND *wnd) {
+    (void)wnd; return 0;
+}
+__attribute__((weak)) int32_t cabinet_wnd_item_size(const WND *wnd, int idx) {
+    (void)wnd; (void)idx; return -1;
+}
+__attribute__((weak)) void cabinet_wnd_sel_clear(WND *wnd) {
+    (void)wnd;
+}
+__attribute__((weak)) void cabinet_wnd_sel_add(WND *wnd, int idx) {
+    (void)wnd; (void)idx;
+}
+__attribute__((weak)) int cabinet_wnd_copy_sel_to(WND *wnd, const char *dst_dir) {
+    (void)wnd; (void)dst_dir; return -1;
+}
+__attribute__((weak)) int btron_file_copy_active_count(void) { return 0; }
+__attribute__((weak)) const BTRON_COPY_JOB* btron_file_copy_get_job(int slot_idx) {
+    (void)slot_idx; return NULL;
+}
+__attribute__((weak)) Volume* vol_find_by_prefix(const char *path, const char **out_suffix) {
+    (void)path; if (out_suffix) *out_suffix = NULL; return NULL;
+}
+__attribute__((weak)) Volume* vol_find_by_name(const char *name) {
+    (void)name; return NULL;
+}
+__attribute__((weak)) UW vol_free_blocks(const Volume *v) { (void)v; return 0; }
+__attribute__((weak)) UW vol_total_blocks(const Volume *v) { (void)v; return 0; }
+__attribute__((weak)) UW vol_block_size(const Volume *v) { (void)v; return 1024; }
+__attribute__((weak)) FID fs_resolve_dir_fid_vol(Volume *v, const char *path) {
+    (void)v; (void)path; return FID_INVALID;
+}
+__attribute__((weak)) ER fs_create_dir_vol(Volume *dst_vol, FID parent_fid, const char *dir_name, FID *out_dir_fid) {
+    (void)dst_vol; (void)parent_fid; (void)dir_name; if (out_dir_fid) *out_dir_fid = FID_INVALID; return E_NOSPT;
+}
+__attribute__((weak)) int fs_vol_check_integrity(Volume *v) { (void)v; return 0; }
+__attribute__((weak)) int fs_clean_staging_dir_vol(Volume *v, const char *dir_name) {
+    (void)v; (void)dir_name; return 0;
+}
 __attribute__((weak)) ID cre_tsk(const T_CTSK *pk_ctsk) {
     (void)pk_ctsk;
     return -1;
@@ -2052,6 +2138,124 @@ static void clu_forth_ms(ForthVM *vm, forth_cell_t ms) {
     if (ms > 0) {
         dly_tsk((W)ms);
     }
+}
+
+static void clu_forth_ensure_vol_dir(const char *dir_path) {
+    if (!dir_path || !dir_path[0]) return;
+    const char *suf = NULL;
+    Volume *v = vol_find_by_prefix(dir_path, &suf);
+    if (!v || !suf || !suf[0]) return;
+    const char *rel = (suf[0] == '/') ? (suf + 1) : suf;
+    if (!rel[0]) return;
+    /* Only auto-create single-segment staging directories (e.g. /SYS/dnd_tmp) */
+    if (strchr(rel, '/') != NULL) return;
+    if (fs_resolve_dir_fid_vol(v, dir_path) == FID_INVALID) {
+        FID dfid = FID_INVALID;
+        (void)fs_create_dir_vol(v, FID_ROOT, rel, &dfid);
+    }
+}
+
+static forth_cell_t clu_forth_cab_open(ForthVM *vm, const char *dir_path) {
+    (void)vm;
+    clu_forth_ensure_vol_dir(dir_path);
+    WND *w = open_vobj_manager_window_at(dir_path, 96, 40, 520, 360);
+    if (w) {
+        top_wnd(w);
+        inval_wnd(w);
+    }
+    return (forth_cell_t)(uintptr_t)w;
+}
+
+static void clu_forth_cab_place(ForthVM *vm, forth_cell_t wnd_val,
+                                forth_cell_t x, forth_cell_t y,
+                                forth_cell_t w, forth_cell_t h) {
+    (void)vm;
+    WND *wnd = (WND *)(uintptr_t)wnd_val;
+    if (!wnd || !wnd_mgr_contains(wnd)) return;
+    mov_wnd(wnd, (H)x, (H)y);
+    rsz_wnd(wnd, (H)w, (H)h);
+    top_wnd(wnd);
+    inval_wnd(wnd);
+}
+
+static forth_cell_t clu_forth_cab_count(ForthVM *vm, forth_cell_t wnd_val) {
+    (void)vm;
+    WND *wnd = (WND *)(uintptr_t)wnd_val;
+    if (!wnd || !wnd_mgr_contains(wnd)) return 0;
+    return (forth_cell_t)cabinet_wnd_item_count(wnd);
+}
+
+static forth_cell_t clu_forth_cab_item_size(ForthVM *vm, forth_cell_t wnd_val, forth_cell_t idx) {
+    (void)vm;
+    WND *wnd = (WND *)(uintptr_t)wnd_val;
+    if (!wnd || !wnd_mgr_contains(wnd)) return -1;
+    return (forth_cell_t)cabinet_wnd_item_size(wnd, (int)idx);
+}
+
+static void clu_forth_cab_sel_clear(ForthVM *vm, forth_cell_t wnd_val) {
+    (void)vm;
+    WND *wnd = (WND *)(uintptr_t)wnd_val;
+    if (!wnd || !wnd_mgr_contains(wnd)) return;
+    cabinet_wnd_sel_clear(wnd);
+}
+
+static void clu_forth_cab_sel_add(ForthVM *vm, forth_cell_t wnd_val, forth_cell_t idx) {
+    (void)vm;
+    WND *wnd = (WND *)(uintptr_t)wnd_val;
+    if (!wnd || !wnd_mgr_contains(wnd)) return;
+    cabinet_wnd_sel_add(wnd, (int)idx);
+}
+
+static forth_cell_t clu_forth_cab_copy_sel(ForthVM *vm, forth_cell_t wnd_val, const char *dst_dir) {
+    (void)vm;
+    WND *wnd = (WND *)(uintptr_t)wnd_val;
+    if (!wnd || !wnd_mgr_contains(wnd) || !dst_dir || !dst_dir[0]) return -1;
+    clu_forth_ensure_vol_dir(dst_dir);
+    return (forth_cell_t)cabinet_wnd_copy_sel_to(wnd, dst_dir);
+}
+
+static void clu_forth_copy_status(ForthVM *vm, forth_cell_t *out_active, forth_cell_t *out_errs) {
+    (void)vm;
+    forth_cell_t active = (forth_cell_t)btron_file_copy_active_count();
+    forth_cell_t errs = 0;
+    for (int i = 0; i < BTRON_COPY_MAX_JOBS; i++) {
+        const BTRON_COPY_JOB *j = btron_file_copy_get_job(i);
+        if (j && j->state == COPY_STATE_ERROR) errs++;
+    }
+    if (out_active) *out_active = active;
+    if (out_errs) *out_errs = errs;
+}
+
+static void clu_forth_vol_info(ForthVM *vm, const char *vol_name_str,
+                               forth_cell_t *out_free_kb, forth_cell_t *out_total_kb) {
+    (void)vm;
+    Volume *v = vol_find_by_prefix(vol_name_str, NULL);
+    if (!v) v = vol_find_by_name(vol_name_str);
+    if (!v) {
+        if (out_free_kb) *out_free_kb = 0;
+        if (out_total_kb) *out_total_kb = 0;
+        return;
+    }
+    UW bsize = vol_block_size(v);
+    UW free_kb  = (UW)(((uint64_t)vol_free_blocks(v) * bsize) / 1024ULL);
+    UW total_kb = (UW)(((uint64_t)vol_total_blocks(v) * bsize) / 1024ULL);
+    if (out_free_kb) *out_free_kb = (forth_cell_t)free_kb;
+    if (out_total_kb) *out_total_kb = (forth_cell_t)total_kb;
+}
+
+static forth_cell_t clu_forth_vol_check(ForthVM *vm, const char *vol_name_str) {
+    (void)vm;
+    Volume *v = vol_find_by_prefix(vol_name_str, NULL);
+    if (!v) v = vol_find_by_name(vol_name_str);
+    if (!v) return -1;
+    return (forth_cell_t)fs_vol_check_integrity(v);
+}
+
+static forth_cell_t clu_forth_vol_clean(ForthVM *vm, const char *dir_path) {
+    (void)vm;
+    Volume *v = vol_find_by_prefix(dir_path, NULL);
+    if (!v) return 0;
+    return (forth_cell_t)fs_clean_staging_dir_vol(v, dir_path);
 }
 
 static forth_cell_t clu_forth_wnd_open(ForthVM *vm, forth_cell_t w, forth_cell_t h) {
@@ -2564,6 +2768,17 @@ static void clu_forth_reset_vm(void) {
     s_forth_vm.wnd_size_fn = clu_forth_wnd_size;
     s_forth_vm.wnd_on_paint_fn = clu_forth_wnd_on_paint;
     s_forth_vm.ms_fn = clu_forth_ms;
+    s_forth_vm.cab_open_fn = clu_forth_cab_open;
+    s_forth_vm.cab_place_fn = clu_forth_cab_place;
+    s_forth_vm.cab_count_fn = clu_forth_cab_count;
+    s_forth_vm.cab_item_size_fn = clu_forth_cab_item_size;
+    s_forth_vm.cab_sel_clear_fn = clu_forth_cab_sel_clear;
+    s_forth_vm.cab_sel_add_fn = clu_forth_cab_sel_add;
+    s_forth_vm.cab_copy_sel_fn = clu_forth_cab_copy_sel;
+    s_forth_vm.copy_status_fn = clu_forth_copy_status;
+    s_forth_vm.vol_info_fn = clu_forth_vol_info;
+    s_forth_vm.vol_check_fn = clu_forth_vol_check;
+    s_forth_vm.vol_clean_fn = clu_forth_vol_clean;
 #endif
 #if FORTH_ENABLE_DEVTREE
     init_system_devtree(&s_forth_vm);

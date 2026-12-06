@@ -709,6 +709,10 @@ static void arm64_comp_poll_input(void *x)
     }
 }
 
+extern void btron_file_copy_ui_tick(void) __attribute__((weak));
+extern void b_installer_ui_tick(void)     __attribute__((weak));
+extern BOOL btron_dnd_is_active(void)     __attribute__((weak));
+
 static int arm64_comp_drain(void *x)
 {
     arm64_comp_ctx_t *c = x;
@@ -718,7 +722,8 @@ static int arm64_comp_drain(void *x)
     while (get_evt(&ev, 0) == E_OK) {
         workbench_process_event(c->screen, &ev);
         if (comp_evt_redraw(ev.type == EV_MOUSE_MOVE, ev.button,
-                            wnd_mgr_is_interacting() || ev.pos.y <= 25,
+                            wnd_mgr_is_interacting() || ev.pos.y <= 25 ||
+                                (btron_dnd_is_active && btron_dnd_is_active()),
                             global_menu_is_open() || tracker_is_menu_open()))
             redraw = 1;
     }
@@ -726,6 +731,8 @@ static int arm64_comp_drain(void *x)
 
     orchestra_ui_tick();
     cassette_service();
+    if (b_installer_ui_tick) b_installer_ui_tick();
+    if (btron_file_copy_ui_tick) btron_file_copy_ui_tick();
     intercore_poll_signals();      /* non-blocking InterCore poll */
     return redraw;
 }
@@ -1391,8 +1398,11 @@ static inline int32_t mouse_accelerate_subpixel_raw(int32_t raw, int32_t *subpix
 
 static uint8_t s_prev_kbd_keys[6] = {0};
 
+static uint8_t s_live_kbd_modifiers = 0;
+
 static void kbd_report_to_events(const usb_kbd_report_t *rep, uint32_t now_us) {
     if (!rep) return;
+    s_live_kbd_modifiers = rep->modifiers;
 
     for (int i = 0; i < 6; i++) {
         uint8_t old_k = s_prev_kbd_keys[i];
@@ -1576,6 +1586,9 @@ static void mouse_buttons_apply(uint8_t raw) {
     uint8_t mid_prev = (g_prev_mouse_btns & 4u) >> 2;
     g_prev_mouse_btns = (sel_raw) | (adj_raw << 1) | (btn_middle << 2);
 
+    uint16_t bmod = usb_to_btron_modifiers(s_live_kbd_modifiers);
+    VW now_ms = (VW)(uintptr_t)((*(volatile uint32_t *)(TIMER_BASE + 0x04)) / 1000u);
+
     /* Select Button (Button 1) */
     if (sel_raw != sel_prev) {
         EVT ev;
@@ -1583,8 +1596,8 @@ static void mouse_buttons_apply(uint8_t raw) {
         ev.button = 1; /* Select */
         ev.pos.x  = s_mouse_x;
         ev.pos.y  = s_mouse_y;
-        ev.key    = 0;
-        ev.data   = 0;
+        ev.key    = (UW)bmod;
+        ev.data   = sel_raw ? now_ms : 0;
         snd_evt(&ev);
     }
 
@@ -1595,8 +1608,8 @@ static void mouse_buttons_apply(uint8_t raw) {
         ev.button = 2; /* Adjust */
         ev.pos.x  = s_mouse_x;
         ev.pos.y  = s_mouse_y;
-        ev.key    = 0;
-        ev.data   = 0;
+        ev.key    = (UW)bmod;
+        ev.data   = adj_raw ? now_ms : 0;
         snd_evt(&ev);
     }
 
@@ -1607,8 +1620,8 @@ static void mouse_buttons_apply(uint8_t raw) {
         ev.button = 3; /* Menu */
         ev.pos.x  = s_mouse_x;
         ev.pos.y  = s_mouse_y;
-        ev.key    = 0;
-        ev.data   = 0;
+        ev.key    = (UW)bmod;
+        ev.data   = btn_middle ? now_ms : 0;
         snd_evt(&ev);
     }
 }

@@ -4,6 +4,7 @@
  */
 
 #include <btron/wnd.h>
+#include <btron/itron.h>
 #include <btron/vobj.h>
 #include <btron/troncode.h>
 #include <btron/dp.h>
@@ -15,6 +16,8 @@
 #include <btron/settings_icon.h>
 #include <btron/dnd.h>
 #include <btron/file_copy.h>
+#include <btron/libc_shim.h>
+#include "../clu/vfs.h"
 
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((weak)) int btron_file_copy_enqueue(const char *src_path, const char *dst_dir,
@@ -27,11 +30,35 @@ __attribute__((weak)) int btron_file_copy_enqueue_batch(const BTRON_COPY_BATCH_S
                                                         BTRON_COPY_OP op) {
     (void)srcs; (void)src_count; (void)dst_dir; (void)display_label; (void)op; return -1;
 }
+__attribute__((weak)) ER get_tim(SYSTIME *p_time) {
+    if (p_time) *p_time = 0;
+    return E_NOSPT;
+}
 __attribute__((weak)) void btron_file_copy_set_refresh_cb(BTRON_COPY_REFRESH_CB cb) { (void)cb; }
+
+/* Weak B-System Volume & VFS hooks (overridden when vol.c / vfs.c are linked) */
+__attribute__((weak)) int vol_mounted_count(void) { return 0; }
+__attribute__((weak)) Volume* vol_get_mounted(int index) { (void)index; return NULL; }
+__attribute__((weak)) const char* vol_name(const Volume *v) { (void)v; return ""; }
+__attribute__((weak)) Volume* vol_find_by_prefix(const char *path, const char **out_suffix) {
+    (void)path; if (out_suffix) *out_suffix = NULL; return NULL;
+}
+__attribute__((weak)) int vfs_list_dir(const char *path, VfsEntry *entries, int max_entries) {
+    (void)path; (void)entries; (void)max_entries; return 0;
+}
+__attribute__((weak)) void vfs_child_path(char *out, size_t out_max, const char *dir_path,
+                                          const char *name, uint32_t fid) {
+    (void)dir_path; (void)name; (void)fid;
+    if (out && out_max) out[0] = '\0';
+}
+__attribute__((weak)) void vfs_display_path(const char *path, char *out, size_t out_max) {
+    if (!out || out_max == 0) return;
+    if (!path) { out[0] = '\0'; return; }
+    strncpy(out, path, out_max - 1);
+    out[out_max - 1] = '\0';
+}
 #endif
 
-#include <btron/libc_shim.h>
-#include "../clu/vfs.h"
 #if BTRON_HOSTED
 #include <dirent.h>
 #include <sys/stat.h>
@@ -117,10 +144,16 @@ typedef struct {
 
 static CAB_CLIPBOARD s_cab_clip;
 
+#if BTRON_HOSTED
 #define MAX_CABINET_ITEMS 2048
+#define CAB_MAX_INSTANCES 8
+#else
+/* Embedded / bare-metal (ARM64 Pi 400, UEFI, PC-98, PS2) .bss budget */
+#define MAX_CABINET_ITEMS 256
+#define CAB_MAX_INSTANCES 4
+#endif
 #define CAB_MAX_HISTORY   64
 #define CAB_SEL_MEM_MAX   32
-#define CAB_MAX_INSTANCES 8
 
 typedef struct {
     char dir[128];
@@ -1026,7 +1059,108 @@ static void cabinet_history_record(CABINET_EXPLORER *cab, const char *dir_path) 
     cab->history_count = cab->history_idx + 1;
 }
 
-/* Open Cabinet root: show the five canonical books + document shelves as folders */
+/* Append all currently mounted B-System Volumes (e.g. /SYS, /ANDERS, /MSX) as
+ * top-level folder items at the Cabinet root. */
+static void cabinet_append_mounted_volumes(CABINET_EXPLORER *cab) {
+    if (!cab) return;
+    int nvol = vol_mounted_count();
+    for (int i = 0; i < nvol && cab->item_count < MAX_CABINET_ITEMS; i++) {
+        Volume *v = vol_get_mounted(i);
+        if (!v) continue;
+        const char *vn = vol_name(v);
+        if (!vn || !vn[0]) continue;
+
+        char vpath[128];
+        if (vn[0] == '/') {
+            strncpy(vpath, vn, sizeof(vpath) - 1);
+            vpath[sizeof(vpath) - 1] = '\0';
+        } else {
+            snprintf(vpath, sizeof(vpath), "/%s", vn);
+        }
+
+        /* Avoid duplicates if already listed */
+        BOOL dup = FALSE;
+        for (int j = 0; j < cab->item_count; j++) {
+            if (strcmp(cab->items[j].path, vpath) == 0) { dup = TRUE; break; }
+        }
+        if (dup) continue;
+
+        CABINET_ITEM *it = &cab->items[cab->item_count++];
+        memset(it, 0, sizeof(*it));
+        it->robj_id    = 0;
+        it->type       = VOBJ_TYPE_TEXT;
+        it->is_dir     = TRUE;
+        snprintf(it->name, sizeof(it->name), "%s", vpath);
+        strncpy(it->path, vpath, sizeof(it->path) - 1);
+        it->size_bytes = 0;
+        it->icon_tag   = "[vol]";
+        it->category   = "Volumes";
+    }
+}
+
+/* Open a mounted B-System Volume directory via VFS (works on POSIX, UEFI, ARM64/yoko4, PC-98). */
+static void cabinet_open_vfs_dir(CABINET_EXPLORER *cab, const char *dir_path) {
+    if (!cab || !dir_path || !dir_path[0]) return;
+
+    cab->item_count       = 0;
+    cab->selected_idx     = 0;
+    cab->hovered_idx      = -1;
+    cab->scroll_offset    = 0;
+    cab->grid_scroll_rows = 0;
+    strncpy(cab->current_dir, dir_path, sizeof(cab->current_dir) - 1);
+    cab->current_dir[sizeof(cab->current_dir) - 1] = '\0';
+    strncpy(cab->current_label, dir_path, sizeof(cab->current_label) - 1);
+    cab->current_label[sizeof(cab->current_label) - 1] = '\0';
+
+    /* Parent ".." item returning to parent folder or Cabinet Mounted Volumes root */
+    char parent_dir[128] = "";
+    const char *last_sl = strrchr(dir_path, '/');
+    if (last_sl && last_sl > dir_path) {
+        size_t plen = (size_t)(last_sl - dir_path);
+        if (plen >= sizeof(parent_dir)) plen = sizeof(parent_dir) - 1;
+        memcpy(parent_dir, dir_path, plen);
+        parent_dir[plen] = '\0';
+    }
+    if (cab->item_count < MAX_CABINET_ITEMS) {
+        CABINET_ITEM *up = &cab->items[cab->item_count++];
+        memset(up, 0, sizeof(*up));
+        up->is_dir   = TRUE;
+        up->type     = VOBJ_TYPE_TEXT;
+        up->icon_tag = "[dir]";
+        up->category = "Volumes";
+        strncpy(up->name, "..", sizeof(up->name) - 1);
+        strncpy(up->path, parent_dir, sizeof(up->path) - 1);
+    }
+
+    VfsEntry entries[64];
+    int count = vfs_list_dir(dir_path, entries, 64);
+    for (int i = 0; i < count && cab->item_count < MAX_CABINET_ITEMS; i++) {
+        if (strcmp(entries[i].name, ".") == 0 || strcmp(entries[i].name, "..") == 0) continue;
+        char full_path[128];
+        vfs_child_path(full_path, sizeof(full_path), dir_path, entries[i].name, entries[i].fid);
+        CABINET_ITEM *it = &cab->items[cab->item_count++];
+        memset(it, 0, sizeof(*it));
+        it->robj_id = (entries[i].fid != VFS_NO_FID) ? (ID)entries[i].fid : (100 + cab->item_count);
+        it->is_dir  = entries[i].is_dir ? TRUE : FALSE;
+        if (it->is_dir) {
+            it->type     = VOBJ_TYPE_TEXT;
+            it->icon_tag = "[dir]";
+        } else {
+            int len = (int)strlen(entries[i].name);
+            BOOL is_img = (len > 4 && (strcmp(entries[i].name + len - 4, ".png") == 0 ||
+                                       strcmp(entries[i].name + len - 4, ".gif") == 0));
+            it->type     = is_img ? VOBJ_TYPE_DRAW : VOBJ_TYPE_TEXT;
+            it->icon_tag = is_img ? "[img]" : "[tad]";
+        }
+        strncpy(it->name, entries[i].name, sizeof(it->name) - 1);
+        vfs_display_path(full_path, it->path, sizeof(it->path));
+        it->size_bytes = entries[i].size;
+        it->category   = dir_path;
+    }
+    cab_sel_single(cab, 0);
+}
+
+/* Open Cabinet root: show mounted B-System Volumes + five canonical books & shelves */
 static void cabinet_open_root_ex(CABINET_EXPLORER *cab, BOOL record_history) {
     char prev_dir[128];
     strncpy(prev_dir, cab->current_dir, sizeof(prev_dir) - 1);
@@ -1039,8 +1173,9 @@ static void cabinet_open_root_ex(CABINET_EXPLORER *cab, BOOL record_history) {
     cab->scroll_offset = 0;
     cab->grid_scroll_rows = 0;
     cab->current_dir[0] = '\0';
-    snprintf(cab->current_label, sizeof(cab->current_label), "Books & Shelves");
+    snprintf(cab->current_label, sizeof(cab->current_label), "Volumes & Books");
 
+    /* 1. Canonical books & shelves */
     cabinet_add_folder_item(cab, "B-Book",        "tad_bin/b-book",   "[b-book]");
     cabinet_add_folder_item(cab, "B-Media",       "tad_bin/b-media",  "[b-media]");
     cabinet_add_folder_item(cab, "B-Spec",        "tad_bin/b-spec",   "[b-spec]");
@@ -1050,6 +1185,9 @@ static void cabinet_open_root_ex(CABINET_EXPLORER *cab, BOOL record_history) {
     cabinet_add_folder_item(cab, "Texts",         "assets/texts",     "[txt]");
     cabinet_add_folder_item(cab, "Icons",         "assets/icons",     "[img]");
     cabinet_add_folder_item(cab, "Store",         "btron_store",      "[doc]");
+
+    /* 2. Live Mounted B-System Volumes (e.g. /SYS, /ANDERS, /MSX, /BTRON-*) */
+    cabinet_append_mounted_volumes(cab);
 
     if (record_history) {
         cabinet_history_record(cab, "");
@@ -1083,6 +1221,19 @@ static void cabinet_open_dir_ex(CABINET_EXPLORER *cab, const char *dir_path, BOO
     char target_dir[128];
     strncpy(target_dir, dir_path, sizeof(target_dir) - 1);
     target_dir[sizeof(target_dir) - 1] = '\0';
+
+    /* Mounted B-System Volume path (e.g. /SYS, /ANDERS, /MSX) -> open via VFS */
+    if (target_dir[0] == '/') {
+        const char *suf = NULL;
+        if (vol_find_by_prefix(target_dir, &suf) != NULL) {
+            cabinet_save_current_selection(cab);
+            cabinet_open_vfs_dir(cab, target_dir);
+            if (record_history) {
+                cabinet_history_record(cab, target_dir);
+            }
+            return;
+        }
+    }
 
     char prev_dir[128];
     strncpy(prev_dir, cab->current_dir, sizeof(prev_dir) - 1);
@@ -1309,43 +1460,102 @@ static const char* deduce_gif_icon(const CABINET_ITEM *it) {
 }
 
 #if !BTRON_HOSTED
-static void cabinet_discover_vfs(CABINET_EXPLORER *cab, const char *dir_path) {
+static void cabinet_open_baremetal_root(CABINET_EXPLORER *cab) {
+    if (!cab) return;
+    cab->item_count       = 0;
+    cab->selected_idx     = 0;
+    cab->hovered_idx      = -1;
+    cab->scroll_offset    = 0;
+    cab->grid_scroll_rows = 0;
+    cab->current_dir[0]   = '\0';
+    snprintf(cab->current_label, sizeof(cab->current_label), "Volumes");
+
+    int nvol = vol_mounted_count();
+    for (int i = 0; i < nvol && cab->item_count < MAX_CABINET_ITEMS; i++) {
+        Volume *v = vol_get_mounted(i);
+        if (!v) continue;
+        const char *vn = vol_name(v);
+        if (!vn || !vn[0]) continue;
+        char vpath[128];
+        if (vn[0] == '/') {
+            strncpy(vpath, vn, sizeof(vpath) - 1);
+            vpath[sizeof(vpath) - 1] = '\0';
+        } else {
+            snprintf(vpath, sizeof(vpath), "/%s", vn);
+        }
+        CABINET_ITEM *it = &cab->items[cab->item_count++];
+        memset(it, 0, sizeof(*it));
+        it->robj_id    = 0;
+        it->type       = VOBJ_TYPE_TEXT;
+        it->is_dir     = TRUE;
+        snprintf(it->name, sizeof(it->name), "%s", vpath);
+        strncpy(it->path, vpath, sizeof(it->path) - 1);
+        it->size_bytes = 0;
+        it->icon_tag   = "[vol]";
+        it->category   = "Volumes";
+    }
+    cab_sel_single(cab, 0);
+}
+
+static void cabinet_open_dir(CABINET_EXPLORER *cab, const char *dir_path) {
+    if (!cab) return;
+    if (!dir_path || dir_path[0] == '\0') {
+        cabinet_open_baremetal_root(cab);
+        return;
+    }
+    cab->item_count       = 0;
+    cab->selected_idx     = 0;
+    cab->hovered_idx      = -1;
+    cab->scroll_offset    = 0;
+    cab->grid_scroll_rows = 0;
+    strncpy(cab->current_dir, dir_path, sizeof(cab->current_dir) - 1);
+    cab->current_dir[sizeof(cab->current_dir) - 1] = '\0';
+    strncpy(cab->current_label, dir_path, sizeof(cab->current_label) - 1);
+    cab->current_label[sizeof(cab->current_label) - 1] = '\0';
+
+    char parent_dir[128] = "";
+    const char *last_sl = strrchr(dir_path, '/');
+    if (last_sl && last_sl > dir_path) {
+        size_t plen = (size_t)(last_sl - dir_path);
+        if (plen >= sizeof(parent_dir)) plen = sizeof(parent_dir) - 1;
+        memcpy(parent_dir, dir_path, plen);
+        parent_dir[plen] = '\0';
+    }
+    CABINET_ITEM *up = &cab->items[cab->item_count++];
+    memset(up, 0, sizeof(*up));
+    up->is_dir   = TRUE;
+    up->type     = VOBJ_TYPE_TEXT;
+    up->icon_tag = "[dir]";
+    up->category = "Volumes";
+    strncpy(up->name, "..", sizeof(up->name) - 1);
+    strncpy(up->path, parent_dir, sizeof(up->path) - 1);
+
     VfsEntry entries[64];
     int count = vfs_list_dir(dir_path, entries, 64);
     for (int i = 0; i < count && cab->item_count < MAX_CABINET_ITEMS; i++) {
+        if (strcmp(entries[i].name, ".") == 0 || strcmp(entries[i].name, "..") == 0) continue;
         char full_path[128];
         vfs_child_path(full_path, sizeof(full_path), dir_path, entries[i].name, entries[i].fid);
-        if (entries[i].is_dir) {
-            cabinet_discover_vfs(cab, full_path);
+        CABINET_ITEM *it = &cab->items[cab->item_count++];
+        memset(it, 0, sizeof(*it));
+        it->robj_id = (entries[i].fid != VFS_NO_FID) ? (ID)entries[i].fid : (100 + cab->item_count);
+        it->is_dir  = entries[i].is_dir ? TRUE : FALSE;
+        if (it->is_dir) {
+            it->type     = VOBJ_TYPE_TEXT;
+            it->icon_tag = "[dir]";
         } else {
-            CABINET_ITEM *it = &cab->items[cab->item_count++];
-            it->robj_id = entries[i].fid ? entries[i].fid : (100 + cab->item_count);
-            int len = strlen(entries[i].name);
-            BOOL is_png = (len > 4 && strcmp(entries[i].name + len - 4, ".png") == 0);
-            BOOL is_gif = (len > 4 && strcmp(entries[i].name + len - 4, ".gif") == 0);
-            BOOL is_md  = (len > 3 && strcmp(entries[i].name + len - 3, ".md") == 0);
-            BOOL is_txt = (len > 4 && strcmp(entries[i].name + len - 4, ".txt") == 0) ||
-                          (len > 4 && strcmp(entries[i].name + len - 4, ".fth") == 0) ||
-                          (len > 3 && strcmp(entries[i].name + len - 3, ".ps") == 0);
-            if (is_png || is_gif) {
-                it->type = VOBJ_TYPE_DRAW;
-                it->icon_tag = "[img]";
-            } else if (is_md) {
-                it->type = VOBJ_TYPE_TEXT;
-                it->icon_tag = "[md]";
-            } else if (is_txt) {
-                it->type = VOBJ_TYPE_TEXT;
-                it->icon_tag = "[txt]";
-            } else {
-                it->type = VOBJ_TYPE_TEXT;
-                it->icon_tag = "[tad]";
-            }
-            strncpy(it->name, entries[i].name, sizeof(it->name) - 1);
-            vfs_display_path(full_path, it->path, sizeof(it->path));
-            it->size_bytes = entries[i].size;
-            it->category = dir_path;
+            int len = (int)strlen(entries[i].name);
+            BOOL is_img = (len > 4 && (strcmp(entries[i].name + len - 4, ".png") == 0 ||
+                                       strcmp(entries[i].name + len - 4, ".gif") == 0));
+            it->type     = is_img ? VOBJ_TYPE_DRAW : VOBJ_TYPE_TEXT;
+            it->icon_tag = is_img ? "[img]" : "[tad]";
         }
+        strncpy(it->name, entries[i].name, sizeof(it->name) - 1);
+        vfs_display_path(full_path, it->path, sizeof(it->path));
+        it->size_bytes = entries[i].size;
+        it->category   = dir_path;
     }
+    cab_sel_single(cab, 0);
 }
 #endif
 
@@ -1376,13 +1586,11 @@ static void cabinet_init_defaults(CABINET_EXPLORER *cab) {
         return;
     }
 #else
-    /* Dynamic discovery on bare-metal from mounted VFS volumes (/SYS and /ANDERS) */
-    cabinet_discover_vfs(cab, "/SYS");
-    cabinet_discover_vfs(cab, "/ANDERS");
+    /* Bare-metal root: list all mounted B-System Volumes (/SYS, /ANDERS, /MSX, etc.) */
+    cabinet_open_baremetal_root(cab);
     if (cab->item_count > 0) {
-        cabinet_sort_items(cab);
         snprintf(cab->status_msg, sizeof(cab->status_msg),
-                 "Cabinet Ready. Discovered %d Real Bodys.", cab->item_count);
+                 "Cabinet Ready. %d Mounted Volume(s).", cab->item_count);
         return;
     }
 #endif
@@ -1813,12 +2021,10 @@ static void cab_ctx_exec(CABINET_EXPLORER *cab, WND *wnd, int entry_idx) {
         case CTX_CMD_OPEN:
             if (tidx >= 0 && tidx < cab->item_count) {
                 CABINET_ITEM *it = &cab->items[tidx];
-#if BTRON_HOSTED
                 if (it->is_dir) {
                     cabinet_open_dir(cab, it->path);
                     break;
                 }
-#endif
                 cab_open_path(it->path, it->name);
             }
             break;
@@ -1973,12 +2179,10 @@ static BOOL cab_exec_menu_cmd(CABINET_EXPLORER *cab, WND *wnd, int cmd) {
         case CCMD_FILE_VIEW_TAD:
             if (cab->selected_idx >= 0 && cab->selected_idx < cab->item_count) {
                 CABINET_ITEM *it = &cab->items[cab->selected_idx];
-#if BTRON_HOSTED
                 if (it->is_dir) {
                     cabinet_open_dir(cab, it->path);
                     break;
                 }
-#endif
                 cab_open_path(it->path, it->name);
             }
             break;
@@ -2125,8 +2329,9 @@ static void paint_vobj_manager(WND *wnd, GDEV *dev) {
             COLOR txt_col = (is_sel && !is_dnd_target) ? COLOR_WHITE : COLOR_BLACK;
 
             /* Icon badge (col 1: x = 8..88) */
-            const char *badge = it->is_dir ? "[フォルダ]" : ((it->type == 1) ? "[文書]" : "[画像]");
-            COLOR badge_col = (is_sel && !is_dnd_target) ? COLOR_WHITE : (it->is_dir ? COLOR_TEAL : COLOR_BLUE);
+            BOOL is_vol = (it->icon_tag && strcmp(it->icon_tag, "[vol]") == 0) ? TRUE : FALSE;
+            const char *badge = is_vol ? "[ボリューム]" : (it->is_dir ? "[フォルダ]" : ((it->type == 1) ? "[文書]" : "[画像]"));
+            COLOR badge_col = (is_sel && !is_dnd_target) ? COLOR_WHITE : (is_vol ? COLOR_NAVY : (it->is_dir ? COLOR_TEAL : COLOR_BLUE));
             drw_tc_string(dev, 8, y + 2, badge, badge_col, 0x00000000);
 
             int id_x = dev->width - 150 - CAB_SBAR_W;
@@ -2155,7 +2360,9 @@ static void paint_vobj_manager(WND *wnd, GDEV *dev) {
 
             /* Byte Size (col 4) */
             char size_str[16];
-            if (it->is_dir) {
+            if (is_vol) {
+                snprintf(size_str, sizeof(size_str), "<VOL>");
+            } else if (it->is_dir) {
                 snprintf(size_str, sizeof(size_str), "<DIR>");
             } else {
                 snprintf(size_str, sizeof(size_str), "%u B", it->size_bytes);
@@ -2441,20 +2648,23 @@ static void handle_vobj_manager_event(WND *wnd, const EVT *evt) {
     }
 
     if (evt->type == EV_BUT_DOWN) {
+        /* Right-Click is button == 3 on SDL hosted, and button == 2 on UEFI PS/2 & ARM64 USB/RISC OS */
+        BOOL is_right_btn = (evt->button == 2 || evt->button == 3);
+
         /* 0. Handle active Windows File Explorer Context Menu click or dismiss */
         if (cab->ctx_open) {
             int ch = cab_ctx_hit_test(cab, rel_x, rel_y);
-            if (ch >= 0 && evt->button != 3) {
+            if (ch >= 0 && !is_right_btn) {
                 cab_ctx_exec(cab, wnd, ch);
                 return;
             }
             cab_ctx_close(cab);
             inval_wnd(wnd);
-            if (evt->button != 3) return;
+            if (!is_right_btn) return;
         }
 
-        /* 0b. Right-Click (button == 3): open Windows File Explorer Context Menu */
-        if (evt->button == 3 && rel_y >= CAB_GRID_TOP && rel_y < dev_h - 24) {
+        /* 0b. Right-Click (button == 2 or 3): open Windows File Explorer Context Menu */
+        if (is_right_btn && rel_y >= CAB_GRID_TOP && rel_y < dev_h - 24) {
             app_menu_close(&cab->menu_bar);
             cab_sync_menu_state(cab);
             int ridx = cab_hit_test_item(cab, dev_w, dev_h, rel_x, rel_y);
@@ -2567,6 +2777,11 @@ static void handle_vobj_manager_event(WND *wnd, const EVT *evt) {
                 struct timeval tv;
                 gettimeofday(&tv, NULL);
                 cur_time = (UW)(tv.tv_sec * 1000 + tv.tv_usec / 1000);
+#else
+                if (get_tim) {
+                    SYSTIME st = 0;
+                    if (get_tim(&st) == E_OK) cur_time = (UW)st;
+                }
 #endif
             }
             /* Strict Double-Click-Only Opening: single click ONLY updates selection! */
@@ -2606,13 +2821,11 @@ static void handle_vobj_manager_event(WND *wnd, const EVT *evt) {
                 cab->pending_collapse_idx = -1;
                 btron_dnd_cancel();
                 CABINET_ITEM *it = &cab->items[idx];
-#if BTRON_HOSTED
                 if (it->is_dir) {
                     cabinet_open_dir(cab, it->path);
                     inval_wnd(wnd);
                     return;
                 }
-#endif
                 int path_len = strlen(it->path);
                 BOOL is_tad = (path_len > 4 &&
                                (strcmp(it->path + path_len - 4, ".tad") == 0 ||
@@ -2758,13 +2971,11 @@ static void handle_vobj_manager_event(WND *wnd, const EVT *evt) {
         }
 
         if (key == BTRON_KEY_BACKSPACE) {
-#if BTRON_HOSTED
             if (cab->current_dir[0] != '\0' && cab->item_count > 0 &&
                 cab->items[0].is_dir && strcmp(cab->items[0].name, "..") == 0) {
                 cabinet_open_dir(cab, cab->items[0].path);
                 inval_wnd(wnd);
             }
-#endif
             return;
         }
 #if BTRON_HOSTED
@@ -2813,13 +3024,11 @@ static void handle_vobj_manager_event(WND *wnd, const EVT *evt) {
         if (key == '\n' || key == '\r' || key == ' ' || key == BTRON_KEY_KP_ENTER) {
             if (cab->selected_idx >= 0 && cab->selected_idx < cab->item_count) {
                 CABINET_ITEM *it = &cab->items[cab->selected_idx];
-#if BTRON_HOSTED
                 if (it->is_dir) {
                     cabinet_open_dir(cab, it->path);
                     inval_wnd(wnd);
                     return;
                 }
-#endif
                 cab_open_path(it->path, it->name);
             }
             return;
@@ -2934,7 +3143,7 @@ void cabinet_refresh_dir(const char *dir_path) {
             if (dir_path[0] == '\0') cabinet_open_root_ex(cab, FALSE);
             else cabinet_open_dir_ex(cab, dir_path, FALSE);
 #else
-            cabinet_init_defaults(cab);
+            cabinet_open_dir(cab, dir_path);
 #endif
             if (cab->wnd) inval_wnd(cab->wnd);
         }
@@ -3054,4 +3263,46 @@ BOOL cabinet_wnd_ctx_open(const WND *wnd) {
 
 int cabinet_clipboard_count(void) {
     return s_cab_clip.count;
+}
+
+int32_t cabinet_wnd_item_size(const WND *wnd, int idx) {
+    CABINET_EXPLORER *cab = cab_from_wnd(wnd);
+    if (!cab || idx < 0 || idx >= cab->item_count) return -1;
+    if (cab->items[idx].is_dir || strcmp(cab->items[idx].name, "..") == 0) return -1;
+    return (int32_t)cab->items[idx].size_bytes;
+}
+
+void cabinet_wnd_sel_clear(WND *wnd) {
+    CABINET_EXPLORER *cab = cab_from_wnd(wnd);
+    if (!cab) return;
+    cab_sel_clear(cab);
+    cab->selected_idx = -1;
+    cab->anchor_idx   = -1;
+    if (wnd) inval_wnd(wnd);
+}
+
+void cabinet_wnd_sel_add(WND *wnd, int idx) {
+    CABINET_EXPLORER *cab = cab_from_wnd(wnd);
+    if (!cab || idx < 0 || idx >= cab->item_count) return;
+    if (strcmp(cab->items[idx].name, "..") == 0) return;
+    cab_sel_set(cab, idx, TRUE);
+    cab->selected_idx = idx;
+    if (cab->anchor_idx < 0) cab->anchor_idx = idx;
+    if (wnd) inval_wnd(wnd);
+}
+
+int cabinet_wnd_copy_sel_to(WND *wnd, const char *dst_dir) {
+    CABINET_EXPLORER *cab = cab_from_wnd(wnd);
+    if (!cab || !dst_dir || !dst_dir[0] || !btron_file_copy_enqueue_batch) return -1;
+    static BTRON_COPY_BATCH_SRC s_auto_batch[BTRON_COPY_MAX_BATCH];
+    int n = cab_collect_selected_batch(cab, s_auto_batch, BTRON_COPY_MAX_BATCH);
+    if (n <= 0) return -1;
+    char lbl[64];
+    if (n == 1) {
+        strncpy(lbl, s_auto_batch[0].name, sizeof(lbl) - 1);
+        lbl[sizeof(lbl) - 1] = '\0';
+    } else {
+        snprintf(lbl, sizeof(lbl), "%d items", n);
+    }
+    return btron_file_copy_enqueue_batch(s_auto_batch, n, dst_dir, lbl, COPY_OP_COPY);
 }

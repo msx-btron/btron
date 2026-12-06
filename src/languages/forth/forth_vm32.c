@@ -887,6 +887,113 @@ static void exec_vendor_sub(ForthVM *vm, uint8_t sub) {
             forth_push(vm, n);
             break;
         }
+        case FORTH_VEND_CAB_OPEN: {
+            forth_cell_t u = forth_pop(vm);
+            forth_cell_t a = forth_pop(vm);
+            char pbuf[256];
+            if (a >= 0 && u >= 0 && a + u <= (forth_cell_t)vm->arena_cap && u < 255) {
+                memcpy(pbuf, &vm->arena[a], (size_t)u);
+                pbuf[u] = '\0';
+            } else {
+                pbuf[0] = '\0';
+            }
+            forth_push(vm, vm->cab_open_fn ? vm->cab_open_fn(vm, pbuf) : 0);
+            break;
+        }
+        case FORTH_VEND_CAB_PLACE: {
+            forth_cell_t h   = forth_pop(vm);
+            forth_cell_t w   = forth_pop(vm);
+            forth_cell_t y   = forth_pop(vm);
+            forth_cell_t x   = forth_pop(vm);
+            forth_cell_t wnd = forth_pop(vm);
+            if (vm->cab_place_fn) vm->cab_place_fn(vm, wnd, x, y, w, h);
+            break;
+        }
+        case FORTH_VEND_CAB_COUNT: {
+            forth_cell_t wnd = forth_pop(vm);
+            forth_push(vm, vm->cab_count_fn ? vm->cab_count_fn(vm, wnd) : 0);
+            break;
+        }
+        case FORTH_VEND_CAB_ITEM_SIZE: {
+            forth_cell_t idx = forth_pop(vm);
+            forth_cell_t wnd = forth_pop(vm);
+            forth_push(vm, vm->cab_item_size_fn ? vm->cab_item_size_fn(vm, wnd, idx) : -1);
+            break;
+        }
+        case FORTH_VEND_CAB_SEL_CLEAR: {
+            forth_cell_t wnd = forth_pop(vm);
+            if (vm->cab_sel_clear_fn) vm->cab_sel_clear_fn(vm, wnd);
+            break;
+        }
+        case FORTH_VEND_CAB_SEL_ADD: {
+            forth_cell_t idx = forth_pop(vm);
+            forth_cell_t wnd = forth_pop(vm);
+            if (vm->cab_sel_add_fn) vm->cab_sel_add_fn(vm, wnd, idx);
+            break;
+        }
+        case FORTH_VEND_CAB_COPY_SEL: {
+            forth_cell_t u   = forth_pop(vm);
+            forth_cell_t a   = forth_pop(vm);
+            forth_cell_t wnd = forth_pop(vm);
+            char pbuf[256];
+            if (a >= 0 && u >= 0 && a + u <= (forth_cell_t)vm->arena_cap && u < 255) {
+                memcpy(pbuf, &vm->arena[a], (size_t)u);
+                pbuf[u] = '\0';
+            } else {
+                pbuf[0] = '\0';
+            }
+            forth_push(vm, vm->cab_copy_sel_fn ? vm->cab_copy_sel_fn(vm, wnd, pbuf) : -1);
+            break;
+        }
+        case FORTH_VEND_COPY_STATUS: {
+            forth_cell_t active = 0, errs = 0;
+            if (vm->copy_status_fn) vm->copy_status_fn(vm, &active, &errs);
+            forth_push(vm, active);
+            forth_push(vm, errs);
+            break;
+        }
+        case FORTH_VEND_VOL_INFO: {
+            forth_cell_t u = forth_pop(vm);
+            forth_cell_t a = forth_pop(vm);
+            char pbuf[256];
+            if (a >= 0 && u >= 0 && a + u <= (forth_cell_t)vm->arena_cap && u < 255) {
+                memcpy(pbuf, &vm->arena[a], (size_t)u);
+                pbuf[u] = '\0';
+            } else {
+                pbuf[0] = '\0';
+            }
+            forth_cell_t free_kb = 0, total_kb = 0;
+            if (vm->vol_info_fn) vm->vol_info_fn(vm, pbuf, &free_kb, &total_kb);
+            forth_push(vm, free_kb);
+            forth_push(vm, total_kb);
+            break;
+        }
+        case FORTH_VEND_VOL_CHECK: {
+            forth_cell_t u = forth_pop(vm);
+            forth_cell_t a = forth_pop(vm);
+            char pbuf[256];
+            if (a >= 0 && u >= 0 && a + u <= (forth_cell_t)vm->arena_cap && u < 255) {
+                memcpy(pbuf, &vm->arena[a], (size_t)u);
+                pbuf[u] = '\0';
+            } else {
+                pbuf[0] = '\0';
+            }
+            forth_push(vm, vm->vol_check_fn ? vm->vol_check_fn(vm, pbuf) : 0);
+            break;
+        }
+        case FORTH_VEND_VOL_CLEAN: {
+            forth_cell_t u = forth_pop(vm);
+            forth_cell_t a = forth_pop(vm);
+            char pbuf[256];
+            if (a >= 0 && u >= 0 && a + u <= (forth_cell_t)vm->arena_cap && u < 255) {
+                memcpy(pbuf, &vm->arena[a], (size_t)u);
+                pbuf[u] = '\0';
+            } else {
+                pbuf[0] = '\0';
+            }
+            forth_push(vm, vm->vol_clean_fn ? vm->vol_clean_fn(vm, pbuf) : 0);
+            break;
+        }
 #endif
         default: {
             char errbuf[64];
@@ -920,6 +1027,7 @@ int forth_eval_fcode(ForthVM *vm, const uint8_t *stream, size_t len) {
         [0x0C] = &&lbl_pfx_user, [0x0D] = &&lbl_pfx_user,
         [0x0E] = &&lbl_pfx_user, [0x0F] = &&lbl_pfx_user,
         [FORTH_TOK_BLIT]        = &&lbl_blit,
+        [FORTH_TOK_BQUOTE]      = &&lbl_bquote,
         [FORTH_TOK_LIT8]        = &&lbl_lit8,
         [FORTH_TOK_LIT16]       = &&lbl_lit16,
         [FORTH_TOK_BBRANCH]     = &&lbl_bbranch,
@@ -1105,6 +1213,18 @@ int forth_eval_fcode(ForthVM *vm, const uint8_t *stream, size_t len) {
     }
 
     /* ── Literals & Control Flow ────────────────────────────────── */
+    OP_LABEL(FORTH_TOK_BQUOTE, bquote) {
+        if (vm->ip < vm->ip_limit) {
+            uint8_t slen = *vm->ip++;
+            if (vm->ip + slen <= vm->ip_limit) {
+                forth_cell_t saddr = (forth_cell_t)(vm->ip - vm->arena);
+                forth_push(vm, saddr);
+                forth_push(vm, (forth_cell_t)slen);
+                vm->ip += slen;
+            }
+        }
+        OP_NEXT();
+    }
     OP_LABEL(FORTH_TOK_BLIT, blit) {
         if (vm->ip + 4 <= vm->ip_limit) {
             forth_push(vm, (forth_cell_t)fcode_read_i32(vm->ip));
@@ -1810,8 +1930,19 @@ void forth_vm_init_with_config(ForthVM *vm, const ForthVMConfig *cfg) {
     dict_create_prim2(vm, "WND-ON-PAINT", FORTH_TOK_PFX_VENDOR, FORTH_VEND_WND_ON_PAINT, 0);
     dict_create_prim2(vm, "MS",           FORTH_TOK_PFX_VENDOR, FORTH_VEND_MS,           0);
     dict_create_prim2(vm, "DISPLAY?",     FORTH_TOK_PFX_VENDOR, FORTH_VEND_DISPLAY_Q,    0);
-    dict_create_prim2(vm, "LOAD-FILE",    FORTH_TOK_PFX_VENDOR, FORTH_VEND_LOAD_FILE,    0);
-    dict_create_prim2(vm, "INCLUDE",      FORTH_TOK_PFX_VENDOR, FORTH_VEND_INCLUDE,      0);
+    dict_create_prim2(vm, "LOAD-FILE",     FORTH_TOK_PFX_VENDOR, FORTH_VEND_LOAD_FILE,     0);
+    dict_create_prim2(vm, "INCLUDE",       FORTH_TOK_PFX_VENDOR, FORTH_VEND_INCLUDE,       0);
+    dict_create_prim2(vm, "CAB-OPEN",      FORTH_TOK_PFX_VENDOR, FORTH_VEND_CAB_OPEN,      0);
+    dict_create_prim2(vm, "CAB-PLACE",     FORTH_TOK_PFX_VENDOR, FORTH_VEND_CAB_PLACE,     0);
+    dict_create_prim2(vm, "CAB-COUNT",     FORTH_TOK_PFX_VENDOR, FORTH_VEND_CAB_COUNT,     0);
+    dict_create_prim2(vm, "CAB-ITEM-SIZE", FORTH_TOK_PFX_VENDOR, FORTH_VEND_CAB_ITEM_SIZE, 0);
+    dict_create_prim2(vm, "CAB-SEL-CLEAR", FORTH_TOK_PFX_VENDOR, FORTH_VEND_CAB_SEL_CLEAR, 0);
+    dict_create_prim2(vm, "CAB-SEL-ADD",   FORTH_TOK_PFX_VENDOR, FORTH_VEND_CAB_SEL_ADD,   0);
+    dict_create_prim2(vm, "CAB-COPY-SEL",  FORTH_TOK_PFX_VENDOR, FORTH_VEND_CAB_COPY_SEL,  0);
+    dict_create_prim2(vm, "COPY-STATUS",   FORTH_TOK_PFX_VENDOR, FORTH_VEND_COPY_STATUS,   0);
+    dict_create_prim2(vm, "VOL-INFO",      FORTH_TOK_PFX_VENDOR, FORTH_VEND_VOL_INFO,      0);
+    dict_create_prim2(vm, "VOL-CHECK",     FORTH_TOK_PFX_VENDOR, FORTH_VEND_VOL_CHECK,     0);
+    dict_create_prim2(vm, "VOL-CLEAN",     FORTH_TOK_PFX_VENDOR, FORTH_VEND_VOL_CLEAN,     0);
 #endif
 
 #if FORTH_ENABLE_DEVTREE

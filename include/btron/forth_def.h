@@ -290,7 +290,20 @@ enum ForthVendorSubToken {
     FORTH_VEND_FAR         = 0x30,
     /* 16-bit atom index. Four bytes: prefix, sub, index_hi, index_lo.
      * The atom table itself is one 16-bit space: at most 65535 bytes. */
-    FORTH_VEND_ATOM16      = 0x31
+    FORTH_VEND_ATOM16      = 0x31,
+
+    /* B-System Cabinet, Async File Copy & Volume Integrity Automation (0x40..0x4A) */
+    FORTH_VEND_CAB_OPEN      = 0x40, /* ( addr u -- wnd ) */
+    FORTH_VEND_CAB_PLACE     = 0x41, /* ( wnd x y w h -- ) */
+    FORTH_VEND_CAB_COUNT     = 0x42, /* ( wnd -- n ) */
+    FORTH_VEND_CAB_ITEM_SIZE = 0x43, /* ( wnd idx -- bytes ) */
+    FORTH_VEND_CAB_SEL_CLEAR = 0x44, /* ( wnd -- ) */
+    FORTH_VEND_CAB_SEL_ADD   = 0x45, /* ( wnd idx -- ) */
+    FORTH_VEND_CAB_COPY_SEL  = 0x46, /* ( wnd dst-a dst-u -- jid ) */
+    FORTH_VEND_COPY_STATUS   = 0x47, /* ( -- active errs ) */
+    FORTH_VEND_VOL_INFO      = 0x48, /* ( addr u -- free-kb total-kb ) */
+    FORTH_VEND_VOL_CHECK     = 0x49, /* ( addr u -- errs ) */
+    FORTH_VEND_VOL_CLEAN     = 0x4A  /* ( addr u -- removed ) */
 };
 
 /* FBC version 7. A near offset is 16 bits inside one window.

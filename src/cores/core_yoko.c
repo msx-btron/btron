@@ -575,6 +575,12 @@ void btron_main(void) {
 
         orchestra_ui_tick();
         cassette_service();
+        {
+            extern void btron_file_copy_ui_tick(void) __attribute__((weak));
+            extern void b_installer_ui_tick(void) __attribute__((weak));
+            if (b_installer_ui_tick) b_installer_ui_tick();
+            if (btron_file_copy_ui_tick) btron_file_copy_ui_tick();
+        }
 
         /* D. Redraw when state changed or periodic clock update (1 Hz) */
         if (s_system_ticks - last_clock_tick >= 60) {

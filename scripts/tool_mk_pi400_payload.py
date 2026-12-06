@@ -9,7 +9,7 @@ instead of 144 MiB of zeros through the old 0x0A000000 /MSX slot:
   0x00000000 -> 0x03000000: btron_sys.vol     (HFDS /SYS, 16 MB)
   0x01000000 -> 0x04000000: pak0.pak          (Quake PAK, ~18.6 MB)
   0x02400000 -> 0x05400000: btron_msx.vol     (HFDS /MSX, 32 MB)
-  0x04400000 -> 0x07400000: btron_anders.vol  (HFDS /ANDERS, 1 MB)
+  0x04400000 -> 0x07400000: btron_anders.vol  (HFDS /ANDERS, 12 MB)
 
 The Quake hunk lives at 0x08000000 and is not part of this blob.
 """

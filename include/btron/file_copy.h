@@ -23,10 +23,18 @@
 extern "C" {
 #endif
 
+#if BTRON_HOSTED
 #define BTRON_COPY_MAX_JOBS             16
 #define BTRON_COPY_MAX_ITEMS            512
 #define BTRON_COPY_MAX_BATCH            64
 #define BTRON_COPY_PATH_MAX             256
+#else
+/* Embedded / bare-metal (ARM64 Pi 400, UEFI, PC-98, PS2) .bss budget */
+#define BTRON_COPY_MAX_JOBS             6
+#define BTRON_COPY_MAX_ITEMS            64
+#define BTRON_COPY_MAX_BATCH            16
+#define BTRON_COPY_PATH_MAX             128
+#endif
 #define BTRON_COPY_NAME_MAX             64
 #define BTRON_COPY_CHUNK_BYTES          16384
 #define BTRON_COPY_DEFAULT_TEST_DELAY_MS 45  /* Smooth human-visible progress bar pacing */

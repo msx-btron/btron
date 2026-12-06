@@ -793,7 +793,10 @@ list-%:
 	@for f in $($*); do echo $$f; done
 
 # POSIX Desktop
-posix: $(POSIX_TARGET) $(SYS_VOL) $(ANDERS_VOL) $(DISK_IMG)
+SYS_POSIX_VOL    = downloads/btron_sys_posix.vol
+ANDERS_POSIX_VOL = downloads/btron_anders_posix.vol
+
+posix: $(POSIX_TARGET) $(SYS_VOL) $(ANDERS_VOL) $(SYS_POSIX_VOL) $(ANDERS_POSIX_VOL) $(DISK_IMG)
 	@ln -sf ../$(POSIX_TARGET) $(DEFAULT_TARGET)
 	@echo "=========================================================="
 	@echo " B-System POSIX Kernel & Desktop successfully built!"
@@ -810,7 +813,7 @@ $(POSIX_TARGET): $(POSIX_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(POSIX_OBJS) -o $@ $(LDFLAGS) $(SDL_LIBS)
 
-run-posix: $(POSIX_TARGET) $(SYS_VOL) $(ANDERS_VOL) $(DISK_IMG) tad_bin
+run-posix: $(POSIX_TARGET) $(SYS_VOL) $(ANDERS_VOL) $(SYS_POSIX_VOL) $(ANDERS_POSIX_VOL) $(DISK_IMG) tad_bin
 	./$(POSIX_TARGET)
 
 run-sakamura: $(SAKAMURA_TARGET) $(SYS_VOL) $(ANDERS_VOL) $(DISK_IMG)
@@ -857,14 +860,24 @@ music-assets: album_encode
 
 $(SYS_VOL): mkbtronfs tools/manifest.txt
 	@mkdir -p $(dir $@) .build
-	./mkbtronfs tools/manifest.txt -o $@ -n 512 -b 4096 --deps .build/btron_sys.vol.d
+	./mkbtronfs tools/manifest.txt -o $@ -n 512 -b 16384 --deps .build/btron_sys.vol.d
 	@echo "[FS] $@ written."
 	@xxd $@ | head -2
 
 $(ANDERS_VOL): mkbtronfs tools/manifest_anders.txt
 	@mkdir -p $(dir $@) .build
-	./mkbtronfs tools/manifest_anders.txt -o $@ -l ANDERS --deps .build/btron_anders.vol.d
+	./mkbtronfs tools/manifest_anders.txt -o $@ -l ANDERS -n 512 -b 12288 --deps .build/btron_anders.vol.d
 	@echo "[FS] $@ written."
+
+$(SYS_POSIX_VOL): mkbtronfs tools/manifest.txt
+	@mkdir -p $(dir $@) .build
+	./mkbtronfs tools/manifest.txt -o $@ -n 1024 -b 32768 --deps .build/btron_sys_posix.vol.d
+	@echo "[FS] $@ (32 MiB POSIX /SYS) written."
+
+$(ANDERS_POSIX_VOL): mkbtronfs tools/manifest_anders.txt
+	@mkdir -p $(dir $@) .build
+	./mkbtronfs tools/manifest_anders.txt -o $@ -l ANDERS -n 1024 -b 32768 --deps .build/btron_anders_posix.vol.d
+	@echo "[FS] $@ (32 MiB POSIX /ANDERS) written."
 
 $(MSX_VOL): mkbtronfs tools/manifest_msx.txt
 	@mkdir -p $(dir $@) .build

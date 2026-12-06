@@ -19,6 +19,7 @@
 #include <stddef.h>
 #include <btron/types.h>
 #include <btron/event.h>
+#include <btron/itron.h>
 #include <btron/desktop.h>
 #include <drivers/uefi/ps2_mouse.h>
 
@@ -122,6 +123,18 @@ void ps2_mouse_get_state(H *out_x, H *out_y, uint8_t *out_buttons) {
     if (out_buttons) *out_buttons = s_prev_btn;
 }
 
+extern ER get_tim(SYSTIME *p_time) __attribute__((weak));
+
+static VW ps2_mouse_now_ms(void) {
+    if (get_tim) {
+        SYSTIME st = 0;
+        if (get_tim(&st) == E_OK && st > 0) {
+            return (VW)(uintptr_t)(UW)st;
+        }
+    }
+    return 0;
+}
+
 void ps2_mouse_feed_byte(uint8_t b) {
     /* Byte 0 verification: Bit 3 must be 1 in standard PS/2 mouse packets */
     if (s_pkt_idx == 0) {
@@ -191,7 +204,7 @@ void ps2_mouse_feed_byte(uint8_t b) {
             ev.pos.y = s_mouse_y;
             ev.key = 0;
             ev.button = 1;
-            ev.data = 0;
+            ev.data = ps2_mouse_now_ms();
             snd_evt(&ev);
         } else if (!(cur_btn & 0x01) && (s_prev_btn & 0x01)) {
             EVT ev;
@@ -214,7 +227,7 @@ void ps2_mouse_feed_byte(uint8_t b) {
             ev.pos.y = s_mouse_y;
             ev.key = 0;
             ev.button = 2;
-            ev.data = 0;
+            ev.data = ps2_mouse_now_ms();
             snd_evt(&ev);
         } else if (!(cur_btn & 0x02) && (s_prev_btn & 0x02)) {
             EVT ev;

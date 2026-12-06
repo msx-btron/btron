@@ -849,6 +849,8 @@ static uint32_t ps2_scancode_to_btron_key(uint8_t sc, int is_ext, int shift) {
         case 0x42: return BTRON_KEY_F8;
         case 0x43: return BTRON_KEY_F9;
         case 0x44: return BTRON_KEY_F10;
+        case 0x57: return BTRON_KEY_F11;
+        case 0x58: return BTRON_KEY_F12;
         default: {
             char c = ps2_scancode_to_ascii(sc, shift);
             return (uint32_t)(uint8_t)c;
@@ -1036,7 +1038,10 @@ static void launch_vesa_desktop_session(int active_cores) {
     while (btron_kbd_has_key()) (void)btron_kbd_get_scancode();
     while (uart_has_char()) (void)uart_getc();
 
-    int shift = 0;
+    int lshift = 0, rshift = 0;
+    int lctrl = 0, rctrl = 0;
+    int lalt = 0, ralt = 0;
+    int lgui = 0, rgui = 0;
     int s_ps2_extended = 0;
     EVT ev;
 
@@ -1059,22 +1064,58 @@ static void launch_vesa_desktop_session(int active_cores) {
             uint8_t sc = btron_kbd_get_scancode();
             if (sc == 0xE0) {
                 s_ps2_extended = 1;
-            } else if (sc == 0x2A || sc == 0x36 || sc == 0x70) {
-                shift = 1;
-            } else if (sc == 0xAA || sc == 0xB6 || sc == 0xF0) {
-                shift = 0;
+            } else if (!s_ps2_extended && (sc == 0x2A || sc == 0x70)) {
+                lshift = 1;
+            } else if (!s_ps2_extended && (sc == 0xAA || sc == 0xF0)) {
+                lshift = 0;
+            } else if (!s_ps2_extended && sc == 0x36) {
+                rshift = 1;
+            } else if (!s_ps2_extended && sc == 0xB6) {
+                rshift = 0;
+            } else if (sc == 0x1D) {
+                if (s_ps2_extended) rctrl = 1; else lctrl = 1;
+                s_ps2_extended = 0;
+            } else if (sc == 0x9D) {
+                if (s_ps2_extended) rctrl = 0; else lctrl = 0;
+                s_ps2_extended = 0;
+            } else if (sc == 0x38) {
+                if (s_ps2_extended) ralt = 1; else lalt = 1;
+                s_ps2_extended = 0;
+            } else if (sc == 0xB8) {
+                if (s_ps2_extended) ralt = 0; else lalt = 0;
+                s_ps2_extended = 0;
+            } else if (s_ps2_extended && sc == 0x5B) {
+                lgui = 1; s_ps2_extended = 0;
+            } else if (s_ps2_extended && sc == 0xDB) {
+                lgui = 0; s_ps2_extended = 0;
+            } else if (s_ps2_extended && sc == 0x5C) {
+                rgui = 1; s_ps2_extended = 0;
+            } else if (s_ps2_extended && sc == 0xDC) {
+                rgui = 0; s_ps2_extended = 0;
             } else {
                 int is_release = (sc & 0x80) ? 1 : 0;
                 uint8_t clean_sc = sc & 0x7F;
+                int shift = (lshift || rshift) ? 1 : 0;
                 uint32_t b_key = ps2_scancode_to_btron_key(clean_sc, s_ps2_extended, shift);
                 s_ps2_extended = 0;
+
+                uint16_t kmod = BTRON_KMOD_NONE;
+                if (lshift) kmod |= BTRON_KMOD_LSHIFT;
+                if (rshift) kmod |= BTRON_KMOD_RSHIFT;
+                if (lctrl)  kmod |= BTRON_KMOD_LCTRL;
+                if (rctrl)  kmod |= BTRON_KMOD_RCTRL;
+                if (lalt)   kmod |= BTRON_KMOD_LALT;
+                if (ralt)   kmod |= BTRON_KMOD_RALT;
+                if (lgui)   kmod |= BTRON_KMOD_LGUI;
+                if (rgui)   kmod |= BTRON_KMOD_RGUI;
 
                 if (b_key != 0) {
                     ev.type = is_release ? EV_KEY_UP : EV_KEY_DOWN;
                     ev.key = b_key;
                     ev.pos.x = mouse_x;
                     ev.pos.y = mouse_y;
-                    ev.data = shift ? (VW)(uintptr_t)BTRON_KMOD_LSHIFT : (VW)0;
+                    ev.button = 0;
+                    ev.data = (VW)(uintptr_t)kmod;
                     snd_evt(&ev);
                     need_redraw = 1;
                 }
@@ -1117,7 +1158,20 @@ static void launch_vesa_desktop_session(int active_cores) {
             }
         }
 
+        uint16_t live_kmod = BTRON_KMOD_NONE;
+        if (lshift) live_kmod |= BTRON_KMOD_LSHIFT;
+        if (rshift) live_kmod |= BTRON_KMOD_RSHIFT;
+        if (lctrl)  live_kmod |= BTRON_KMOD_LCTRL;
+        if (rctrl)  live_kmod |= BTRON_KMOD_RCTRL;
+        if (lalt)   live_kmod |= BTRON_KMOD_LALT;
+        if (ralt)   live_kmod |= BTRON_KMOD_RALT;
+        if (lgui)   live_kmod |= BTRON_KMOD_LGUI;
+        if (rgui)   live_kmod |= BTRON_KMOD_RGUI;
+
         while (get_evt(&ev, 0) == E_OK) {
+            if ((ev.type == EV_BUT_DOWN || ev.type == EV_BUT_UP) && ev.key == 0 && live_kmod != 0) {
+                ev.key = (UW)live_kmod;
+            }
             workbench_process_event(dt->screen, &ev);
             need_redraw = 1;
         }

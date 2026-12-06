@@ -382,7 +382,18 @@ static const DisOp k_vendor[] = {
     { FORTH_VEND_LOAD_FILE, FORTH_DIS_BYTE, "load-file" },
     { FORTH_VEND_LATOM, FORTH_DIS_ATOM8, 0 },
     { FORTH_VEND_FAR, FORTH_DIS_FAR, "far" },
-    { FORTH_VEND_ATOM16, FORTH_DIS_ATOM16, 0 }
+    { FORTH_VEND_ATOM16, FORTH_DIS_ATOM16, 0 },
+    { FORTH_VEND_CAB_OPEN, FORTH_DIS_BYTE, "cab-open" },
+    { FORTH_VEND_CAB_PLACE, FORTH_DIS_BYTE, "cab-place" },
+    { FORTH_VEND_CAB_COUNT, FORTH_DIS_BYTE, "cab-count" },
+    { FORTH_VEND_CAB_ITEM_SIZE, FORTH_DIS_BYTE, "cab-item-size" },
+    { FORTH_VEND_CAB_SEL_CLEAR, FORTH_DIS_BYTE, "cab-sel-clear" },
+    { FORTH_VEND_CAB_SEL_ADD, FORTH_DIS_BYTE, "cab-sel-add" },
+    { FORTH_VEND_CAB_COPY_SEL, FORTH_DIS_BYTE, "cab-copy-sel" },
+    { FORTH_VEND_COPY_STATUS, FORTH_DIS_BYTE, "copy-status" },
+    { FORTH_VEND_VOL_INFO, FORTH_DIS_BYTE, "vol-info" },
+    { FORTH_VEND_VOL_CHECK, FORTH_DIS_BYTE, "vol-check" },
+    { FORTH_VEND_VOL_CLEAN, FORTH_DIS_BYTE, "vol-clean" }
 };
 
 static const DisOp k_bsf[] = {
