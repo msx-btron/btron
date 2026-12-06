@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ContextMenu Control – コンテキストメニュー | B-System SDK Specification</title>
+  <meta name="description" content="B-System ContextMenu Control: right-click popup menus, cascading submenus, hover tracking, and BTRON object-verb dispatch.">
+  <link rel="stylesheet" href="../../index.css">
+  <link rel="stylesheet" href="../../settings/settings.css">
+  <link rel="stylesheet" href="../apps.css">
+  <style>
+    .code-block { background:#1a1625; color:#f4eefc; padding:1.1rem 1.25rem; border-radius:10px; overflow-x:auto; font-family:ui-monospace,'Cascadia Mono',monospace; font-size:.84rem; line-height:1.55; border:1px solid rgba(255,93,162,.28); margin:1rem 0; }
+    .code-block .cm { color:#9c8fb8; } .code-block .kw { color:#ff8dc7; font-weight:600; } .code-block .ty { color:#7dd3fc; } .code-block .num { color:#fde68a; }
+    .anatomy-box { background:rgba(255,255,255,.72); border:1px solid rgba(255,93,162,.25); border-radius:10px; padding:1rem 1.25rem; font-family:ui-monospace,'Cascadia Mono',monospace; font-size:.84rem; line-height:1.55; white-space:pre; overflow-x:auto; color:#2d1b4e; }
+  </style>
+</head>
+<body>
+  <nav class="sticky" aria-label="Site navigation"><div class="nav-container"><ul class="nav-links">
+    <li><a href="../../index.html">System</a></li><li><a href="../index.html" class="active">Applications</a></li>
+    <li><a href="../../devices/index.html">Devices</a></li><li><a href="../../doc/index.html">Books</a></li>
+    <li><a href="https://depot.btron.pro">Downloads</a></li>
+  </ul></div></nav>
+  <nav class="setting-nav">
+    <a href="../../index.html">B-System</a><span class="sep">/</span><a href="../index.html">Applications</a><span class="sep">/</span>
+    <a href="../SDK.html">SDK Controls</a><span class="sep">/</span><span class="current">ContextMenu</span>
+  </nav>
+  <div class="setting-hero">
+    <h1>ContextMenu Control (コンテキストメニュー)</h1>
+    <div class="setting-hero-badge">B-System Popup Menu · Right-Click Object Verbs · Cascading Submenus</div>
+    <div class="subtitle">Floating right-click menus for Cabinet objects, Chat roster contacts, and Desktop surfaces</div>
+  </div>
+  <div class="setting-content">
+    <a href="../SDK.html" class="back-link">← SDK &amp; Controls Index</a>
+    <div class="tagline-card">
+      <strong>ContextMenu Control</strong> — Transient popup menu anchored at the pointer coordinate on secondary button press (<code>EV_BUT_DOWN</code> with right button). Shares the exact 3D beveled plate, hover highlight, etched separator, and disabled-item styling of <code>AppMenu</code>.
+    </div>
+    <div class="section">
+      <h2>1. Visual Specification &amp; Submenus</h2>
+      <div class="anatomy-box">Outer Frame   : 1px COLOR_BLACK outer border + 1px top/left COLOR_WHITE bevel + 1px bottom/right shadow
+Row Height    : APP_MENU_ROW_HEIGHT (20px) · Separator Height : 6px (2px etched groove)
+Hover Row     : COLOR_NAVY fill + COLOR_WHITE text (Light) | Accent fill (Dark)
+Disabled Row  : COLOR_GRAY text, inert to hover and click
+Submenu Arrow : Right-pointing filled triangle (&gt;) opening a child popup flush to the right edge</div>
+    </div>
+    <div class="section">
+      <h2>2. Interaction Contract</h2>
+      <table class="market-table">
+        <thead><tr><th>Trigger</th><th>Expected Behaviour</th></tr></thead>
+        <tbody>
+          <tr><td><b>Right-Click on Target</b></td><td>Selects the target item under the cursor (e.g. Roster buddy or Cabinet virtual object) and opens the popup clamped inside screen bounds.</td></tr>
+          <tr><td><b>Pointer Hover</b></td><td>Tracks hovered row in real time; hovering a submenu item opens its cascading child menu (e.g. <code>Presence → Subscribe / Unsubscribe / Revoke / Resend</code>).</td></tr>
+          <tr><td><b>Click Outside / Escape</b></td><td>Dismisses the popup cleanly without triggering any command.</td></tr>
+          <tr><td><b>Arrow Keys + Enter</b></td><td>Skips separators and disabled items; Enter invokes the highlighted verb and closes the menu.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <footer class="app-footer"><div class="app-footer-inner">
+    <div class="app-footer-col"><h4>Controls</h4><ul>
+      <li><a href="Button.html">Button</a></li><li><a href="Scrollbar.html">Scrollbar</a></li>
+      <li><a href="Separator.html">Separator</a></li><li><a href="AppMenu.html">AppMenu</a></li>
+      <li><a href="GlobalMenu.html">GlobalMenu</a></li><li><a href="ContextMenu.html">ContextMenu</a></li>
+    </ul></div>
+  </div><div class="app-footer-bottom">B-System · Synrc VE OS.1 · SDK Control Specification</div></footer>
+</body>
+</html>

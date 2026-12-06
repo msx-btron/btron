@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AppMenu Control – アプリケーションメニュー | B-System SDK Specification</title>
+  <meta name="description" content="B-System Application Menu Bar (include/btron/app_menu.h): per-window menu bar, fluid hover tracking, keyboard accelerators, and floating dropdown overlays.">
+  <link rel="stylesheet" href="../../index.css">
+  <link rel="stylesheet" href="../../settings/settings.css">
+  <link rel="stylesheet" href="../apps.css">
+  <style>
+    .code-block { background:#1a1625; color:#f4eefc; padding:1.1rem 1.25rem; border-radius:10px; overflow-x:auto; font-family:ui-monospace,'Cascadia Mono',monospace; font-size:.84rem; line-height:1.55; border:1px solid rgba(255,93,162,.28); margin:1rem 0; }
+    .code-block .cm { color:#9c8fb8; } .code-block .kw { color:#ff8dc7; font-weight:600; } .code-block .ty { color:#7dd3fc; } .code-block .num { color:#fde68a; }
+  </style>
+</head>
+<body>
+  <nav class="sticky" aria-label="Site navigation"><div class="nav-container"><ul class="nav-links">
+    <li><a href="../../index.html">System</a></li><li><a href="../index.html" class="active">Applications</a></li>
+    <li><a href="../../devices/index.html">Devices</a></li><li><a href="../../doc/index.html">Books</a></li>
+    <li><a href="https://depot.btron.pro">Downloads</a></li>
+  </ul></div></nav>
+  <nav class="setting-nav">
+    <a href="../../index.html">B-System</a><span class="sep">/</span><a href="../index.html">Applications</a><span class="sep">/</span>
+    <a href="../SDK.html">SDK Controls</a><span class="sep">/</span><span class="current">AppMenu</span>
+  </nav>
+  <div class="setting-hero">
+    <h1>AppMenu Control (アプリメニュー)</h1>
+    <div class="setting-hero-badge">B-System Window Menu · include/btron/app_menu.h · Floating Overlay</div>
+    <div class="subtitle">Unified per-window menu bar with fluid BeOS hover switching, accelerators, and About box factory</div>
+  </div>
+  <div class="setting-content">
+    <a href="../SDK.html" class="back-link">← SDK &amp; Controls Index</a>
+    <div class="tagline-card">
+      <strong>Application Menu Bar (<code>app_menu.h</code>)</strong> — Embedded directly inside every B-System application window (Volumes, Installer, Chat, Terminal, Editor, Cassette, Orchestra). Dropdowns float above sibling windows via <code>app_menu_render_overlay()</code> in <code>wnd.c</code>.
+    </div>
+    <div class="section">
+      <h2>1. Programming Model</h2>
+      <pre class="code-block"><span class="kw">#include</span> &lt;btron/app_menu.h&gt;
+
+<span class="cm">/* Initialize headers, items, accelerators, and separators */</span>
+app_menu_init(&amp;st-&gt;menu_bar, APP_MENU_STYLE_CLASSIC_3D);
+<span class="kw">int</span> h_file = app_menu_add_header(&amp;st-&gt;menu_bar, <span class="num">"File"</span>, <span class="num">0</span>);
+app_menu_add_item(&amp;st-&gt;menu_bar, h_file, <span class="num">"Open..."</span>, <span class="num">"Ctrl+O"</span>, CMD_OPEN, TRUE);
+app_menu_add_separator(&amp;st-&gt;menu_bar, h_file);
+app_menu_add_item(&amp;st-&gt;menu_bar, h_file, <span class="num">"Quit"</span>,    <span class="num">"Ctrl+Q"</span>, CMD_QUIT, TRUE);
+
+<span class="cm">/* Paint bar at y = 0..APP_MENU_BAR_HEIGHT (content starts at APP_MENU_BAR_HEIGHT + 1) */</span>
+app_menu_paint_bar(&amp;st-&gt;menu_bar, dev);
+<span class="cm">/* Paint dropdown last so it floats above window contents */</span>
+<span class="kw">if</span> (st-&gt;menu_bar.active_menu &gt;= <span class="num">0</span>) app_menu_paint_dropdown(&amp;st-&gt;menu_bar, dev);</pre>
+    </div>
+    <div class="section">
+      <h2>2. Event Dispatch &amp; Window Hooks</h2>
+      <table class="market-table">
+        <thead><tr><th>Function</th><th>Event / Hook</th><th>Behaviour</th></tr></thead>
+        <tbody>
+          <tr><td><code>app_menu_handle_mouse_move()</code></td><td><code>EV_MOUSE_MOVE</code></td><td>Highlights hovered header/item; slides open adjacent menus when active.</td></tr>
+          <tr><td><code>app_menu_handle_mouse_down()</code></td><td><code>EV_BUT_DOWN</code></td><td>Opens/closes dropdowns and returns selected <code>cmd_id</code>.</td></tr>
+          <tr><td><code>app_menu_handle_key()</code></td><td><code>EV_KEY_DOWN</code></td><td>Matches <code>Ctrl+Key</code> accelerators and arrow/Enter/Escape navigation.</td></tr>
+          <tr><td><code>wnd-&gt;menu_open</code></td><td>Window manager</td><td>Keeps dropdown menus receiving input until dismissed.</td></tr>
+          <tr><td><code>app_menu_create_about_dialog()</code></td><td><code>Help → About...</code></td><td>Spawns the standardized B-System App About dialog with Light OK button.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <footer class="app-footer"><div class="app-footer-inner">
+    <div class="app-footer-col"><h4>Controls</h4><ul>
+      <li><a href="Button.html">Button</a></li><li><a href="Scrollbar.html">Scrollbar</a></li>
+      <li><a href="Separator.html">Separator</a></li><li><a href="AppMenu.html">AppMenu</a></li>
+      <li><a href="GlobalMenu.html">GlobalMenu</a></li><li><a href="ContextMenu.html">ContextMenu</a></li>
+    </ul></div>
+  </div><div class="app-footer-bottom">B-System · Synrc VE OS.1 · SDK Control Specification</div></footer>
+</body>
+</html>

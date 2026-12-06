@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Scrollbar Control – スクロールバー | B-System SDK Specification</title>
+  <meta name="description" content="B-System Global Scrollbar Control (ui_scrollbar.h): Light & Dark modes, 16px standard thickness, proportional elevator thumb, and arrow/page/drag hit-testing.">
+  <link rel="stylesheet" href="../../index.css">
+  <link rel="stylesheet" href="../../settings/settings.css">
+  <link rel="stylesheet" href="../apps.css">
+  <style>
+    .code-block { background:#1a1625; color:#f4eefc; padding:1.1rem 1.25rem; border-radius:10px; overflow-x:auto; font-family:ui-monospace,'Cascadia Mono',monospace; font-size:.84rem; line-height:1.55; border:1px solid rgba(255,93,162,.28); margin:1rem 0; }
+    .code-block .cm { color:#9c8fb8; } .code-block .kw { color:#ff8dc7; font-weight:600; } .code-block .ty { color:#7dd3fc; } .code-block .num { color:#fde68a; }
+    .anatomy-box { background:rgba(255,255,255,.72); border:1px solid rgba(255,93,162,.25); border-radius:10px; padding:1rem 1.25rem; font-family:ui-monospace,'Cascadia Mono',monospace; font-size:.84rem; line-height:1.55; white-space:pre; overflow-x:auto; color:#2d1b4e; }
+  </style>
+</head>
+<body>
+  <nav class="sticky" aria-label="Site navigation"><div class="nav-container"><ul class="nav-links">
+    <li><a href="../../index.html">System</a></li><li><a href="../index.html" class="active">Applications</a></li>
+    <li><a href="../../devices/index.html">Devices</a></li><li><a href="../../doc/index.html">Books</a></li>
+    <li><a href="https://depot.btron.pro">Downloads</a></li>
+  </ul></div></nav>
+  <nav class="setting-nav">
+    <a href="../../index.html">B-System</a><span class="sep">/</span><a href="../index.html">Applications</a><span class="sep">/</span>
+    <a href="../SDK.html">SDK Controls</a><span class="sep">/</span><span class="current">Scrollbar</span>
+  </nav>
+  <div class="setting-hero">
+    <h1>Scrollbar Control (スクロールバー)</h1>
+    <div class="setting-hero-badge">B-System Global Control · include/btron/ui_scrollbar.h · 16px Standard · Pure C99</div>
+    <div class="subtitle">Unified proportional scrollbar with Light &amp; Dark modes, 3D arrow buttons, and hit-zone resolver</div>
+  </div>
+  <div class="setting-content">
+    <a href="../SDK.html" class="back-link">← SDK &amp; Controls Index</a>
+    <div class="tagline-card">
+      <strong>Global Scrollbar Control (<code>ui_scrollbar.h</code>)</strong> — Header-only, zero-allocation vertical and horizontal scrollbar shared by Chat, Terminal, Volumes, and all scrollable B-System views. Pairs directly with <code>ui_button.h</code> Light and Dark palettes.
+    </div>
+    <div class="section">
+      <h2>1. Pixel Anatomy &amp; Metrics</h2>
+      <div class="anatomy-box">Standard Thickness : UI_SB_THICKNESS = 16 px (zero outer margin, flush against pane edge)
+Left Seam          : 1px solid border separating scrollbar track from content pane
+Arrow Buttons      : 16×16 top (Up) and bottom (Down) with 3D highlight &amp; filled 4-row triangle
+Elevator Thumb     : Proportional to (visible / total), min height 14px, 3D bevel + 3-line center grip
+Modes              : ui_sb_pal_light() (0xFFE4E4E4 track) | ui_sb_pal_dark() (0xFF14171E track)</div>
+    </div>
+    <div class="section">
+      <h2>2. Programming Model</h2>
+      <pre class="code-block"><span class="kw">#include</span> &lt;btron/ui_scrollbar.h&gt;
+
+<span class="cm">/* Paint flush vertical scrollbar along the right edge of a content pane */</span>
+<span class="ty">UI_SB_PAL</span> pal = ui_sb_pal_light();
+<span class="ty">RECT</span> sb = { pane.right, pane.top, pane.right + UI_SB_THICKNESS, pane.bottom };
+ui_scrollbar_draw_v(dev, &amp;sb, total_rows, visible_rows, scroll_offset, hot_part, &amp;pal);
+
+<span class="cm">/* Hit-test pointer events (EV_MOUSE_MOVE / EV_BUT_DOWN) */</span>
+<span class="kw">int</span> hit = ui_scrollbar_hit_v(&amp;sb, mx, my, total_rows, visible_rows, scroll_offset);
+<span class="kw">switch</span> (hit) {
+    <span class="kw">case</span> UI_SB_HIT_PREV:   scroll_offset -= <span class="num">1</span>; <span class="kw">break</span>;
+    <span class="kw">case</span> UI_SB_HIT_NEXT:   scroll_offset += <span class="num">1</span>; <span class="kw">break</span>;
+    <span class="kw">case</span> UI_SB_HIT_PAGE_P: scroll_offset -= visible_rows; <span class="kw">break</span>;
+    <span class="kw">case</span> UI_SB_HIT_PAGE_N: scroll_offset += visible_rows; <span class="kw">break</span>;
+    <span class="kw">case</span> UI_SB_HIT_THUMB:  begin_thumb_drag(my, scroll_offset); <span class="kw">break</span>;
+}</pre>
+    </div>
+    <div class="section">
+      <h2>3. Hit Zones &amp; States</h2>
+      <table class="market-table">
+        <thead><tr><th>Constant</th><th>Region</th><th>Interaction</th></tr></thead>
+        <tbody>
+          <tr><td><code>UI_SB_HIT_PREV</code></td><td>Top / Left 16px arrow box</td><td>Step backward 1–3 lines; brightens on hover</td></tr>
+          <tr><td><code>UI_SB_HIT_NEXT</code></td><td>Bottom / Right 16px arrow box</td><td>Step forward 1–3 lines; brightens on hover</td></tr>
+          <tr><td><code>UI_SB_HIT_THUMB</code></td><td>Proportional elevator thumb</td><td>Smooth drag; brightens on hover/drag</td></tr>
+          <tr><td><code>UI_SB_HIT_PAGE_P / N</code></td><td>Track above/below thumb</td><td>Page jump by visible viewport height</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <footer class="app-footer"><div class="app-footer-inner">
+    <div class="app-footer-col"><h4>Controls</h4><ul>
+      <li><a href="Button.html">Button</a></li><li><a href="Scrollbar.html">Scrollbar</a></li>
+      <li><a href="Separator.html">Separator</a></li><li><a href="AppMenu.html">AppMenu</a></li>
+      <li><a href="GlobalMenu.html">GlobalMenu</a></li><li><a href="ContextMenu.html">ContextMenu</a></li>
+    </ul></div>
+  </div><div class="app-footer-bottom">B-System · Synrc VE OS.1 · SDK Control Specification</div></footer>
+</body>
+</html>
