@@ -39,6 +39,9 @@
 
 extern WND *open_synth_window(void);
 extern WND *open_synth_about_window(void);
+extern void synth_set_lilcu64_track(int track_num);
+extern void lilcu64_synth_stop_track(void);
+extern int  orch_cmd_stop(void);
 
 /* Forward declarations for Settings applet window openers */
 extern WND* open_control_panel_window(void);
@@ -645,11 +648,17 @@ static void capture_synth_steps(GDEV *dev) {
     int guard;
 
     reset_isolation_state(dev);
+    /* Ensure prior Cassette / LilCu64 / Orchestra captures do not leave Synth
+     * in LilCu64 or Orchestra mode, where Right/Down step those instead of BSF. */
+    lilcu64_synth_stop_track();
+    (void)orch_cmd_stop();
+    synth_set_lilcu64_track(0);
     wnd = open_synth_window();
     if (!wnd) {
         fprintf(stderr, "[SYNTH] window did not open\n");
         return;
     }
+    synth_set_lilcu64_track(0);
     wnd->focused = TRUE;
     redraw_all_windows();
     ntracks = bsf_get_track_count();
@@ -678,21 +687,30 @@ static void capture_synth_steps(GDEV *dev) {
         if (t && t->track_idx == 0) {
             pguard = 0;
             while (t && t->part_idx + 1 < t->part_count && pguard < 20) {
+                int prev_part = t->part_idx;
                 send_key(wnd, BTRON_KEY_DOWN);
-                dump_synth(dev, wnd);
                 t = bsf_get_telemetry();
+                if (!t || t->part_idx == prev_part) break;
+                dump_synth(dev, wnd);
                 pguard++;
             }
         }
         pguard = 0;
         t = bsf_get_telemetry();
         while (t && t->part_idx != 0 && pguard < 20) {
+            int prev_part = t->part_idx;
             send_key(wnd, BTRON_KEY_UP);
             t = bsf_get_telemetry();
+            if (!t || t->part_idx == prev_part) break;
             pguard++;
         }
         if (guard + 1 >= ntracks) break;
-        send_key(wnd, BTRON_KEY_RIGHT);
+        {
+            int prev_tr = t ? t->track_idx : -1;
+            send_key(wnd, BTRON_KEY_RIGHT);
+            t = bsf_get_telemetry();
+            if (!t || t->track_idx == prev_tr) break;
+        }
         guard++;
     }
 
