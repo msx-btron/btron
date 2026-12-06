@@ -168,7 +168,7 @@ static void draw_haiku_combobox(GDEV *dev, const RECT *r, const char *text, bool
 
 static void installer_calc_layout(InstallerState *st, int w, int h) {
     if (w < 480) w = 480;
-    if (h < 310) h = 310;
+    if (h < 346) h = 346;
 
     /* Tools Menu bar at top */
     st->tools_menu_rect.left   = 0;

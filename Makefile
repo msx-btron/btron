@@ -3528,6 +3528,22 @@ test-installer: $(TEST_INSTALLER_BIN)
 $(TEST_INSTALLER_BIN): verify/tests/test_b_installer.c src/apps/volumes/b_installer.c src/apps/volumes/b_drivesetup.c src/desktop/window/app_menu.c src/drivers/virtio/virtio_blk.c src/fs/blk_part.c src/fs/blk_mem.c src/fs/blk_file.c src/fs/blk_qcow2.c src/fs/vol.c src/fs/file.c src/kernel/libstr.c
 	$(CC) $(CFLAGS) -Isrc/apps/volumes $^ -o $@ $(LDFLAGS) -lm
 
+TEST_VOLUMES_LAYOUT_BIN = ./.build/test_volumes_layout
+test-volumes-layout: $(TEST_VOLUMES_LAYOUT_BIN)
+	@echo "=========================================================="
+	@echo " Running Volumes layout audit (margins / overlap)..."
+	@echo "=========================================================="
+	@./$(TEST_VOLUMES_LAYOUT_BIN)
+
+$(TEST_VOLUMES_LAYOUT_BIN): verify/tests/test_volumes_layout.c src/apps/volumes/b_drivesetup.c src/apps/volumes/b_drivesetup.h include/btron/ui_button.h src/desktop/window/app_menu.c src/drivers/virtio/virtio_blk.c src/fs/blk_part.c src/fs/blk_mem.c src/fs/blk_file.c src/fs/blk_qcow2.c src/fs/vol.c src/fs/file.c src/kernel/libstr.c
+	$(CC) $(CFLAGS) -Isrc/apps/volumes verify/tests/test_volumes_layout.c src/desktop/window/app_menu.c src/drivers/virtio/virtio_blk.c src/fs/blk_part.c src/fs/blk_mem.c src/fs/blk_file.c src/fs/blk_qcow2.c src/fs/vol.c src/fs/file.c src/kernel/libstr.c -o $@ $(LDFLAGS) -lm
+
+# Regenerates the Button.html state images from the real ui_button.h renderer.
+button-gallery: tools/gallery/button_gallery.c include/btron/ui_button.h
+	@mkdir -p apps/controls/img .build
+	$(CC) $(CFLAGS) tools/gallery/button_gallery.c src/desktop/display/dp_core.c src/desktop/font/troncode.c -o ./.build/button_gallery $(LDFLAGS) -lm
+	@./.build/button_gallery apps/controls/img
+
 TEST_STORAGE_IMAGES_BIN = ./.build/test_storage_images
 test-storage-images: $(TEST_STORAGE_IMAGES_BIN) storage-images
 	@echo "=========================================================="

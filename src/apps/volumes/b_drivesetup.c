@@ -168,11 +168,37 @@ static bool drivesetup_get_dialog_rect(int w, int h, DriveSetupDialog dlg, RECT 
     switch (dlg) {
         case DIALOG_INIT_DISK:    drivesetup_calc_dialog_rect(w, h, 500, 280, r); return true;
         case DIALOG_CREATE_SLICE: drivesetup_calc_dialog_rect(w, h, 500, 270, r); return true;
-        case DIALOG_CREATE_IMAGE: drivesetup_calc_dialog_rect(w, h, 500, 270, r); return true;
+        case DIALOG_CREATE_IMAGE: drivesetup_calc_dialog_rect(w, h, 540, 270, r); return true;
         case DIALOG_FORMAT_BFS:   drivesetup_calc_dialog_rect(w, h, 560, 410, r); return true;
         case DIALOG_WARN_WRITE:   drivesetup_calc_dialog_rect(w, h, 520, 260, r); return true;
         default: return false;
     }
+}
+
+/* Draw UTF-8 string truncated to fit max_px (8px ASCII / 16px non-ASCII) */
+static void ds_draw_fit(GDEV *dev, H x, H y, int max_px, const char *s, COLOR fg, COLOR bg) {
+    if (!dev || !s || max_px < 8) return;
+    char buf[128];
+    int px = 0, out = 0;
+    const unsigned char *p = (const unsigned char *)s;
+    while (*p && out < (int)sizeof(buf) - 4) {
+        int cw = (*p < 0x80) ? 8 : 16;
+        int n = (*p < 0x80) ? 1 : ((*p & 0xE0) == 0xC0 ? 2 : ((*p & 0xF0) == 0xE0 ? 3 : 4));
+        if (px + cw > max_px) {
+            if (out >= 2 && px + 16 > max_px) {
+                while (out > 0 && ((unsigned char)buf[out - 1] & 0xC0) == 0x80) out--;
+                if (out > 0) out--;
+            }
+            if (px <= max_px - 16 || out > 0) {
+                buf[out++] = '.'; buf[out++] = '.';
+            }
+            break;
+        }
+        for (int k = 0; k < n && *p && out < (int)sizeof(buf) - 1; k++) buf[out++] = (char)*p++;
+        px += cw;
+    }
+    buf[out] = '\0';
+    if (out > 0) drw_tc_string(dev, x, y, buf, fg, bg);
 }
 
 /* ── Production Menu Command IDs ──────────────────────────────────── */
@@ -2247,11 +2273,11 @@ void drivesetup_paint(WND *wnd, GDEV *dev) {
         char dev_info[128];
         int avail_info_w = (lo.sb_x - 68) - (lo.dev_box.left + 180);
         if (avail_info_w > 120) {
-            snprintf(dev_info, sizeof(dev_info), "%-20s (%s)", d->model, gib);
-            drw_tc_string(dev, lo.dev_box.left + 180, y + 2, dev_info, fg, bg);
+            snprintf(dev_info, sizeof(dev_info), "%s (%s)", d->model, gib);
+            ds_draw_fit(dev, lo.dev_box.left + 180, y + 2, avail_info_w - 4, dev_info, fg, bg);
         } else if (avail_info_w > 50) {
             snprintf(dev_info, sizeof(dev_info), "(%s)", gib);
-            drw_tc_string(dev, lo.dev_box.left + 180, y + 2, dev_info, fg, bg);
+            ds_draw_fit(dev, lo.dev_box.left + 180, y + 2, avail_info_w - 4, dev_info, fg, bg);
         }
 
         /* Partition Scheme Badge */
@@ -2349,22 +2375,22 @@ void drivesetup_paint(WND *wnd, GDEV *dev) {
     drw_lin(dev, lo.tbl_r.left, lo.tbl_r.top + 22, lo.tbl_r.right, lo.tbl_r.top + 22);
 
     /* Responsive Column Dividers */
-    drw_tc_string(dev, lo.tbl_r.left + 6, lo.tbl_r.top + 4, "Device/Slice", COLOR_BLACK, DS_COL_PANEL_BG);
+    ds_draw_fit(dev, lo.tbl_r.left + 6, lo.tbl_r.top + 4, lo.col_dev - (lo.tbl_r.left + 8), "Device/Slice", COLOR_BLACK, DS_COL_PANEL_BG);
     drw_lin(dev, lo.col_dev, lo.tbl_r.top + 2, lo.col_dev, lo.tbl_r.top + 22);
 
-    drw_tc_string(dev, lo.col_dev + 6, lo.tbl_r.top + 4, "Type", COLOR_BLACK, DS_COL_PANEL_BG);
+    ds_draw_fit(dev, lo.col_dev + 6, lo.tbl_r.top + 4, lo.col_type - (lo.col_dev + 8), "Type", COLOR_BLACK, DS_COL_PANEL_BG);
     drw_lin(dev, lo.col_type, lo.tbl_r.top + 2, lo.col_type, lo.tbl_r.top + 22);
 
-    drw_tc_string(dev, lo.col_type + 6, lo.tbl_r.top + 4, "Filesystem", COLOR_BLACK, DS_COL_PANEL_BG);
+    ds_draw_fit(dev, lo.col_type + 6, lo.tbl_r.top + 4, lo.col_fs - (lo.col_type + 8), "Filesystem", COLOR_BLACK, DS_COL_PANEL_BG);
     drw_lin(dev, lo.col_fs, lo.tbl_r.top + 2, lo.col_fs, lo.tbl_r.top + 22);
 
-    drw_tc_string(dev, lo.col_fs + 6, lo.tbl_r.top + 4, "Size", COLOR_BLACK, DS_COL_PANEL_BG);
+    ds_draw_fit(dev, lo.col_fs + 6, lo.tbl_r.top + 4, lo.col_size - (lo.col_fs + 8), "Size", COLOR_BLACK, DS_COL_PANEL_BG);
     drw_lin(dev, lo.col_size, lo.tbl_r.top + 2, lo.col_size, lo.tbl_r.top + 22);
 
-    drw_tc_string(dev, lo.col_size + 6, lo.tbl_r.top + 4, "Status", COLOR_BLACK, DS_COL_PANEL_BG);
+    ds_draw_fit(dev, lo.col_size + 6, lo.tbl_r.top + 4, lo.col_stat - (lo.col_size + 8), "Status", COLOR_BLACK, DS_COL_PANEL_BG);
     drw_lin(dev, lo.col_stat, lo.tbl_r.top + 2, lo.col_stat, lo.tbl_r.top + 22);
 
-    drw_tc_string(dev, lo.col_stat + 6, lo.tbl_r.top + 4, "Active Features", COLOR_BLACK, DS_COL_PANEL_BG);
+    ds_draw_fit(dev, lo.col_stat + 6, lo.tbl_r.top + 4, lo.part_sb_x - (lo.col_stat + 8), "Active Features", COLOR_BLACK, DS_COL_PANEL_BG);
 
     /* Vertical Scrollbar for Partitions Table */
     paint_scrollbar(dev, lo.part_sb_x, lo.part_sb_y, lo.part_sb_w, lo.part_sb_h,
@@ -2388,12 +2414,12 @@ void drivesetup_paint(WND *wnd, GDEV *dev) {
             if (is_sel) fill_rec(dev, &row_r, bg);
 
             /* Device cell */
-            drw_tc_string(dev, lo.tbl_r.left + 6, y + 2, part->dev_path, fg, bg);
+            ds_draw_fit(dev, lo.tbl_r.left + 6, y + 2, lo.col_dev - (lo.tbl_r.left + 8), part->dev_path, fg, bg);
 
             /* Type cell */
             char type_str[32];
             snprintf(type_str, sizeof(type_str), "0x%02X", part->type_code);
-            drw_tc_string(dev, lo.col_dev + 6, y + 2, type_str, fg, bg);
+            ds_draw_fit(dev, lo.col_dev + 6, y + 2, lo.col_type - (lo.col_dev + 8), type_str, fg, bg);
 
             /* FS cell */
             const char *fs_cell = "B-FS V2";
@@ -2402,12 +2428,12 @@ void drivesetup_paint(WND *wnd, GDEV *dev) {
             else if (part->fs_type == FS_CHOKANJI || part->type_code == BTRON_PART_TYPE_CHOKANJI) fs_cell = "Chokanji";
             else if (part->fs_type == FS_FAT32) fs_cell = "FAT32";
             else if (part->fs_type == FS_RAW || part->type_code == BTRON_PART_TYPE_RAW) fs_cell = "RAW";
-            drw_tc_string(dev, lo.col_type + 6, y + 2, fs_cell, fg, bg);
+            ds_draw_fit(dev, lo.col_type + 6, y + 2, lo.col_fs - (lo.col_type + 8), fs_cell, fg, bg);
 
             /* Size cell */
             char sz_str[32];
             ds_size_str(sz_str, sizeof(sz_str), (uint64_t)part->block_count * part->block_size);
-            drw_tc_string(dev, lo.col_fs + 6, y + 2, sz_str, fg, bg);
+            ds_draw_fit(dev, lo.col_fs + 6, y + 2, lo.col_size - (lo.col_fs + 8), sz_str, fg, bg);
 
             /* Status cell with green badge pip */
             const char *boot_suffix = part->bootable ? " [Boot]" : "";
@@ -2416,10 +2442,10 @@ void drivesetup_paint(WND *wnd, GDEV *dev) {
                 RECT pip = { lo.col_size + 6, y + 5, lo.col_size + 14, y + 13 };
                 fill_rec(dev, &pip, is_sel ? COLOR_WHITE : DS_COL_STATUS_OK);
                 snprintf(stat_text, sizeof(stat_text), "Mounted%s", boot_suffix);
-                drw_tc_string(dev, lo.col_size + 18, y + 2, stat_text, is_sel ? COLOR_WHITE : DS_COL_STATUS_OK, bg);
+                ds_draw_fit(dev, lo.col_size + 18, y + 2, lo.col_stat - (lo.col_size + 20), stat_text, is_sel ? COLOR_WHITE : DS_COL_STATUS_OK, bg);
             } else {
                 snprintf(stat_text, sizeof(stat_text), "Unmounted%s", boot_suffix);
-                drw_tc_string(dev, lo.col_size + 6, y + 2, stat_text, is_sel ? COLOR_WHITE : (part->bootable ? DS_COL_STATUS_WARN : COLOR_DKGRAY), bg);
+                ds_draw_fit(dev, lo.col_size + 6, y + 2, lo.col_stat - (lo.col_size + 8), stat_text, is_sel ? COLOR_WHITE : (part->bootable ? DS_COL_STATUS_WARN : COLOR_DKGRAY), bg);
             }
 
             /* Features cell */
@@ -2434,7 +2460,7 @@ void drivesetup_paint(WND *wnd, GDEV *dev) {
                 else if (part->fs_type == FS_RAW) strcpy(feat, "None (Raw)");
                 else strcpy(feat, "None");
             }
-            drw_tc_string(dev, lo.col_stat + 6, y + 2, feat, is_sel ? COLOR_WHITE : COLOR_DKGRAY, bg);
+            ds_draw_fit(dev, lo.col_stat + 6, y + 2, lo.part_sb_x - (lo.col_stat + 8), feat, is_sel ? COLOR_WHITE : COLOR_DKGRAY, bg);
         }
     }
 
@@ -2443,10 +2469,13 @@ void drivesetup_paint(WND *wnd, GDEV *dev) {
     paint_beveled_box(dev, &lo.insp_r, true);
 
     /* Inspector Header Ribbon */
-    RECT insp_hdr = { lo.insp_r.left + 2, lo.insp_r.top + 2, lo.insp_r.right - 2, lo.insp_r.top + 20 };
-    fill_rec(dev, &insp_hdr, DS_COL_PANEL_BG);
-    drw_lin(dev, lo.insp_r.left, lo.insp_r.top + 20, lo.insp_r.right, lo.insp_r.top + 20);
-    drw_tc_string(dev, insp_hdr.left + 6, insp_hdr.top + 2, "\xe5\x8c\xba\xe7\x94\xbb\xe8\xa9\xb3\xe7\xb4\xb0 Volume & Partition Details:", COLOR_NAVY, DS_COL_PANEL_BG);
+    if (lo.insp_r.bottom - lo.insp_r.top >= 22) {
+        RECT insp_hdr = { lo.insp_r.left + 2, lo.insp_r.top + 2, lo.insp_r.right - 2, lo.insp_r.top + 20 };
+        fill_rec(dev, &insp_hdr, DS_COL_PANEL_BG);
+        drw_lin(dev, lo.insp_r.left, lo.insp_r.top + 20, lo.insp_r.right, lo.insp_r.top + 20);
+        ds_draw_fit(dev, insp_hdr.left + 6, insp_hdr.top + 2, insp_hdr.right - insp_hdr.left - 12,
+                    "\xe5\x8c\xba\xe7\x94\xbb\xe8\xa9\xb3\xe7\xb4\xb0 Volume & Partition Details:", COLOR_NAVY, DS_COL_PANEL_BG);
+    }
 
     if (st->selected_dev_idx >= 0 && st->selected_part_idx >= 0 &&
         st->selected_dev_idx < st->device_count) {
@@ -2486,10 +2515,16 @@ void drivesetup_paint(WND *wnd, GDEV *dev) {
             snprintf(l4, sizeof(l4), "Alloc Scheme:   Raw Linear Space");
         }
 
-        drw_tc_string(dev, lo.insp_r.left + 14, lo.insp_r.top + 25, l1, COLOR_BLACK, DS_COL_CARD_BG);
-        drw_tc_string(dev, lo.insp_r.left + 14, lo.insp_r.top + 45, l2, COLOR_BLACK, DS_COL_CARD_BG);
-        drw_tc_string(dev, lo.insp_r.left + 14, lo.insp_r.top + 65, l3, COLOR_BLACK, DS_COL_CARD_BG);
-        drw_tc_string(dev, lo.insp_r.left + 14, lo.insp_r.top + 85, l4, COLOR_BLACK, DS_COL_CARD_BG);
+        int col1_w = col2_x - (lo.insp_r.left + 14) - 8;
+        int col2_w = (lo.insp_r.right - 8) - col2_x;
+        if (lo.insp_r.top + 41 <= lo.insp_r.bottom - 2)
+            ds_draw_fit(dev, lo.insp_r.left + 14, lo.insp_r.top + 25, col1_w, l1, COLOR_BLACK, DS_COL_CARD_BG);
+        if (lo.insp_r.top + 61 <= lo.insp_r.bottom - 2)
+            ds_draw_fit(dev, lo.insp_r.left + 14, lo.insp_r.top + 45, col1_w, l2, COLOR_BLACK, DS_COL_CARD_BG);
+        if (lo.insp_r.top + 81 <= lo.insp_r.bottom - 2)
+            ds_draw_fit(dev, lo.insp_r.left + 14, lo.insp_r.top + 65, col1_w, l3, COLOR_BLACK, DS_COL_CARD_BG);
+        if (lo.insp_r.top + 101 <= lo.insp_r.bottom - 2)
+            ds_draw_fit(dev, lo.insp_r.left + 14, lo.insp_r.top + 85, col1_w, l4, COLOR_BLACK, DS_COL_CARD_BG);
 
         /* Right Column Details */
         char r1[64], r2[64], r3[64], r4[64];
@@ -2517,11 +2552,15 @@ void drivesetup_paint(WND *wnd, GDEV *dev) {
             snprintf(r4, sizeof(r4), "Journal WAL:    N/A (Raw)");
         }
 
-        drw_tc_string(dev, col2_x, lo.insp_r.top + 25, r1, COLOR_BLACK, DS_COL_CARD_BG);
-        drw_tc_string(dev, col2_x, lo.insp_r.top + 45, r2, COLOR_BLACK, DS_COL_CARD_BG);
-        drw_tc_string(dev, col2_x, lo.insp_r.top + 65, r3, COLOR_BLACK, DS_COL_CARD_BG);
-        drw_tc_string(dev, col2_x, lo.insp_r.top + 85, r4,
-                      sel->dirty ? DS_COL_STATUS_WARN : DS_COL_STATUS_OK, DS_COL_CARD_BG);
+        if (lo.insp_r.top + 41 <= lo.insp_r.bottom - 2)
+            ds_draw_fit(dev, col2_x, lo.insp_r.top + 25, col2_w, r1, COLOR_BLACK, DS_COL_CARD_BG);
+        if (lo.insp_r.top + 61 <= lo.insp_r.bottom - 2)
+            ds_draw_fit(dev, col2_x, lo.insp_r.top + 45, col2_w, r2, COLOR_BLACK, DS_COL_CARD_BG);
+        if (lo.insp_r.top + 81 <= lo.insp_r.bottom - 2)
+            ds_draw_fit(dev, col2_x, lo.insp_r.top + 65, col2_w, r3, COLOR_BLACK, DS_COL_CARD_BG);
+        if (lo.insp_r.top + 101 <= lo.insp_r.bottom - 2)
+            ds_draw_fit(dev, col2_x, lo.insp_r.top + 85, col2_w, r4,
+                        sel->dirty ? DS_COL_STATUS_WARN : DS_COL_STATUS_OK, DS_COL_CARD_BG);
     }
 
     /* 6. Action Pushbuttons Bar (Evenly Distributed) */
@@ -2582,7 +2621,7 @@ void drivesetup_paint(WND *wnd, GDEV *dev) {
         paint_dialog_frame(dev, &dlg_r, "[#] \xe6\x96\xb0\xe8\xa6\x8f\xe5\x8c\xba\xe7\x94\xbb\xe4\xbd\x9c\xe6\x88\x90 Create Partition Slice");
 
         drw_tc_string(dev, dlg_r.left + 20, dlg_r.top + 40, "スライス名 (Label):", COLOR_BLACK, DS_COL_BG);
-        RECT name_box = { dlg_r.left + 160, dlg_r.top + 38, dlg_r.right - 30, dlg_r.top + 58 };
+        RECT name_box = { dlg_r.left + 184, dlg_r.top + 38, dlg_r.right - 24, dlg_r.top + 58 };
         paint_ui_textbox(dev, &name_box, st->dlg_text_buf, st->dlg_focus_idx == 0);
 
         bool small_disk = (st->selected_dev_idx >= 0 && st->selected_dev_idx < st->device_count &&
@@ -2603,21 +2642,21 @@ void drivesetup_paint(WND *wnd, GDEV *dev) {
                              "Cancel", st->dlg_focus_idx == 8);
     } else if (st->active_dialog == DIALOG_CREATE_IMAGE) {
         RECT dlg_r;
-        drivesetup_calc_dialog_rect(dev->width, dev->height, 500, 270, &dlg_r);
+        drivesetup_calc_dialog_rect(dev->width, dev->height, 540, 270, &dlg_r);
         paint_dialog_frame(dev, &dlg_r, "[#] \xe6\x96\xb0\xe8\xa6\x8f\xe3\x82\xa4\xe3\x83\xa1\xe3\x83\xbc\xe3\x82\xb8\xe4\xbd\x9c\xe6\x88\x90 New Disk Image");
 
-        drw_tc_string(dev, dlg_r.left + 20, dlg_r.top + 40, "デバイス名 (Device Name):", COLOR_BLACK, DS_COL_BG);
-        RECT path_box = { dlg_r.left + 180, dlg_r.top + 38, dlg_r.right - 30, dlg_r.top + 58 };
+        drw_tc_string(dev, dlg_r.left + 20, dlg_r.top + 40, "Device Name:", COLOR_BLACK, DS_COL_BG);
+        RECT path_box = { dlg_r.left + 140, dlg_r.top + 38, dlg_r.right - 24, dlg_r.top + 58 };
         paint_ui_textbox(dev, &path_box, st->dlg_text_buf, st->dlg_focus_idx == 0);
 
-        drw_tc_string(dev, dlg_r.left + 20, dlg_r.top + 70, "サイズ (Size):", COLOR_BLACK, DS_COL_BG);
-        paint_ui_radio(dev, dlg_r.left + 160, dlg_r.top + 70, "64 MiB", st->dlg_radio_sel1 == 0, st->dlg_focus_idx == 1);
-        paint_ui_radio(dev, dlg_r.left + 260, dlg_r.top + 70, "256 MiB", st->dlg_radio_sel1 == 1, st->dlg_focus_idx == 2);
-        paint_ui_radio(dev, dlg_r.left + 360, dlg_r.top + 70, "1.0 GiB", st->dlg_radio_sel1 == 2, st->dlg_focus_idx == 3);
+        drw_tc_string(dev, dlg_r.left + 20, dlg_r.top + 70, "Size:", COLOR_BLACK, DS_COL_BG);
+        paint_ui_radio(dev, dlg_r.left + 140, dlg_r.top + 70, "64 MiB", st->dlg_radio_sel1 == 0, st->dlg_focus_idx == 1);
+        paint_ui_radio(dev, dlg_r.left + 240, dlg_r.top + 70, "256 MiB", st->dlg_radio_sel1 == 1, st->dlg_focus_idx == 2);
+        paint_ui_radio(dev, dlg_r.left + 340, dlg_r.top + 70, "1.0 GiB", st->dlg_radio_sel1 == 2, st->dlg_focus_idx == 3);
 
-        drw_tc_string(dev, dlg_r.left + 20, dlg_r.top + 104, "形式 (Format):", COLOR_BLACK, DS_COL_BG);
-        paint_ui_radio(dev, dlg_r.left + 160, dlg_r.top + 104, "B-FS V1 Volume (.vol)", st->dlg_radio_sel2 == 0, st->dlg_focus_idx == 4);
-        paint_ui_radio(dev, dlg_r.left + 320, dlg_r.top + 104, "B-FS V2 Volume (.vol)", st->dlg_radio_sel2 == 1, st->dlg_focus_idx == 5);
+        drw_tc_string(dev, dlg_r.left + 20, dlg_r.top + 104, "Format:", COLOR_BLACK, DS_COL_BG);
+        paint_ui_radio(dev, dlg_r.left + 140, dlg_r.top + 104, "B-FS V1 (.vol)", st->dlg_radio_sel2 == 0, st->dlg_focus_idx == 4);
+        paint_ui_radio(dev, dlg_r.left + 300, dlg_r.top + 104, "B-FS V2 (.vol)", st->dlg_radio_sel2 == 1, st->dlg_focus_idx == 5);
 
         paint_dialog_buttons(dev, &dlg_r, 30,
                              "Create", st->dlg_focus_idx == 6,
@@ -2628,26 +2667,26 @@ void drivesetup_paint(WND *wnd, GDEV *dev) {
         paint_dialog_frame(dev, &dlg_r, "[#] B-FS \xe3\x83\x9c\xe3\x83\xaa\xe3\x83\xa5\xe3\x83\xbc\xe3\x83\xa0\xe3\x83\x95\xe3\x82\xa9\xe3\x83\xbc\xe3\x83\x9e\xe3\x83\x83\xe3\x83\x88 Format B-FS");
 
         /* Partition / Volume Name Input Field */
-        drw_tc_string(dev, dlg_r.left + 20, dlg_r.top + 36, "区画名 (Partition Name):", COLOR_BLACK, DS_COL_BG);
-        RECT name_in = { dlg_r.left + 190, dlg_r.top + 34, dlg_r.right - 30, dlg_r.top + 54 };
+        drw_tc_string(dev, dlg_r.left + 20, dlg_r.top + 36, "Partition Name:", COLOR_BLACK, DS_COL_BG);
+        RECT name_in = { dlg_r.left + 156, dlg_r.top + 34, dlg_r.right - 24, dlg_r.top + 54 };
         paint_ui_textbox(dev, &name_in, st->dlg_text_buf, st->dlg_focus_idx == 0);
 
         /* Format Version Radios */
-        drw_tc_string(dev, dlg_r.left + 20, dlg_r.top + 60, "形式 (Format):", COLOR_BLACK, DS_COL_BG);
-        paint_ui_radio(dev, dlg_r.left + 160, dlg_r.top + 60, "B-FS V2 Modern (0x6403)", st->dlg_radio_sel3 == 0, false);
-        paint_ui_radio(dev, dlg_r.left + 350, dlg_r.top + 60, "B-FS V1 Classic (0x6400)", st->dlg_radio_sel3 == 1, false);
+        drw_tc_string(dev, dlg_r.left + 20, dlg_r.top + 60, "Format:", COLOR_BLACK, DS_COL_BG);
+        paint_ui_radio(dev, dlg_r.left + 156, dlg_r.top + 60, "B-FS V2 (0x6403)", st->dlg_radio_sel3 == 0, false);
+        paint_ui_radio(dev, dlg_r.left + 324, dlg_r.top + 60, "B-FS V1 (0x6400)", st->dlg_radio_sel3 == 1, false);
 
         /* Block Size Radios */
-        drw_tc_string(dev, dlg_r.left + 20, dlg_r.top + 84, "\xe3\x83\x96\xe3\x83\xad\xe3\x83\x83\xe3\x82\xaf\xe9\x95\xb7 Block Size:", COLOR_BLACK, DS_COL_BG);
-        paint_ui_radio(dev, dlg_r.left + 160, dlg_r.top + 84, "1024 B", st->dlg_radio_sel1 == 0, st->dlg_focus_idx == 1);
+        drw_tc_string(dev, dlg_r.left + 20, dlg_r.top + 84, "Block Size:", COLOR_BLACK, DS_COL_BG);
+        paint_ui_radio(dev, dlg_r.left + 156, dlg_r.top + 84, "1024 B", st->dlg_radio_sel1 == 0, st->dlg_focus_idx == 1);
         paint_ui_radio(dev, dlg_r.left + 250, dlg_r.top + 84, "2048 B", st->dlg_radio_sel1 == 1, st->dlg_focus_idx == 2);
-        paint_ui_radio(dev, dlg_r.left + 340, dlg_r.top + 84, "4096 B", st->dlg_radio_sel1 == 2, st->dlg_focus_idx == 3);
+        paint_ui_radio(dev, dlg_r.left + 344, dlg_r.top + 84, "4096 B", st->dlg_radio_sel1 == 2, st->dlg_focus_idx == 3);
 
         /* B+Tree Node Size Radios */
-        drw_tc_string(dev, dlg_r.left + 20, dlg_r.top + 108, "B+\xe6\x9c\xa8\xe3\x83\x8e\xe3\x83\xbc\xe3\x83\x89 B+Tree Node:", COLOR_BLACK, DS_COL_BG);
-        paint_ui_radio(dev, dlg_r.left + 160, dlg_r.top + 108, "1024 B", st->dlg_radio_sel2 == 0, st->dlg_focus_idx == 4);
+        drw_tc_string(dev, dlg_r.left + 20, dlg_r.top + 108, "B+Tree Node:", COLOR_BLACK, DS_COL_BG);
+        paint_ui_radio(dev, dlg_r.left + 156, dlg_r.top + 108, "1024 B", st->dlg_radio_sel2 == 0, st->dlg_focus_idx == 4);
         paint_ui_radio(dev, dlg_r.left + 250, dlg_r.top + 108, "2048 B", st->dlg_radio_sel2 == 1, st->dlg_focus_idx == 5);
-        paint_ui_radio(dev, dlg_r.left + 340, dlg_r.top + 108, "4096 B", st->dlg_radio_sel2 == 2, st->dlg_focus_idx == 6);
+        paint_ui_radio(dev, dlg_r.left + 344, dlg_r.top + 108, "4096 B", st->dlg_radio_sel2 == 2, st->dlg_focus_idx == 6);
 
         /* Advanced Feature Checkboxes */
         drw_tc_string(dev, dlg_r.left + 20, dlg_r.top + 134, "\xe9\xab\x98\xe5\xba\xa6\xe6\xa9\x9f\xe8\x83\xbd Advanced Features:", COLOR_BLACK, DS_COL_BG);
@@ -2685,11 +2724,11 @@ void drivesetup_paint(WND *wnd, GDEV *dev) {
         RECT warn_box = { dlg_r.left + 20, dlg_r.top + 34, dlg_r.right - 20, dlg_r.top + 72 };
         fill_rec(dev, &warn_box, DS_COL_WARN_BG);
         drw_rec(dev, &warn_box);
-        drw_tc_string(dev, warn_box.left + 12, warn_box.top + 6,
-                      "(!) \xe6\xb3\xa8\xe6\x84\x8f: \xe6\x97\xa2\xe5\xad\x98\xe3\x81\xae\xe3\x83\x87\xe3\x83\xbc\xe3\x82\xbf\xe3\x81\x8a\xe3\x82\x88\xe3\x81\xb3\xe5\x8c\xba\xe7\x94\xbb\xe6\x83\x85\xe5\xa0\xb1\xe3\x81\xaf\xe5\xae\x8c\xe5\x85\xa8\xe3\x81\xab\xe6\xb6\x88\xe5\x8e\xbb\xe3\x81\x95\xe3\x82\x8c\xe3\x81\xbe\xe3\x81\x99\xe3\x80\x82",
+        drw_tc_string(dev, warn_box.left + 12, warn_box.top + 4,
+                      "(!) WARNING: Destructive storage write",
                       COLOR_NAVY, DS_COL_WARN_BG);
-        drw_tc_string(dev, warn_box.left + 12, warn_box.top + 22,
-                      "    (CAUTION: Existing data on the target will be permanently lost.)",
+        drw_tc_string(dev, warn_box.left + 12, warn_box.top + 20,
+                      "Existing data on target will be permanently lost.",
                       COLOR_NAVY, DS_COL_WARN_BG);
 
         /* Target & Operation Details */
@@ -2931,19 +2970,7 @@ void drivesetup_event_handler(WND *wnd, const EVT *evt) {
                 }
             }
             if (st->active_dialog == DIALOG_INIT_DISK) {
-                int d_bw = (dlg_r.right - dlg_r.left - 100) / 2;
-                RECT d_btn_ok = { dlg_r.left + 30, dlg_r.bottom - 44, dlg_r.left + 30 + d_bw, dlg_r.bottom - 14 };
-                RECT d_btn_ca = { dlg_r.right - 30 - d_bw, dlg_r.bottom - 44, dlg_r.right - 30, dlg_r.bottom - 14 };
-
-                if (rel_x >= d_btn_ok.left && rel_x <= d_btn_ok.right && rel_y >= d_btn_ok.top && rel_y <= d_btn_ok.bottom) {
-                    b_drivesetup_commit_dialog(st);
-                    inval_wnd(wnd);
-                    return;
-                } else if (rel_x >= d_btn_ca.left && rel_x <= d_btn_ca.right && rel_y >= d_btn_ca.top && rel_y <= d_btn_ca.bottom) {
-                    b_drivesetup_close_dialog(st);
-                    inval_wnd(wnd);
-                    return;
-                } else if (rel_y >= dlg_r.top + 60 && rel_y <= dlg_r.top + 84) {
+                if (rel_y >= dlg_r.top + 60 && rel_y <= dlg_r.top + 84) {
                     st->dlg_radio_sel1 = 0; st->dlg_focus_idx = 0;
                     inval_wnd(wnd); return;
                 } else if (rel_y >= dlg_r.top + 86 && rel_y <= dlg_r.top + 110) {
@@ -2957,19 +2984,7 @@ void drivesetup_event_handler(WND *wnd, const EVT *evt) {
                     inval_wnd(wnd); return;
                 }
             } else if (st->active_dialog == DIALOG_CREATE_SLICE) {
-                int d_bw = (dlg_r.right - dlg_r.left - 100) / 2;
-                RECT d_btn_ok = { dlg_r.left + 30, dlg_r.bottom - 44, dlg_r.left + 30 + d_bw, dlg_r.bottom - 14 };
-                RECT d_btn_ca = { dlg_r.right - 30 - d_bw, dlg_r.bottom - 44, dlg_r.right - 30, dlg_r.bottom - 14 };
-
-                if (rel_x >= d_btn_ok.left && rel_x <= d_btn_ok.right && rel_y >= d_btn_ok.top && rel_y <= d_btn_ok.bottom) {
-                    b_drivesetup_commit_dialog(st);
-                    inval_wnd(wnd);
-                    return;
-                } else if (rel_x >= d_btn_ca.left && rel_x <= d_btn_ca.right && rel_y >= d_btn_ca.top && rel_y <= d_btn_ca.bottom) {
-                    b_drivesetup_close_dialog(st);
-                    inval_wnd(wnd);
-                    return;
-                } else if (rel_y >= dlg_r.top + 36 && rel_y <= dlg_r.top + 60) {
+                if (rel_y >= dlg_r.top + 36 && rel_y <= dlg_r.top + 60) {
                     st->dlg_focus_idx = 0;
                     inval_wnd(wnd); return;
                 } else if (rel_y >= dlg_r.top + 68 && rel_y <= dlg_r.top + 92) {
@@ -2984,59 +2999,35 @@ void drivesetup_event_handler(WND *wnd, const EVT *evt) {
                     inval_wnd(wnd); return;
                 }
             } else if (st->active_dialog == DIALOG_CREATE_IMAGE) {
-                int d_bw = (dlg_r.right - dlg_r.left - 100) / 2;
-                RECT d_btn_ok = { dlg_r.left + 30, dlg_r.bottom - 44, dlg_r.left + 30 + d_bw, dlg_r.bottom - 14 };
-                RECT d_btn_ca = { dlg_r.right - 30 - d_bw, dlg_r.bottom - 44, dlg_r.right - 30, dlg_r.bottom - 14 };
-
-                if (rel_x >= d_btn_ok.left && rel_x <= d_btn_ok.right && rel_y >= d_btn_ok.top && rel_y <= d_btn_ok.bottom) {
-                    b_drivesetup_commit_dialog(st);
-                    inval_wnd(wnd);
-                    return;
-                } else if (rel_x >= d_btn_ca.left && rel_x <= d_btn_ca.right && rel_y >= d_btn_ca.top && rel_y <= d_btn_ca.bottom) {
-                    b_drivesetup_close_dialog(st);
-                    inval_wnd(wnd);
-                    return;
-                } else if (rel_y >= dlg_r.top + 36 && rel_y <= dlg_r.top + 60) {
+                if (rel_y >= dlg_r.top + 36 && rel_y <= dlg_r.top + 60) {
                     st->dlg_focus_idx = 0;
                     inval_wnd(wnd); return;
                 } else if (rel_y >= dlg_r.top + 68 && rel_y <= dlg_r.top + 92) {
-                    if (rel_x < dlg_r.left + 240) { st->dlg_radio_sel1 = 0; st->dlg_focus_idx = 1; }
-                    else if (rel_x < dlg_r.left + 340) { st->dlg_radio_sel1 = 1; st->dlg_focus_idx = 2; }
+                    if (rel_x < dlg_r.left + 230) { st->dlg_radio_sel1 = 0; st->dlg_focus_idx = 1; }
+                    else if (rel_x < dlg_r.left + 330) { st->dlg_radio_sel1 = 1; st->dlg_focus_idx = 2; }
                     else { st->dlg_radio_sel1 = 2; st->dlg_focus_idx = 3; }
                     inval_wnd(wnd); return;
                 } else if (rel_y >= dlg_r.top + 100 && rel_y <= dlg_r.top + 124) {
-                    if (rel_x < dlg_r.left + 300) { st->dlg_radio_sel2 = 0; st->dlg_focus_idx = 4; }
+                    if (rel_x < dlg_r.left + 290) { st->dlg_radio_sel2 = 0; st->dlg_focus_idx = 4; }
                     else { st->dlg_radio_sel2 = 1; st->dlg_focus_idx = 5; }
                     inval_wnd(wnd); return;
                 }
             } else if (st->active_dialog == DIALOG_FORMAT_BFS) {
-                int d_bw = (dlg_r.right - dlg_r.left - 120) / 2;
-                RECT d_btn_ok = { dlg_r.left + 40, dlg_r.bottom - 44, dlg_r.left + 40 + d_bw, dlg_r.bottom - 14 };
-                RECT d_btn_ca = { dlg_r.right - 40 - d_bw, dlg_r.bottom - 44, dlg_r.right - 30, dlg_r.bottom - 14 };
-
-                if (rel_x >= d_btn_ok.left && rel_x <= d_btn_ok.right && rel_y >= d_btn_ok.top && rel_y <= d_btn_ok.bottom) {
-                    b_drivesetup_commit_dialog(st);
-                    inval_wnd(wnd);
-                    return;
-                } else if (rel_x >= d_btn_ca.left && rel_x <= d_btn_ca.right && rel_y >= d_btn_ca.top && rel_y <= d_btn_ca.bottom) {
-                    b_drivesetup_close_dialog(st);
-                    inval_wnd(wnd);
-                    return;
-                } else if (rel_y >= dlg_r.top + 32 && rel_y <= dlg_r.top + 56) {
+                if (rel_y >= dlg_r.top + 32 && rel_y <= dlg_r.top + 56) {
                     st->dlg_focus_idx = 0;
                     inval_wnd(wnd); return;
                 } else if (rel_y >= dlg_r.top + 58 && rel_y <= dlg_r.top + 78) {
-                    if (rel_x < dlg_r.left + 320) { st->dlg_radio_sel3 = 0; }
+                    if (rel_x < dlg_r.left + 316) { st->dlg_radio_sel3 = 0; }
                     else { st->dlg_radio_sel3 = 1; }
                     inval_wnd(wnd); return;
                 } else if (rel_y >= dlg_r.top + 80 && rel_y <= dlg_r.top + 104) {
-                    if (rel_x < dlg_r.left + 230) { st->dlg_radio_sel1 = 0; st->dlg_focus_idx = 1; }
-                    else if (rel_x < dlg_r.left + 320) { st->dlg_radio_sel1 = 1; st->dlg_focus_idx = 2; }
+                    if (rel_x < dlg_r.left + 240) { st->dlg_radio_sel1 = 0; st->dlg_focus_idx = 1; }
+                    else if (rel_x < dlg_r.left + 334) { st->dlg_radio_sel1 = 1; st->dlg_focus_idx = 2; }
                     else { st->dlg_radio_sel1 = 2; st->dlg_focus_idx = 3; }
                     inval_wnd(wnd); return;
                 } else if (rel_y >= dlg_r.top + 106 && rel_y <= dlg_r.top + 130) {
-                    if (rel_x < dlg_r.left + 230) { st->dlg_radio_sel2 = 0; st->dlg_focus_idx = 4; }
-                    else if (rel_x < dlg_r.left + 320) { st->dlg_radio_sel2 = 1; st->dlg_focus_idx = 5; }
+                    if (rel_x < dlg_r.left + 240) { st->dlg_radio_sel2 = 0; st->dlg_focus_idx = 4; }
+                    else if (rel_x < dlg_r.left + 334) { st->dlg_radio_sel2 = 1; st->dlg_focus_idx = 5; }
                     else { st->dlg_radio_sel2 = 2; st->dlg_focus_idx = 6; }
                     inval_wnd(wnd); return;
                 } else if (rel_y >= dlg_r.top + 150 && rel_y <= dlg_r.top + 172) {
@@ -3051,22 +3042,6 @@ void drivesetup_event_handler(WND *wnd, const EVT *evt) {
                 } else if (rel_y >= dlg_r.top + 222 && rel_y <= dlg_r.top + 244) {
                     st->dlg_check_flags ^= 8; st->dlg_focus_idx = 10;
                     inval_wnd(wnd); return;
-                }
-            } else if (st->active_dialog == DIALOG_WARN_WRITE) {
-                int d_bw = (dlg_r.right - dlg_r.left - 100) / 2;
-                RECT d_btn_ok = { dlg_r.left + 30, dlg_r.bottom - 44, dlg_r.left + 30 + d_bw, dlg_r.bottom - 14 };
-                RECT d_btn_ca = { dlg_r.right - 30 - d_bw, dlg_r.bottom - 44, dlg_r.right - 30, dlg_r.bottom - 14 };
-
-                if (rel_x >= d_btn_ok.left && rel_x <= d_btn_ok.right && rel_y >= d_btn_ok.top && rel_y <= d_btn_ok.bottom) {
-                    st->dlg_focus_idx = 0;
-                    b_drivesetup_commit_dialog(st);
-                    inval_wnd(wnd);
-                    return;
-                } else if (rel_x >= d_btn_ca.left && rel_x <= d_btn_ca.right && rel_y >= d_btn_ca.top && rel_y <= d_btn_ca.bottom) {
-                    st->dlg_focus_idx = 1;
-                    b_drivesetup_commit_dialog(st);
-                    inval_wnd(wnd);
-                    return;
                 }
             }
             return;

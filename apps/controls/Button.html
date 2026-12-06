@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Button Control – ボタンコントロール | B-System SDK Specification</title>
+  <meta name="description" content="B-System Global Button Control (ui_button.h): Haiku-inspired pixel geometry, composable state flags, dual Normal/Dark palettes, and press-capture messaging model.">
+  <link rel="stylesheet" href="../../index.css">
+  <link rel="stylesheet" href="../../settings/settings.css">
+  <link rel="stylesheet" href="../apps.css">
+  <style>
+    .btn-matrix img {
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+      display: block;
+      margin: 0 auto;
+      border-radius: 4px;
+      border: 1px solid rgba(0, 0, 0, 0.14);
+    }
+    .btn-matrix td { vertical-align: middle; text-align: center; }
+    .btn-matrix td.state-cell { text-align: left; }
+    .btn-matrix .cell-normal { background: #d8d8d8; padding: 0.45rem; }
+    .btn-matrix .cell-dark   { background: #3c3c3c; padding: 0.45rem; }
+    .code-block {
+      background: #1a1625;
+      color: #f4eefc;
+      padding: 1.1rem 1.25rem;
+      border-radius: 10px;
+      overflow-x: auto;
+      font-family: ui-monospace, 'Cascadia Mono', 'SFMono-Regular', monospace;
+      font-size: 0.84rem;
+      line-height: 1.55;
+      border: 1px solid rgba(255, 93, 162, 0.28);
+      margin: 1rem 0;
+    }
+    .code-block .cm { color: #9c8fb8; }
+    .code-block .kw { color: #ff8dc7; font-weight: 600; }
+    .code-block .ty { color: #7dd3fc; }
+    .code-block .num { color: #fde68a; }
+    .swatch {
+      display: inline-block;
+      width: 14px;
+      height: 14px;
+      border-radius: 3px;
+      vertical-align: middle;
+      margin-right: 6px;
+      border: 1px solid rgba(0, 0, 0, 0.25);
+    }
+    .anatomy-box {
+      background: rgba(255, 255, 255, 0.72);
+      border: 1px solid rgba(255, 93, 162, 0.25);
+      border-radius: 10px;
+      padding: 1rem 1.25rem;
+      font-family: ui-monospace, 'Cascadia Mono', monospace;
+      font-size: 0.84rem;
+      line-height: 1.55;
+      white-space: pre;
+      overflow-x: auto;
+      color: #2d1b4e;
+    }
+  </style>
+</head>
+<body>
+  <nav class="sticky" aria-label="Site navigation">
+    <div class="nav-container">
+      <button class="nav-toggle" aria-label="Toggle navigation" onclick="document.querySelector('.nav-links').classList.toggle('open'); this.classList.toggle('open');">
+        <span class="hamburger"></span>
+      </button>
+      <ul class="nav-links">
+        <li><a href="../../index.html">System</a></li>
+        <li><a href="../index.html" class="active">Applications</a></li>
+        <li><a href="../../devices/index.html">Devices</a></li>
+        <li><a href="../../doc/index.html">Books</a></li>
+        <li><a href="https://depot.btron.pro">Downloads</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <nav class="setting-nav">
+    <a href="../../index.html">B-System</a>
+    <span class="sep">/</span>
+    <a href="../index.html">Applications</a>
+    <span class="sep">/</span>
+    <a href="../SDK.html">SDK Controls</a>
+    <span class="sep">/</span>
+    <span class="current">Button</span>
+  </nav>
+
+  <div class="setting-hero">
+    <div class="setting-hero-icon"><img src="img/btn_normal_default_focused.png" alt="B-System Button" style="width:136px;height:48px;image-rendering:pixelated;border-radius:4px;"></div>
+    <h1>Button Control (ボタン)</h1>
+    <div class="setting-hero-badge">B-System Global Control · include/btron/ui_button.h · Pure C99 · Zero Allocation</div>
+    <div class="subtitle">Expressive composable button programming model &amp; Haiku-inspired pixel rendering specification<br>
+    <span style="font-size:0.9em; opacity:0.85;">Classic Mac OS focus &amp; default semantics · Windows 98 hot-tracking · BeOS / Haiku BControlLook tint ladder</span></div>
+  </div>
+
+  <div class="setting-content">
+    <a href="../SDK.html" class="back-link">← SDK &amp; Controls Index</a>
+
+    <div class="tagline-card">
+      <strong>Global Button Architecture (<code>ui_button.h</code>)</strong> — A single header-only, integer-only C99 control that unifies every push button, toggle button, and menu-attached button across B-System. One composable flag word (<code>UI_BTN_*</code>) drives a deterministic visual resolver (<code>ui_btn_resolve</code>) over two standard OS palettes: <strong>Normal</strong> (gray desktop windows) and <strong>Dark</strong> (audio &amp; utility windows).<br>
+      <span style="display:block; margin-top:0.45rem; font-size:0.88rem; color:#6b4f7e;">
+        Every preview image on this page is rendered automatically from the real <code>ui_button_draw()</code> framebuffer code via <code>make button-gallery</code> — zero mockups, zero drift.
+      </span>
+    </div>
+
+    <!-- 1. Automated Pixel Gallery -->
+    <div class="section">
+      <h2>1. Automated State Gallery (Normal &amp; Dark Palettes)</h2>
+      <p>
+        Generated directly by <code>tools/gallery/button_gallery.c</code> linking the production <code>ui_button.h</code>, <code>dp_core.c</code>, and <code>troncode.c</code>. Images are displayed at 1:1 native pixels (<code>136×48</code> canvas, <code>120×32</code> button).
+      </p>
+
+      <h3>Core States</h3>
+      <table class="market-table btn-matrix">
+        <thead>
+          <tr>
+            <th>State / Flag</th>
+            <th>Normal Palette (<code>0xFFD8D8D8</code>)</th>
+            <th>Dark Palette (<code>0xFF3C3C3C</code>)</th>
+            <th>Visual Behaviour</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="state-cell"><b>Normal</b><br><code>UI_BTN_NORMAL</code></td>
+            <td class="cell-normal"><img src="img/btn_normal_normal.png" width="136" height="48" alt="Normal button (normal palette)"></td>
+            <td class="cell-dark"><img src="img/btn_dark_normal.png" width="136" height="48" alt="Normal button (dark palette)"></td>
+            <td class="state-cell">Raised 1px outer border, 1px inner 3D bevel, subtle vertical gradient fill, blended 1px corners.</td>
+          </tr>
+          <tr>
+            <td class="state-cell"><b>Hover</b><br><code>UI_BTN_HOVER</code></td>
+            <td class="cell-normal"><img src="img/btn_normal_hover.png" width="136" height="48" alt="Hover button (normal palette)"></td>
+            <td class="cell-dark"><img src="img/btn_dark_hover.png" width="136" height="48" alt="Hover button (dark palette)"></td>
+            <td class="state-cell">One clear hot-tracking state: fill gradient shifts one tint step brighter. Stacks cleanly with Focus and Default.</td>
+          </tr>
+          <tr>
+            <td class="state-cell"><b>Pressed</b><br><code>UI_BTN_PRESSED</code></td>
+            <td class="cell-normal"><img src="img/btn_normal_pressed.png" width="136" height="48" alt="Pressed button (normal palette)"></td>
+            <td class="cell-dark"><img src="img/btn_dark_pressed.png" width="136" height="48" alt="Pressed button (dark palette)"></td>
+            <td class="state-cell">Sunken bevel (dark top-left shadow, light bottom-right), flat darker fill, label nudged <code>+1px, +1px</code>.</td>
+          </tr>
+          <tr>
+            <td class="state-cell"><b>Focused</b><br><code>UI_BTN_FOCUSED</code></td>
+            <td class="cell-normal"><img src="img/btn_normal_focused.png" width="136" height="48" alt="Focused button (normal palette)"></td>
+            <td class="cell-dark"><img src="img/btn_dark_focused.png" width="136" height="48" alt="Focused button (dark palette)"></td>
+            <td class="state-cell">Strong 2px accent ring drawn <em>outermost</em> around the button so it never collides with the 3D bevel.</td>
+          </tr>
+          <tr>
+            <td class="state-cell"><b>Disabled</b><br><code>UI_BTN_DISABLED</code></td>
+            <td class="cell-normal"><img src="img/btn_normal_disabled.png" width="136" height="48" alt="Disabled button (normal palette)"></td>
+            <td class="cell-dark"><img src="img/btn_dark_disabled.png" width="136" height="48" alt="Disabled button (dark palette)"></td>
+            <td class="state-cell">Truly inert: flat base fill, softened border, dimmed label. Ignores Hover, Pressed, and Focused.</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>Toggle, Selection &amp; Menu States</h3>
+      <table class="market-table btn-matrix">
+        <thead>
+          <tr>
+            <th>State / Flag</th>
+            <th>Normal Palette</th>
+            <th>Dark Palette</th>
+            <th>Visual Behaviour</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="state-cell"><b>Checked</b><br><code>UI_BTN_CHECKED</code></td>
+            <td class="cell-normal"><img src="img/btn_normal_checked.png" width="136" height="48" alt="Checked button (normal palette)"></td>
+            <td class="cell-dark"><img src="img/btn_dark_checked.png" width="136" height="48" alt="Checked button (dark palette)"></td>
+            <td class="state-cell">Latched-on toggle appearance: shares the crisp sunken bevel and flat darker fill of Pressed.</td>
+          </tr>
+          <tr>
+            <td class="state-cell"><b>Indeterminate</b><br><code>UI_BTN_INDETERMINATE</code></td>
+            <td class="cell-normal"><img src="img/btn_normal_indeterminate.png" width="136" height="48" alt="Indeterminate button (normal palette)"></td>
+            <td class="cell-dark"><img src="img/btn_dark_indeterminate.png" width="136" height="48" alt="Indeterminate button (dark palette)"></td>
+            <td class="state-cell">Mixed / partial group state: raised outer bevel paired with a flat, slightly muted fill.</td>
+          </tr>
+          <tr>
+            <td class="state-cell"><b>DropdownOpen</b><br><code>UI_BTN_DROPDOWN_OPEN</code></td>
+            <td class="cell-normal"><img src="img/btn_normal_dropdown_open.png" width="136" height="48" alt="DropdownOpen button (normal palette)"></td>
+            <td class="cell-dark"><img src="img/btn_dark_dropdown_open.png" width="136" height="48" alt="DropdownOpen button (dark palette)"></td>
+            <td class="state-cell">Attached menu or popup is currently open — clean sunken anchor without awkward Win98 split-push artifacts.</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>Default &amp; Compound States</h3>
+      <table class="market-table btn-matrix">
+        <thead>
+          <tr>
+            <th>Combination</th>
+            <th>Normal Palette</th>
+            <th>Dark Palette</th>
+            <th>Composition Rule</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="state-cell"><b>Default</b><br><code>UI_BTN_DEFAULT</code></td>
+            <td class="cell-normal"><img src="img/btn_normal_default.png" width="136" height="48" alt="Default button (normal palette)"></td>
+            <td class="cell-dark"><img src="img/btn_dark_default.png" width="136" height="48" alt="Default button (dark palette)"></td>
+            <td class="state-cell">Primary Enter/Return action: adds a crisp 1px outer keyline frame (Mac-inspired) around the button border.</td>
+          </tr>
+          <tr>
+            <td class="state-cell"><b>Hover + Focused</b><br><code>HOVER | FOCUSED</code></td>
+            <td class="cell-normal"><img src="img/btn_normal_hover_focused.png" width="136" height="48" alt="Hover + Focused (normal palette)"></td>
+            <td class="cell-dark"><img src="img/btn_dark_hover_focused.png" width="136" height="48" alt="Hover + Focused (dark palette)"></td>
+            <td class="state-cell">2px focus ring outside + brighter hover gradient inside. Zero visual conflict.</td>
+          </tr>
+          <tr>
+            <td class="state-cell"><b>Pressed + Focused</b><br><code>PRESSED | FOCUSED</code></td>
+            <td class="cell-normal"><img src="img/btn_normal_pressed_focused.png" width="136" height="48" alt="Pressed + Focused (normal palette)"></td>
+            <td class="cell-dark"><img src="img/btn_dark_pressed_focused.png" width="136" height="48" alt="Pressed + Focused (dark palette)"></td>
+            <td class="state-cell">2px focus ring stays steady outside while the inner bevel sinks and the label shifts 1px.</td>
+          </tr>
+          <tr>
+            <td class="state-cell"><b>Default + Hover</b><br><code>DEFAULT | HOVER</code></td>
+            <td class="cell-normal"><img src="img/btn_normal_default_hover.png" width="136" height="48" alt="Default + Hover (normal palette)"></td>
+            <td class="cell-dark"><img src="img/btn_dark_default_hover.png" width="136" height="48" alt="Default + Hover (dark palette)"></td>
+            <td class="state-cell">Default keyline remains crisp while the fill brightens under the cursor.</td>
+          </tr>
+          <tr>
+            <td class="state-cell"><b>Default + Focused</b><br><code>DEFAULT | FOCUSED</code></td>
+            <td class="cell-normal"><img src="img/btn_normal_default_focused.png" width="136" height="48" alt="Default + Focused (normal palette)"></td>
+            <td class="cell-dark"><img src="img/btn_dark_default_focused.png" width="136" height="48" alt="Default + Focused (dark palette)"></td>
+            <td class="state-cell">Strict concentric nesting: 2px Focus ring outermost → 1px Default keyline → 1px border → 1px bevel.</td>
+          </tr>
+          <tr>
+            <td class="state-cell"><b>Default + Disabled</b><br><code>DEFAULT | DISABLED</code></td>
+            <td class="cell-normal"><img src="img/btn_normal_default_disabled.png" width="136" height="48" alt="Default + Disabled (normal palette)"></td>
+            <td class="cell-dark"><img src="img/btn_dark_default_disabled.png" width="136" height="48" alt="Default + Disabled (dark palette)"></td>
+            <td class="state-cell">Retains the Default keyline so the user sees which action <em>will</em> become primary (e.g. Installer's Begin before a target disk is ready), while remaining inert.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- 2. Expressive Programming Model -->
+    <div class="section">
+      <h2>2. Expressive Programming Model</h2>
+      <p>
+        Application code never branches on visual combinations or hardcodes bevel RGB values. Instead, every button is described by a single orthogonal bitmask passed to <code>ui_button_draw()</code>.
+      </p>
+
+      <pre class="code-block"><span class="cm">/* Include the single header — no extra .c files, no heap allocation, no FPU */</span>
+<span class="kw">#include</span> &lt;btron/ui_button.h&gt;
+
+<span class="cm">/* Composable state flags */</span>
+<span class="kw">enum</span> {
+    UI_BTN_NORMAL        = <span class="num">0</span>,
+    UI_BTN_HOVER         = <span class="num">1</span> &lt;&lt; <span class="num">0</span>,
+    UI_BTN_PRESSED       = <span class="num">1</span> &lt;&lt; <span class="num">1</span>,
+    UI_BTN_FOCUSED       = <span class="num">1</span> &lt;&lt; <span class="num">2</span>,
+    UI_BTN_DISABLED      = <span class="num">1</span> &lt;&lt; <span class="num">3</span>,
+    UI_BTN_CHECKED       = <span class="num">1</span> &lt;&lt; <span class="num">4</span>,   <span class="cm">/* toggle on                    */</span>
+    UI_BTN_INDETERMINATE = <span class="num">1</span> &lt;&lt; <span class="num">5</span>,   <span class="cm">/* mixed partial state          */</span>
+    UI_BTN_DEFAULT       = <span class="num">1</span> &lt;&lt; <span class="num">6</span>,   <span class="cm">/* activated by Enter/Return    */</span>
+    UI_BTN_DROPDOWN_OPEN = <span class="num">1</span> &lt;&lt; <span class="num">7</span>    <span class="cm">/* attached menu currently open */</span>
+};
+
+<span class="cm">/* Core drawing entry point */</span>
+<span class="kw">void</span> ui_button_draw(<span class="ty">GDEV</span> *dev, <span class="kw">const</span> <span class="ty">RECT</span> *rc, <span class="kw">const char</span> *label,
+                    <span class="kw">unsigned</span> flags, <span class="kw">const</span> <span class="ty">UI_BTN_PAL</span> *pal);</pre>
+
+      <h3>Deterministic State Resolution (<code>ui_btn_resolve</code>)</h3>
+      <p>
+        Before painting a single pixel, <code>ui_btn_resolve(flags)</code> reduces any combination of the 8 flags into a normalized <code>UI_BTN_LOOK</code> struct:
+      </p>
+      <table class="market-table">
+        <thead>
+          <tr>
+            <th>Rule</th>
+            <th>Resolution</th>
+            <th>Guarantee</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><b>Inert Disabled</b></td>
+            <td>If <code>UI_BTN_DISABLED</code> is set, return immediately with <code>inert = true</code>, <code>flat_fill = true</code>, preserving only <code>UI_BTN_DEFAULT</code>.</td>
+            <td>Hover, Pressed, and Focused can never accidentally light up a disabled button.</td>
+          </tr>
+          <tr>
+            <td><b>Unified Sunken</b></td>
+            <td><code>sunken = (PRESSED | CHECKED | DROPDOWN_OPEN) != 0</code></td>
+            <td>Consistent tactile depression across push, toggle, and menu buttons.</td>
+          </tr>
+          <tr>
+            <td><b>Orthogonal Focus &amp; Default</b></td>
+            <td>Focus draws outside Default, which draws outside the 3D frame.</td>
+            <td>Any state can be focused or default without fighting the bevel or clipping the label.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- 3. Dual Palette & Haiku Tint Ladder -->
+    <div class="section">
+      <h2>3. Dual Palette System &amp; Haiku Tint Ladder</h2>
+      <p>
+        Every border, bevel, shadow, and gradient stop is computed procedurally from a single base face color using Haiku's per-mille <code>BControlLook</code> integer tint ladder (<code>&lt; 1000</code> lightens toward white, <code>&gt; 1000</code> darkens toward black).
+      </p>
+
+      <table class="market-table">
+        <thead>
+          <tr>
+            <th>Palette</th>
+            <th>Constructor</th>
+            <th>Base Face</th>
+            <th>Text / Disabled</th>
+            <th>Focus Ring</th>
+            <th>Target Applications</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><b>Normal</b></td>
+            <td><code>ui_btn_pal_normal()</code></td>
+            <td><span class="swatch" style="background:#d8d8d8;"></span><code>0xFFD8D8D8</code></td>
+            <td><span class="swatch" style="background:#000000;"></span><code>0xFF000000</code> / <span class="swatch" style="background:#8c8c8c;"></span><code>0xFF8C8C8C</code></td>
+            <td><span class="swatch" style="background:#3a6ea5;"></span><code>0xFF3A6EA5</code></td>
+            <td>Volumes, Installer, Editor, Cabinet, Browser, Terminal, standard gray windows</td>
+          </tr>
+          <tr>
+            <td><b>Dark</b></td>
+            <td><code>ui_btn_pal_dark()</code></td>
+            <td><span class="swatch" style="background:#3c3c3c;"></span><code>0xFF3C3C3C</code></td>
+            <td><span class="swatch" style="background:#e8e8e8;"></span><code>0xFFE8E8E8</code> / <span class="swatch" style="background:#787878;"></span><code>0xFF787878</code></td>
+            <td><span class="swatch" style="background:#6fa8e8;"></span><code>0xFF6FA8E8</code></td>
+            <td>Cassette, Orchestra, About boxes, Preferences, dark studio/media windows</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>Pixel Anatomy (Outside → Inside)</h3>
+      <div class="anatomy-box">Layer 1 (optional) : Focus Ring    — 2px solid accent (outermost, rounded outer corners)
+Layer 2 (optional) : Default Frame — 1px keyline (corner pixels blended 50/50 with base)
+Layer 3 (always)   : Outer Border  — 1px DARKEN_3 (TL) / DARKEN_4 (BR), rounded corners
+Layer 4 (always)   : Inner Bevel   — 1px LIGHTEN_MAX (TL) / DARKEN_1 (BR)  [inverted when sunken]
+Layer 5 (always)   : Surface Fill  — 1px vertical gradient LIGHTEN_1 → base+80 [flat when sunken/disabled]
+Layer 6 (label)    : Centered Text — transparent bg (0x00000000), +1px/+1px nudge when sunken</div>
+    </div>
+
+    <!-- 4. Messaging & Event Lifecycle -->
+    <div class="section">
+      <h2>4. Event &amp; Messaging Lifecycle (Press-Capture → Fire-on-Release)</h2>
+      <p>
+        Every B-System button follows classic desktop ergonomics: pressing captures the button and renders it sunken; dragging off restores it to raised; releasing on the same button fires the action; pressing <code>Enter/Return</code> fires the <code>UI_BTN_DEFAULT</code> button.
+      </p>
+
+      <pre class="code-block"><span class="cm">/* 1. Paint: derive flags from window state (zero state-machine boilerplate) */</span>
+<span class="ty">UI_BTN_PAL</span> pal = ui_btn_pal_normal();
+<span class="kw">unsigned</span> flags = UI_BTN_DEFAULT;
+<span class="kw">if</span> (!can_proceed) {
+    flags |= UI_BTN_DISABLED;
+} <span class="kw">else</span> {
+    <span class="kw">if</span> (st-&gt;mouse_valid) flags |= ui_btn_hover_flag(&amp;st-&gt;btn_ok, st-&gt;mouse_x, st-&gt;mouse_y);
+    <span class="kw">if</span> (st-&gt;press_btn == &amp;st-&gt;btn_ok &amp;&amp; (flags &amp; UI_BTN_HOVER)) flags |= UI_BTN_PRESSED;
+    <span class="kw">if</span> (st-&gt;focus_id == FOCUS_OK) flags |= UI_BTN_FOCUSED;
+}
+ui_button_draw(dev, &amp;st-&gt;btn_ok, <span class="num">"Begin"</span>, flags, &amp;pal);
+
+<span class="cm">/* 2. Events: Hover on MOVE, Capture on BUT_DOWN, Activate on BUT_UP */</span>
+<span class="kw">if</span> (evt-&gt;type == EV_MOUSE_MOVE) {
+    <span class="kw">bool</span> was = st-&gt;mouse_valid &amp;&amp; ui_btn_hover_flag(&amp;st-&gt;btn_ok, st-&gt;mouse_x, st-&gt;mouse_y);
+    st-&gt;mouse_x = mx; st-&gt;mouse_y = my; st-&gt;mouse_valid = <span class="kw">true</span>;
+    <span class="kw">bool</span> now = ui_btn_hover_flag(&amp;st-&gt;btn_ok, mx, my) != <span class="num">0</span>;
+    <span class="kw">if</span> (was != now) inval_wnd(wnd);   <span class="cm">/* repaint only when hover changes */</span>
+} <span class="kw">else if</span> (evt-&gt;type == EV_BUT_DOWN) {
+    <span class="kw">if</span> (can_proceed &amp;&amp; ui_btn_hover_flag(&amp;st-&gt;btn_ok, mx, my)) {
+        st-&gt;press_btn = &amp;st-&gt;btn_ok;
+        inval_wnd(wnd);
+    }
+} <span class="kw">else if</span> (evt-&gt;type == EV_BUT_UP) {
+    <span class="kw">const</span> <span class="ty">RECT</span> *captured = st-&gt;press_btn;
+    st-&gt;press_btn = NULL;
+    <span class="kw">if</span> (captured) {
+        inval_wnd(wnd);
+        <span class="kw">if</span> (captured == &amp;st-&gt;btn_ok &amp;&amp; ui_btn_hover_flag(&amp;st-&gt;btn_ok, mx, my))
+            on_begin_clicked(wnd, st);
+    }
+} <span class="kw">else if</span> (evt-&gt;type == EV_KEY_DOWN &amp;&amp; evt-&gt;key == BTRON_KEY_RETURN &amp;&amp; can_proceed) {
+    on_begin_clicked(wnd, st);        <span class="cm">/* Enter fires Default button */</span>
+}</pre>
+    </div>
+
+    <!-- 5. Pilot Rollout & Verification -->
+    <div class="section">
+      <h2>5. Pilot Rollout &amp; Automated Verification</h2>
+      <p>
+        Before global adoption across all B-System applications, the new button control is piloted in <strong>Volumes</strong> and <strong>Installer</strong> and verified by three automated targets:
+      </p>
+      <table class="market-table">
+        <thead>
+          <tr>
+            <th>Target / File</th>
+            <th>Scope</th>
+            <th>Command</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>include/btron/ui_button.h</code></td>
+            <td>Global Button Architecture header (Normal &amp; Dark palettes, 8 flags)</td>
+            <td>Header-only C99</td>
+          </tr>
+          <tr>
+            <td><code>src/apps/volumes/b_drivesetup.c</code></td>
+            <td>Pilot 1: 5 action-bar buttons + all 5 modal dialogs (English labels, press-capture, hover)</td>
+            <td><code>make test-drivesetup</code></td>
+          </tr>
+          <tr>
+            <td><code>src/apps/volumes/b_installer.c</code></td>
+            <td>Pilot 2: Setup, Copying &amp; Complete buttons (Default, Disabled, Hover, Pressed, Enter)</td>
+            <td><code>make test-installer</code></td>
+          </tr>
+          <tr>
+            <td><code>verify/tests/test_volumes_layout.c</code></td>
+            <td>Automated margin &amp; overlap audit across 3 window sizes and all 5 modal dialogs</td>
+            <td><code>make test-volumes-layout</code></td>
+          </tr>
+          <tr>
+            <td><code>tools/gallery/button_gallery.c</code></td>
+            <td>Regenerates all 28 PNGs (14 states × 2 palettes) in <code>apps/controls/img/</code></td>
+            <td><code>make button-gallery</code></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <footer class="app-footer">
+    <div class="app-footer-inner">
+      <div class="app-footer-col">
+        <h4>Controls</h4>
+        <ul>
+          <li><a href="Button.html">Button</a></li>
+          <li><a href="../SDK.html">SDK Overview</a></li>
+        </ul>
+      </div>
+      <div class="app-footer-col">
+        <h4>Pilot Apps</h4>
+        <ul>
+          <li><a href="../Volumes.html">Volumes</a></li>
+          <li><a href="../Installer.html">Installer</a></li>
+        </ul>
+      </div>
+      <div class="app-footer-col">
+        <h4>Settings</h4>
+        <ul>
+          <li><a href="../../settings/Appearance.html">Appearance</a></li>
+          <li><a href="../../settings/Desktop.html">Desktop</a></li>
+          <li><a href="../../settings/Display.html">Display</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="app-footer-bottom">B-System &nbsp;·&nbsp; Synrc VE OS.1 &nbsp;·&nbsp; SDK Control Specification</div>
+  </footer>
+</body>
+</html>
