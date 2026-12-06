@@ -338,8 +338,9 @@ static void paint_draw_scrollbar(PaintViewer *pv, GDEV *dev, BOOL horiz) {
     paint_compute(pv, dev, &v);
     UI_SB_PAL pal = ui_sb_pal_light();
     if (horiz) {
-        ui_scrollbar_draw_h(dev, &sb.bar, v.content_w, v.view_w, pv->scroll_x,
-                            pv->sb_drag_h ? UI_SB_HIT_THUMB : UI_SB_HIT_NONE, &pal);
+        ui_scrollbar_draw_h_ex(dev, &sb.bar, v.content_w, v.view_w, pv->scroll_x,
+                               UI_SB_HIT_NONE, pv->sb_drag_h ? UI_SB_HIT_THUMB : UI_SB_HIT_NONE,
+                               UI_SB_NORMAL, &pal);
         /* Corner junction between vertical and horizontal scrollbars (flush with frame) */
         RECT corner = { (H)(dev->width - PAINT_SB_W), sb.bar.top, dev->width, sb.bar.bottom };
         fill_rec(dev, &corner, pal.arrow_bg);
@@ -348,8 +349,9 @@ static void paint_draw_scrollbar(PaintViewer *pv, GDEV *dev, BOOL horiz) {
         drw_lin(dev, corner.left, corner.top, corner.left, (H)(corner.bottom - 1));
         set_col(dev, COLOR_BLACK, COLOR_WHITE);
     } else {
-        ui_scrollbar_draw_v(dev, &sb.bar, v.content_h, v.view_h, pv->scroll_y,
-                            pv->sb_drag_v ? UI_SB_HIT_THUMB : UI_SB_HIT_NONE, &pal);
+        ui_scrollbar_draw_v_ex(dev, &sb.bar, v.content_h, v.view_h, pv->scroll_y,
+                               UI_SB_HIT_NONE, pv->sb_drag_v ? UI_SB_HIT_THUMB : UI_SB_HIT_NONE,
+                               UI_SB_NORMAL, &pal);
     }
 }
 

@@ -2091,7 +2091,7 @@ WND* open_gterm_window(void) {
     static int s_gterm_spawn_count = 0;
     const int step = (s_gterm_spawn_count++ % 4) * 16;
     const BTRON_DESKTOP *desk = get_btron_desktop();
-    H x = 220, y = 160, w = 560, h = 360;
+    H x = 220, y = 160, w = 400, h = 300;
 
     /* The window opens at the screen, because the window is the grid: the in-window termios apps
      * take their rows and columns out of this window's client box (the sc/tv branch above), so

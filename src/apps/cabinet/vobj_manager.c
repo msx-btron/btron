@@ -552,8 +552,9 @@ static void cab_draw_scrollbar(const CABINET_EXPLORER *cab, GDEV *dev, H dev_w, 
     int total, vis, off;
     cab_scroll_get(cab, dev_w, dev_h, &total, &vis, &off);
     UI_SB_PAL pal = ui_sb_pal_light();
-    ui_scrollbar_draw_v(dev, &sb.bar, total, vis, off,
-                        cab->sbar_dragging ? UI_SB_HIT_THUMB : UI_SB_HIT_NONE, &pal);
+    ui_scrollbar_draw_v_ex(dev, &sb.bar, total, vis, off,
+                           UI_SB_HIT_NONE, cab->sbar_dragging ? UI_SB_HIT_THUMB : UI_SB_HIT_NONE,
+                           UI_SB_NORMAL, &pal);
 }
 
 
@@ -2894,7 +2895,10 @@ static void handle_vobj_manager_event(WND *wnd, const EVT *evt) {
 
     if (evt->type == EV_BUT_UP) {
         cab->mouse_down = FALSE;
-        cab->sbar_dragging = FALSE;
+        if (cab->sbar_dragging) {
+            cab->sbar_dragging = FALSE;
+            inval_wnd(wnd);
+        }
         if (cab->marquee_active) {
             cab->marquee_active = FALSE;
             inval_wnd(wnd);

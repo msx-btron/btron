@@ -2502,8 +2502,9 @@ static void tad_draw_hscrollbar(TAD_BROWSER *tb, GDEV *dev) {
     tad_hsbar_t sb;
     tad_hsbar_layout(tb, dev, &sb);
     UI_SB_PAL pal = ui_sb_pal_light();
-    ui_scrollbar_draw_h(dev, &sb.bar, tb->max_content_width, tb->page_width, tb->scroll_x,
-                        tb->hsb_dragging ? UI_SB_HIT_THUMB : UI_SB_HIT_NONE, &pal);
+    ui_scrollbar_draw_h_ex(dev, &sb.bar, tb->max_content_width, tb->page_width, tb->scroll_x,
+                           UI_SB_HIT_NONE, tb->hsb_dragging ? UI_SB_HIT_THUMB : UI_SB_HIT_NONE,
+                           UI_SB_NORMAL, &pal);
 
     /* Corner junction between vertical and horizontal scrollbars (flush with frame) */
     RECT corner = { (H)(dev->width - TAD_SB_W), sb.bar.top, dev->width, (H)(sb.bar.top + TAD_HSB_H) };
@@ -2519,8 +2520,9 @@ static void tad_draw_scrollbar(TAD_BROWSER *tb, GDEV *dev) {
     tad_sbar_t sb;
     tad_sbar_layout(tb, dev, &sb);
     UI_SB_PAL pal = ui_sb_pal_light();
-    ui_scrollbar_draw_v(dev, &sb.bar, tb->doc_height, tb->page_height, tb->scroll_y,
-                        tb->sb_dragging ? UI_SB_HIT_THUMB : UI_SB_HIT_NONE, &pal);
+    ui_scrollbar_draw_v_ex(dev, &sb.bar, tb->doc_height, tb->page_height, tb->scroll_y,
+                           UI_SB_HIT_NONE, tb->sb_dragging ? UI_SB_HIT_THUMB : UI_SB_HIT_NONE,
+                           UI_SB_NORMAL, &pal);
 }
 
 void tad_browser_paint(TAD_BROWSER *tb, GDEV *dev, const RECT *client_rect) {

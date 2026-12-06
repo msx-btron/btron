@@ -139,7 +139,7 @@ static inline void ui_scrollbar_draw_v_ex(GDEV *dev, const RECT *r,
     int x = r->left, y = r->top, w = r->right - r->left, h = r->bottom - r->top;
     if (w < 10 || h < 34) return;
 
-    bool disabled = (flags & UI_SB_DISABLED) != 0;
+    bool disabled = ((flags & UI_SB_DISABLED) != 0) || (total <= visible) || (visible <= 0);
     if (disabled) {
         hot_part = UI_SB_HIT_NONE;
         pressed_part = UI_SB_HIT_NONE;
@@ -250,7 +250,7 @@ static inline void ui_scrollbar_draw_v(GDEV *dev, const RECT *r,
 static inline int ui_scrollbar_hit_v_ex(const RECT *r, int mx, int my,
                                         int total, int visible, int offset,
                                         unsigned flags) {
-    if ((flags & UI_SB_DISABLED) != 0) return UI_SB_HIT_NONE;
+    if (((flags & UI_SB_DISABLED) != 0) || (total <= visible) || (visible <= 0)) return UI_SB_HIT_NONE;
     if (!r || mx < r->left || mx >= r->right || my < r->top || my >= r->bottom) return UI_SB_HIT_NONE;
     int w = r->right - r->left, h = r->bottom - r->top;
     int btn_h = (w < 16) ? w : 16;
@@ -276,7 +276,7 @@ static inline void ui_scrollbar_draw_h_ex(GDEV *dev, const RECT *r,
     int x = r->left, y = r->top, w = r->right - r->left, h = r->bottom - r->top;
     if (h < 10 || w < 34) return;
 
-    bool disabled = (flags & UI_SB_DISABLED) != 0;
+    bool disabled = ((flags & UI_SB_DISABLED) != 0) || (total <= visible) || (visible <= 0);
     if (disabled) {
         hot_part = UI_SB_HIT_NONE;
         pressed_part = UI_SB_HIT_NONE;
@@ -387,7 +387,7 @@ static inline void ui_scrollbar_draw_h(GDEV *dev, const RECT *r,
 static inline int ui_scrollbar_hit_h_ex(const RECT *r, int mx, int my,
                                         int total, int visible, int offset,
                                         unsigned flags) {
-    if ((flags & UI_SB_DISABLED) != 0) return UI_SB_HIT_NONE;
+    if (((flags & UI_SB_DISABLED) != 0) || (total <= visible) || (visible <= 0)) return UI_SB_HIT_NONE;
     if (!r || mx < r->left || mx >= r->right || my < r->top || my >= r->bottom) return UI_SB_HIT_NONE;
     int w = r->right - r->left, h = r->bottom - r->top;
     int btn_w = (h < 16) ? h : 16;

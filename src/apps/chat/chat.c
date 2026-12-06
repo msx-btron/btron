@@ -625,8 +625,13 @@ static void paint_chat_main_window(WND *wnd, GDEV *dev) {
     H sb_y = (H)(dev->height - CHAT_STATUS_H);
     RECT list_r = { 0, (H)(APP_MENU_BAR_HEIGHT + 1), (H)(dev->width - CHAT_SB_W), sb_y };
     fill_rec(dev, &list_r, COLOR_WHITE);
+    int total_roster_rows = 5;
+    for (int i = 0; i < client->roster_count; i++) {
+        int cat = chat_roster_category(&client->roster[i]);
+        if (ctx->group_expanded[cat]) total_roster_rows++;
+    }
     chat_draw_scrollbar(dev, list_r.right, list_r.top, CHAT_SB_W, (H)(list_r.bottom - list_r.top),
-                        client->roster_count + 5, (list_r.bottom - list_r.top) / 18, 0);
+                        total_roster_rows, (list_r.bottom - list_r.top) / 18, 0);
 
     int cur_y = list_r.top + 4;
     int max_text_w = (list_r.right - list_r.left) - 24;
@@ -743,8 +748,10 @@ static void paint_chat_conversation_window(WND *wnd, GDEV *dev) {
         ui_sep_bridge_v_to_bar(dev, sep_x, APP_MENU_BAR_HEIGHT);
 
         fill_rec(dev, &side_r, COLOR_WHITE);
+        int part_total = 3;
+        for (ChatClient *cc = g_chat_clients; cc; cc = cc->next) part_total++;
         chat_draw_scrollbar(dev, side_r.right, side_r.top, CHAT_SB_W, (H)(side_r.bottom - side_r.top),
-                            6, (side_r.bottom - side_r.top) / 17, 0);
+                            part_total, (side_r.bottom - side_r.top) / 17, 0);
 
         int sy = side_r.top + 4;
         int sw = (side_r.right - side_r.left) - 8;
@@ -771,8 +778,10 @@ static void paint_chat_conversation_window(WND *wnd, GDEV *dev) {
 
     /* Lower Input Pane (full width + system scrollbar, Enter sends, Shift+Enter inserts newline) */
     fill_rec(dev, &inp_box, COLOR_WHITE);
+    int inp_lines = 1;
+    for (int k = 0; k < ctx->input_len; k++) if (ctx->input_buf[k] == '\n') inp_lines++;
     chat_draw_scrollbar(dev, inp_box.right, inp_box.top, CHAT_SB_W, (H)(inp_box.bottom - inp_box.top),
-                        2, 2, 0);
+                        inp_lines, 2, (inp_lines > 2) ? (inp_lines - 2) : 0);
     if (ctx->input_len > 0) {
         /* Render multi-line input (show last 2 lines inside the 38px input pane) */
         const char *lines[16];

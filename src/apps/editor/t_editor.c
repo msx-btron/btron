@@ -178,8 +178,9 @@ static void te_draw_scrollbar(TEditor *ed, GDEV *dev) {
     if (sb.bar.bottom <= sb.bar.top + 2 * TE_SB_BTN) return;
 
     UI_SB_PAL pal = ui_sb_pal_light();
-    ui_scrollbar_draw_v(dev, &sb.bar, ed->total_lines, te_view_rows(dev->height),
-                        ed->scroll_row, s_sb_dragging ? UI_SB_HIT_THUMB : UI_SB_HIT_NONE, &pal);
+    ui_scrollbar_draw_v_ex(dev, &sb.bar, ed->total_lines, te_view_rows(dev->height), ed->scroll_row,
+                           UI_SB_HIT_NONE, s_sb_dragging ? UI_SB_HIT_THUMB : UI_SB_HIT_NONE,
+                           UI_SB_NORMAL, &pal);
 }
 
 static void te_draw_hscrollbar(TEditor *ed, GDEV *dev) {
@@ -190,8 +191,9 @@ static void te_draw_hscrollbar(TEditor *ed, GDEV *dev) {
     if (page_w < 1) page_w = 1;
 
     UI_SB_PAL pal = ui_sb_pal_light();
-    ui_scrollbar_draw_h(dev, &sb.bar, ed->max_content_width, page_w, ed->scroll_x,
-                        s_hsb_dragging ? UI_SB_HIT_THUMB : UI_SB_HIT_NONE, &pal);
+    ui_scrollbar_draw_h_ex(dev, &sb.bar, ed->max_content_width, page_w, ed->scroll_x,
+                           UI_SB_HIT_NONE, s_hsb_dragging ? UI_SB_HIT_THUMB : UI_SB_HIT_NONE,
+                           UI_SB_NORMAL, &pal);
 
     /* Corner junction between vertical and horizontal scrollbars */
     RECT corner = { (H)(dev->width - TE_SB_W), sb.bar.top, dev->width, (H)(sb.bar.top + TE_HSB_H) };
@@ -1391,8 +1393,11 @@ static void handle_t_editor_event(WND *wnd, const EVT *evt) {
     TEditor *ed = (wnd->user_data) ? (TEditor*)(uintptr_t)wnd->user_data : &g_teditor;
 
     if (evt->type == EV_BUT_UP) {
-        s_sb_dragging = FALSE;
-        s_hsb_dragging = FALSE;
+        if (s_sb_dragging || s_hsb_dragging) {
+            s_sb_dragging = FALSE;
+            s_hsb_dragging = FALSE;
+            inval_wnd(wnd);
+        }
         return;
     }
 
