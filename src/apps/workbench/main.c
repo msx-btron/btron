@@ -117,10 +117,11 @@ static int posix_comp_drain(void *x) {
                         top_wnd(clicked);
                     }
 
-                    /* 1. BTRON3 Bottom-Right Corner Resize Grip Check (16x16 corner) */
+                    /* 1. BTRON3 Bottom-Right Corner Resize Grip Check (6x6 corner on 4px border,
+                     *    so it never steals clicks from flush scrollbars or arrow buttons) */
                     if ((clicked->attr & WND_ATTR_RESIZE) &&
-                        ev.pos.x >= clicked->bounds.right - 16 && ev.pos.x <= clicked->bounds.right &&
-                        ev.pos.y >= clicked->bounds.bottom - 16 && ev.pos.y <= clicked->bounds.bottom) {
+                        ev.pos.x >= clicked->bounds.right - 6 && ev.pos.x <= clicked->bounds.right &&
+                        ev.pos.y >= clicked->bounds.bottom - 6 && ev.pos.y <= clicked->bounds.bottom) {
                         s_resizing = TRUE;
                         s_resize_wnd = clicked;
                         s_resize_orig_w = clicked->bounds.right - clicked->bounds.left;

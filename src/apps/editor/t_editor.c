@@ -48,10 +48,14 @@ static char g_clipboard[2048] = "";
 static BOOL s_sb_dragging  = FALSE;
 static H    s_sb_drag_y    = 0;
 static int  s_sb_drag_off  = 0;
+static int  s_sb_hot       = UI_SB_HIT_NONE;
+static int  s_sb_pressed   = UI_SB_HIT_NONE;
 
 static BOOL s_hsb_dragging = FALSE;
 static H    s_hsb_drag_x   = 0;
 static int  s_hsb_drag_off = 0;
+static int  s_hsb_hot      = UI_SB_HIT_NONE;
+static int  s_hsb_pressed  = UI_SB_HIT_NONE;
 
 typedef struct {
     RECT bar, up_btn, dn_btn, thumb;
@@ -179,7 +183,7 @@ static void te_draw_scrollbar(TEditor *ed, GDEV *dev) {
 
     UI_SB_PAL pal = ui_sb_pal_light();
     ui_scrollbar_draw_v_ex(dev, &sb.bar, ed->total_lines, te_view_rows(dev->height), ed->scroll_row,
-                           UI_SB_HIT_NONE, s_sb_dragging ? UI_SB_HIT_THUMB : UI_SB_HIT_NONE,
+                           s_sb_hot, s_sb_dragging ? UI_SB_HIT_THUMB : s_sb_pressed,
                            UI_SB_NORMAL, &pal);
 }
 
@@ -192,7 +196,7 @@ static void te_draw_hscrollbar(TEditor *ed, GDEV *dev) {
 
     UI_SB_PAL pal = ui_sb_pal_light();
     ui_scrollbar_draw_h_ex(dev, &sb.bar, ed->max_content_width, page_w, ed->scroll_x,
-                           UI_SB_HIT_NONE, s_hsb_dragging ? UI_SB_HIT_THUMB : UI_SB_HIT_NONE,
+                           s_hsb_hot, s_hsb_dragging ? UI_SB_HIT_THUMB : s_hsb_pressed,
                            UI_SB_NORMAL, &pal);
 
     /* Corner junction between vertical and horizontal scrollbars */
@@ -1393,9 +1397,12 @@ static void handle_t_editor_event(WND *wnd, const EVT *evt) {
     TEditor *ed = (wnd->user_data) ? (TEditor*)(uintptr_t)wnd->user_data : &g_teditor;
 
     if (evt->type == EV_BUT_UP) {
-        if (s_sb_dragging || s_hsb_dragging) {
+        if (s_sb_dragging || s_hsb_dragging ||
+            s_sb_pressed != UI_SB_HIT_NONE || s_hsb_pressed != UI_SB_HIT_NONE) {
             s_sb_dragging = FALSE;
             s_hsb_dragging = FALSE;
+            s_sb_pressed = UI_SB_HIT_NONE;
+            s_hsb_pressed = UI_SB_HIT_NONE;
             inval_wnd(wnd);
         }
         return;
@@ -1453,6 +1460,26 @@ static void handle_t_editor_event(WND *wnd, const EVT *evt) {
             inval_wnd(wnd);
             return;
         }
+        /* Scrollbar hover tracking */
+        if (wnd->dev) {
+            te_sbar_t sb;
+            te_sbar_layout(ed, wnd->dev->width, wnd->dev->height, &sb);
+            int vh = ui_scrollbar_hit_v(&sb.bar, rel_x, rel_y,
+                                        ed->total_lines, te_view_rows(wnd->dev->height), ed->scroll_row);
+            int hh = UI_SB_HIT_NONE;
+            if (!ed->wrap_text) {
+                te_hsbar_t hsb;
+                te_hsbar_layout(ed, wnd->dev->width, wnd->dev->height, &hsb);
+                int pw = wnd->dev->width - TE_SB_W;
+                if (pw < 1) pw = 1;
+                hh = ui_scrollbar_hit_h(&hsb.bar, rel_x, rel_y, ed->max_content_width, pw, ed->scroll_x);
+            }
+            if (vh != s_sb_hot || hh != s_hsb_hot) {
+                s_sb_hot = vh;
+                s_hsb_hot = hh;
+                inval_wnd(wnd);
+            }
+        }
         teditor_sync_menu_state(ed);
         return;
     }
@@ -1501,14 +1528,17 @@ static void handle_t_editor_event(WND *wnd, const EVT *evt) {
             if (sb.overflow) {
                 int cur = ed->scroll_row;
                 if (rel_y >= sb.up_btn.top && rel_y < sb.up_btn.bottom) {
+                    s_sb_pressed = UI_SB_HIT_PREV;
                     te_set_scroll_clamped(ed, cur - 1, sb_h);
                 } else if (rel_y >= sb.dn_btn.top && rel_y < sb.dn_btn.bottom) {
+                    s_sb_pressed = UI_SB_HIT_NEXT;
                     te_set_scroll_clamped(ed, cur + 1, sb_h);
                 } else if (rel_y < sb.thumb.top || rel_y >= sb.thumb.bottom) {
                     int page = te_view_rows(sb_h) - 1;
                     if (page < 1) page = 1;
                     te_set_scroll_clamped(ed, cur + ((rel_y < sb.thumb.top) ? -page : page), sb_h);
                 } else {
+                    s_sb_pressed = UI_SB_HIT_THUMB;
                     s_sb_dragging = TRUE;
                     s_sb_drag_y = rel_y;
                     s_sb_drag_off = cur;
@@ -1528,12 +1558,15 @@ static void handle_t_editor_event(WND *wnd, const EVT *evt) {
                     int page = (sb_w - TE_SB_W) / 2;
                     if (page < 32) page = 32;
                     if (rel_x >= hsb.left_btn.left && rel_x < hsb.left_btn.right) {
+                        s_hsb_pressed = UI_SB_HIT_PREV;
                         teditor_set_hscroll_clamped(ed, ed->scroll_x - 32, sb_w);
                     } else if (rel_x >= hsb.right_btn.left && rel_x < hsb.right_btn.right) {
+                        s_hsb_pressed = UI_SB_HIT_NEXT;
                         teditor_set_hscroll_clamped(ed, ed->scroll_x + 32, sb_w);
                     } else if (rel_x < hsb.thumb.left || rel_x >= hsb.thumb.right) {
                         teditor_set_hscroll_clamped(ed, ed->scroll_x + ((rel_x < hsb.thumb.left) ? -page : page), sb_w);
                     } else {
+                        s_hsb_pressed = UI_SB_HIT_THUMB;
                         s_hsb_dragging = TRUE;
                         s_hsb_drag_x = rel_x;
                         s_hsb_drag_off = ed->scroll_x;

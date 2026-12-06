@@ -2091,23 +2091,15 @@ WND* open_gterm_window(void) {
     static int s_gterm_spawn_count = 0;
     const int step = (s_gterm_spawn_count++ % 4) * 16;
     const BTRON_DESKTOP *desk = get_btron_desktop();
-    H x = 220, y = 160, w = 400, h = 300;
+    H x = 140, y = 136, w = 828, h = 584;
 
-    /* The window opens at the screen, because the window is the grid: the in-window termios apps
-     * take their rows and columns out of this window's client box (the sc/tv branch above), so
-     * 560x360 is a standing order of 66 columns by 18 rows and a person reaches for the resize
-     * handle before they have read one line.  The rect is open_xmb_window()'s -- 12 px at the
-     * sides, 20 px from the top, the deskbar's 44 px left below it -- and taken from the desktop
-     * rather than from a constant for the same reason it is there: on a bare-metal target the
-     * answer is written by btron_desktop_note_size() at boot, and a desktop that never answered is
-     * the 560x360 this function used to always use.  The cascade moves inward rather than off the
-     * edge: each further window gives up the 16 px it moved, so its far corner stays where the
-     * first one's is. */
     if (desk && desk->width > 320 && desk->height > 240) {
-        x = (H)(12 + step);
-        y = (H)(20 + step);
-        w = (H)(((desk->width - 24 - step - 8) & ~3) + 8);
-        h = (H)(desk->height - 64 - step);
+        x = (H)(140 + step);
+        y = (H)(136 + step);
+        w = (H)(desk->width - 196 - step);
+        h = (H)(desk->height - 184 - step);
+        if (w < 320) { x = 12; w = (H)(desk->width - 24); }
+        if (h < 200) { y = 32; h = (H)(desk->height - 64); }
     }
 #if defined(BTRON_PS2_TARGET)
     /* 800x600 minus chrome is ~768x500 RGB32 ~1.5 MiB.  Three boot windows

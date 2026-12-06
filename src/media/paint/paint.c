@@ -640,8 +640,8 @@ static void paint_handle_event(WND *wnd, const EVT *evt) {
     PaintViewer *pv = (wnd->user_data) ? (PaintViewer*)(uintptr_t)wnd->user_data : &g_active_paint;
     GDEV *dev = wnd->dev;
 
-    H rel_x = evt->pos.x - (wnd->bounds.left + 4);
-    H rel_y = evt->pos.y - (wnd->bounds.top + 26);
+    H rel_x = evt->pos.x - wnd->client.left;
+    H rel_y = evt->pos.y - wnd->client.top;
 
     if (evt->type == EV_MOUSE_MOVE) {
         if (app_menu_handle_mouse_move(&pv->menu_bar, rel_x, rel_y)) {

@@ -1554,15 +1554,17 @@ static BOOL wnd_mgr_handle_event_impl(const EVT *ev) {
             int in_br, in_right, in_bottom;
             if (clicked->attr & WND_ATTR_TITLE)
                 grip_top = (H)(clicked->bounds.top + WND_TITLE_HEIGHT);
-            in_br = (ev->pos.x >= clicked->bounds.right - 28 &&
+            /* Resize grips stay on the 4px window frame border (6px corner) so they
+             * never steal clicks from flush scrollbars or bottom-right arrow buttons. */
+            in_br = (ev->pos.x >= clicked->bounds.right - 6 &&
                      ev->pos.x <= clicked->bounds.right &&
-                     ev->pos.y >= clicked->bounds.bottom - 28 &&
+                     ev->pos.y >= clicked->bounds.bottom - 6 &&
                      ev->pos.y <= clicked->bounds.bottom);
-            in_right = (ev->pos.x >= clicked->bounds.right - 10 &&
+            in_right = (ev->pos.x >= clicked->bounds.right - 4 &&
                         ev->pos.x <= clicked->bounds.right &&
                         ev->pos.y >= grip_top &&
                         ev->pos.y <= clicked->bounds.bottom);
-            in_bottom = (ev->pos.y >= clicked->bounds.bottom - 10 &&
+            in_bottom = (ev->pos.y >= clicked->bounds.bottom - 4 &&
                          ev->pos.y <= clicked->bounds.bottom &&
                          ev->pos.x >= clicked->bounds.left &&
                          ev->pos.x <= clicked->bounds.right);

@@ -3180,13 +3180,15 @@ WND* open_xmb_window_rect(int x, int y, int w, int h)
 #elif defined(_RPI_BCM283x_) || defined(BTRON_YOKOYAMA_AARCH64)
         x = 20; y = 34; w = 520; h = 360;
 #else
-        x = 16; y = 16; w = 960; h = 600;
+        x = 140; y = 136; w = 828; h = 584;
         desk = get_btron_desktop();
-        if (desk && desk->width > 160 && desk->height > 160) {
-            w = desk->width - 24;
-            h = desk->height - 64;
-            x = 12;
-            y = 20;
+        if (desk && desk->width > 320 && desk->height > 240) {
+            x = 140;
+            y = 136;
+            w = desk->width - 196;
+            h = desk->height - 184;
+            if (w < 320) { x = 12; w = desk->width - 24; }
+            if (h < 200) { y = 32; h = desk->height - 64; }
             if (w > 1440) w = 1440;
             if (h > 900)  h = 900;
         }

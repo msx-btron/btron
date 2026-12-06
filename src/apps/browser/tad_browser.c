@@ -2389,9 +2389,14 @@ WND* open_tad_browser_about_window(void) {
  * the track and the arrows render greyed rather than the bar being hidden. */
 #define TAD_SB_W   16
 #define TAD_SB_BTN 16
-#define TAD_SB_TOP 48
+#define TAD_SB_TOP 47
 #define TAD_HSB_H  16
 #define TAD_HSB_BTN 16
+
+static int s_tad_sb_pressed  = UI_SB_HIT_NONE;
+static int s_tad_hsb_pressed = UI_SB_HIT_NONE;
+static int s_tad_sb_hot      = UI_SB_HIT_NONE;
+static int s_tad_hsb_hot     = UI_SB_HIT_NONE;
 
 typedef struct {
     RECT  bar, up_btn, dn_btn, thumb;
@@ -2503,7 +2508,7 @@ static void tad_draw_hscrollbar(TAD_BROWSER *tb, GDEV *dev) {
     tad_hsbar_layout(tb, dev, &sb);
     UI_SB_PAL pal = ui_sb_pal_light();
     ui_scrollbar_draw_h_ex(dev, &sb.bar, tb->max_content_width, tb->page_width, tb->scroll_x,
-                           UI_SB_HIT_NONE, tb->hsb_dragging ? UI_SB_HIT_THUMB : UI_SB_HIT_NONE,
+                           s_tad_hsb_hot, tb->hsb_dragging ? UI_SB_HIT_THUMB : s_tad_hsb_pressed,
                            UI_SB_NORMAL, &pal);
 
     /* Corner junction between vertical and horizontal scrollbars (flush with frame) */
@@ -2521,7 +2526,7 @@ static void tad_draw_scrollbar(TAD_BROWSER *tb, GDEV *dev) {
     tad_sbar_layout(tb, dev, &sb);
     UI_SB_PAL pal = ui_sb_pal_light();
     ui_scrollbar_draw_v_ex(dev, &sb.bar, tb->doc_height, tb->page_height, tb->scroll_y,
-                           UI_SB_HIT_NONE, tb->sb_dragging ? UI_SB_HIT_THUMB : UI_SB_HIT_NONE,
+                           s_tad_sb_hot, tb->sb_dragging ? UI_SB_HIT_THUMB : s_tad_sb_pressed,
                            UI_SB_NORMAL, &pal);
 }
 
@@ -3175,8 +3180,8 @@ void handle_tad_browser_event(WND *wnd, const EVT *evt) {
     if (!wnd || !evt) return;
     TAD_BROWSER *tb = (wnd->user_data) ? (TAD_BROWSER*)(uintptr_t)wnd->user_data : &g_active_browser;
 
-    H rel_x = evt->pos.x - (wnd->bounds.left + 4);
-    H rel_y = evt->pos.y - (wnd->bounds.top + 26);
+    H rel_x = evt->pos.x - wnd->client.left;
+    H rel_y = evt->pos.y - wnd->client.top;
 
     if (evt->type == EV_MOUSE_MOVE) {
         if (app_menu_handle_mouse_move(&tb->menu_bar, rel_x, rel_y)) {
@@ -3216,8 +3221,26 @@ void handle_tad_browser_event(WND *wnd, const EVT *evt) {
             return;
         }
 
+        /* Scrollbar hover tracking */
+        if (wnd->dev) {
+            tad_sbar_t sb;
+            tad_sbar_layout(tb, wnd->dev, &sb);
+            int vh = ui_scrollbar_hit_v(&sb.bar, rel_x, rel_y, tb->doc_height, tb->page_height, tb->scroll_y);
+            int hh = UI_SB_HIT_NONE;
+            if (tb_show_hsb(tb)) {
+                tad_hsbar_t hsb;
+                tad_hsbar_layout(tb, wnd->dev, &hsb);
+                hh = ui_scrollbar_hit_h(&hsb.bar, rel_x, rel_y, tb->max_content_width, tb->page_width, tb->scroll_x);
+            }
+            if (vh != s_tad_sb_hot || hh != s_tad_hsb_hot) {
+                s_tad_sb_hot = vh;
+                s_tad_hsb_hot = hh;
+                inval_wnd(wnd);
+            }
+        }
+
         /* Pass mouse move to content area if below chrome */
-        if (rel_y >= 48) {
+        if (rel_y >= 47) {
             tad_browser_handle_mouse(tb, rel_x, rel_y, FALSE, NULL, NULL);
         }
         return;
@@ -3297,14 +3320,17 @@ void handle_tad_browser_event(WND *wnd, const EVT *evt) {
                 rel_y >= sb.bar.top && rel_y < sb.bar.bottom) {
                 if (sb.overflow) {
                     if (rel_y >= sb.up_btn.top && rel_y < sb.up_btn.bottom) {
+                        s_tad_sb_pressed = UI_SB_HIT_PREV;
                         tad_set_scroll_clamped(tb, tb->scroll_y - 24);
                     } else if (rel_y >= sb.dn_btn.top && rel_y < sb.dn_btn.bottom) {
+                        s_tad_sb_pressed = UI_SB_HIT_NEXT;
                         tad_set_scroll_clamped(tb, tb->scroll_y + 24);
                     } else if (rel_y < sb.thumb.top || rel_y >= sb.thumb.bottom) {
                         int pg = tb->page_height - 40;
                         if (pg < 1) pg = 1;
                         tad_set_scroll_clamped(tb, tb->scroll_y + ((rel_y < sb.thumb.top) ? -pg : pg));
                     } else {
+                        s_tad_sb_pressed = UI_SB_HIT_THUMB;
                         tb->sb_dragging = TRUE;
                         tb->sb_drag_start_y = rel_y;
                         tb->sb_drag_start_scroll = tb->scroll_y;
@@ -3323,14 +3349,17 @@ void handle_tad_browser_event(WND *wnd, const EVT *evt) {
                 rel_y >= hsb.bar.top && rel_y < hsb.bar.bottom) {
                 if (hsb.overflow) {
                     if (rel_x >= hsb.left_btn.left && rel_x < hsb.left_btn.right) {
+                        s_tad_hsb_pressed = UI_SB_HIT_PREV;
                         tad_set_hscroll_clamped(tb, tb->scroll_x - 32);
                     } else if (rel_x >= hsb.right_btn.left && rel_x < hsb.right_btn.right) {
+                        s_tad_hsb_pressed = UI_SB_HIT_NEXT;
                         tad_set_hscroll_clamped(tb, tb->scroll_x + 32);
                     } else if (rel_x < hsb.thumb.left || rel_x >= hsb.thumb.right) {
                         int pg = tb->page_width / 2;
                         if (pg < 32) pg = 32;
                         tad_set_hscroll_clamped(tb, tb->scroll_x + ((rel_x < hsb.thumb.left) ? -pg : pg));
                     } else {
+                        s_tad_hsb_pressed = UI_SB_HIT_THUMB;
                         tb->hsb_dragging = TRUE;
                         tb->hsb_drag_start_x = rel_x;
                         tb->hsb_drag_start_scroll = tb->scroll_x;
@@ -3385,12 +3414,14 @@ void handle_tad_browser_event(WND *wnd, const EVT *evt) {
 
     if (evt->type == EV_BUT_UP) {
         BOOL need_inv = FALSE;
-        if (tb->sb_dragging) {
+        if (tb->sb_dragging || s_tad_sb_pressed != UI_SB_HIT_NONE) {
             tb->sb_dragging = FALSE;
+            s_tad_sb_pressed = UI_SB_HIT_NONE;
             need_inv = TRUE;
         }
-        if (tb->hsb_dragging) {
+        if (tb->hsb_dragging || s_tad_hsb_pressed != UI_SB_HIT_NONE) {
             tb->hsb_dragging = FALSE;
+            s_tad_hsb_pressed = UI_SB_HIT_NONE;
             need_inv = TRUE;
         }
         if (need_inv) inval_wnd(wnd);

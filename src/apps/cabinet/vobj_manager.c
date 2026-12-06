@@ -419,7 +419,7 @@ static void cab_sbar_layout(const CABINET_EXPLORER *cab, H dev_w, H dev_h, cab_s
     if (max_off < 0) max_off = 0;
 
     sb->bar.left = (int)dev_w - CAB_SBAR_W;
-    sb->bar.top = CAB_GRID_TOP;
+    sb->bar.top = APP_MENU_BAR_HEIGHT + 1;
     sb->bar.right = (int)dev_w;
     sb->bar.bottom = (int)dev_h - 22;
 
@@ -543,6 +543,8 @@ static void cab_grid_navigate(CABINET_EXPLORER *cab, UW key, H dev_w, H dev_h, B
     cab_grid_keep_visible(cab, dev_w, dev_h);
 }
 
+static int s_cab_sb_pressed = UI_SB_HIT_NONE;
+
 /* System Vertical Scrollbar (include/btron/ui_scrollbar.h) */
 static void cab_draw_scrollbar(const CABINET_EXPLORER *cab, GDEV *dev, H dev_w, H dev_h) {
     cab_sbar_t sb;
@@ -553,7 +555,7 @@ static void cab_draw_scrollbar(const CABINET_EXPLORER *cab, GDEV *dev, H dev_w, 
     cab_scroll_get(cab, dev_w, dev_h, &total, &vis, &off);
     UI_SB_PAL pal = ui_sb_pal_light();
     ui_scrollbar_draw_v_ex(dev, &sb.bar, total, vis, off,
-                           UI_SB_HIT_NONE, cab->sbar_dragging ? UI_SB_HIT_THUMB : UI_SB_HIT_NONE,
+                           UI_SB_HIT_NONE, cab->sbar_dragging ? UI_SB_HIT_THUMB : s_cab_sb_pressed,
                            UI_SB_NORMAL, &pal);
 }
 
@@ -2743,8 +2745,10 @@ static void handle_vobj_manager_event(WND *wnd, const EVT *evt) {
                 int cur_off = (cab->view_mode == CAB_VIEW_GRID)
                                 ? cab->grid_scroll_rows : cab->scroll_offset;
                 if (rel_y >= sb.up_btn.top && rel_y < sb.up_btn.bottom) {
+                    s_cab_sb_pressed = UI_SB_HIT_PREV;
                     cab_set_offset_clamped(cab, cur_off - 1, dev_w, dev_h);
                 } else if (rel_y >= sb.dn_btn.top && rel_y < sb.dn_btn.bottom) {
+                    s_cab_sb_pressed = UI_SB_HIT_NEXT;
                     cab_set_offset_clamped(cab, cur_off + 1, dev_w, dev_h);
                 } else if (rel_y < sb.thumb.top || rel_y >= sb.thumb.bottom) {
                     int total, vis, off;
@@ -2753,6 +2757,7 @@ static void handle_vobj_manager_event(WND *wnd, const EVT *evt) {
                     cab_set_offset_clamped(cab, cur_off + ((rel_y < sb.thumb.top) ? -page : page),
                                            dev_w, dev_h);
                 } else {
+                    s_cab_sb_pressed = UI_SB_HIT_THUMB;
                     cab->sbar_dragging = TRUE;
                     cab->sbar_drag_y = rel_y;
                     cab->sbar_drag_off = cur_off;
@@ -2895,8 +2900,9 @@ static void handle_vobj_manager_event(WND *wnd, const EVT *evt) {
 
     if (evt->type == EV_BUT_UP) {
         cab->mouse_down = FALSE;
-        if (cab->sbar_dragging) {
+        if (cab->sbar_dragging || s_cab_sb_pressed != UI_SB_HIT_NONE) {
             cab->sbar_dragging = FALSE;
+            s_cab_sb_pressed = UI_SB_HIT_NONE;
             inval_wnd(wnd);
         }
         if (cab->marquee_active) {
