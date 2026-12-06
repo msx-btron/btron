@@ -5,6 +5,7 @@
 #include <btron/tip.h>
 #include <btron/apps.h>
 #include <btron/app_menu.h>
+#include <btron/ui_scrollbar.h>
 #include <btron/terminal_settings.h>
 #include <btron/settings.h>
 #include <btron/desktop.h>
@@ -183,6 +184,7 @@ typedef struct {
     BOOL  sb_dragging;     /* True while dragging scrollbar thumb */
     int   sb_drag_start_y; /* Initial mouse Y when dragging thumb */
     int   sb_drag_start_offset; /* Initial scroll_offset when dragging */
+    int   sb_hot_part;     /* Hovered UI_SB_HIT_* zone */
 
     /* In-window termios app mode (SC, TV, BE) */
     GTermAppMode app_mode;
@@ -1347,18 +1349,20 @@ static void handle_gterm_event(WND *wnd, const EVT *evt) {
 
     /* ── Mouse Move: scrollbar dragging first, then menu bar ─────────────── */
     if (evt->type == EV_MOUSE_MOVE) {
+        int row_h = (st->font_size >= 12 && st->font_size <= 20) ? st->font_size : 16;
+        int cli_w = wnd->client.right - wnd->client.left;
+        int cli_h = wnd->client.bottom - wnd->client.top;
+        int canvas_top = APP_MENU_BAR_HEIGHT + 2;
+        int max_disp_rows = (cli_h - canvas_top - row_h - 4) / row_h;
+        if (max_disp_rows < 3) max_disp_rows = 3;
+        int max_scroll = (st->total_lines > max_disp_rows) ? (st->total_lines - max_disp_rows) : 0;
+        RECT sb_r = { (H)(cli_w - UI_SB_THICKNESS), (H)(APP_MENU_BAR_HEIGHT + 1), (H)cli_w, (H)cli_h };
+        int sb_off = (max_scroll > 0) ? (max_scroll - st->scroll_offset) : 0;
+
         if (st->sb_dragging) {
-            int row_h = (st->font_size >= 12 && st->font_size <= 20) ? st->font_size : 16;
-            int cli_h = wnd->client.bottom - wnd->client.top;
-            int canvas_top = APP_MENU_BAR_HEIGHT + 2;
-            int max_disp_rows = (cli_h - canvas_top - row_h - 4) / row_h;
-            if (max_disp_rows < 3) max_disp_rows = 3;
-            int max_scroll = (st->total_lines > max_disp_rows) ? (st->total_lines - max_disp_rows) : 0;
-            int sb_h = cli_h - canvas_top - 2;
-            int track_h = sb_h - 32;
-            int thumb_h = (max_scroll > 0 && st->total_lines > 0) ? ((max_disp_rows * track_h) / st->total_lines) : track_h;
-            if (thumb_h < 14) thumb_h = 14;
-            if (thumb_h > track_h) thumb_h = track_h;
+            int track_h = (sb_r.bottom - sb_r.top) - UI_SB_THICKNESS * 2;
+            int thumb_h = 0;
+            ui_sb_calc_thumb(sb_r.top + UI_SB_THICKNESS, track_h, st->total_lines, max_disp_rows, sb_off, NULL, &thumb_h);
             int travel = track_h - thumb_h;
             if (travel > 0 && max_scroll > 0) {
                 int dy = rel_y - st->sb_drag_start_y;
@@ -1369,6 +1373,11 @@ static void handle_gterm_event(WND *wnd, const EVT *evt) {
                 inval_wnd(wnd);
             }
             return;
+        }
+        int hot = ui_scrollbar_hit_v(&sb_r, rel_x, rel_y, st->total_lines, max_disp_rows, sb_off);
+        if (hot != st->sb_hot_part) {
+            st->sb_hot_part = hot;
+            inval_wnd(wnd);
         }
         if (st->menu_bar.header_count > 0) {
             if (app_menu_handle_mouse_move(&st->menu_bar, rel_x, rel_y)) {
@@ -1398,50 +1407,30 @@ static void handle_gterm_event(WND *wnd, const EVT *evt) {
             return;
         }
 
-        /* Check click in right-side vertical scroll bar */
+        /* Check click in right-side system vertical scrollbar */
         int row_h = (st->font_size >= 12 && st->font_size <= 20) ? st->font_size : 16;
         int cli_w = wnd->client.right - wnd->client.left;
         int cli_h = wnd->client.bottom - wnd->client.top;
         int canvas_top = APP_MENU_BAR_HEIGHT + 2;
-        int sb_w = 16;
-        int sb_x = cli_w - sb_w;
-        int sb_y = canvas_top;
-        int sb_h = cli_h - canvas_top - 2;
+        int max_disp_rows = (cli_h - canvas_top - row_h - 4) / row_h;
+        if (max_disp_rows < 3) max_disp_rows = 3;
+        int max_scroll = (st->total_lines > max_disp_rows) ? (st->total_lines - max_disp_rows) : 0;
+        RECT sb_r = { (H)(cli_w - UI_SB_THICKNESS), (H)(APP_MENU_BAR_HEIGHT + 1), (H)cli_w, (H)cli_h };
+        int sb_off = (max_scroll > 0) ? (max_scroll - st->scroll_offset) : 0;
+        int hit = ui_scrollbar_hit_v(&sb_r, rel_x, rel_y, st->total_lines, max_disp_rows, sb_off);
 
-        if (rel_x >= sb_x && rel_x < cli_w && rel_y >= sb_y && rel_y < sb_y + sb_h) {
-            int max_disp_rows = (cli_h - canvas_top - row_h - 4) / row_h;
-            if (max_disp_rows < 3) max_disp_rows = 3;
-            int max_scroll = (st->total_lines > max_disp_rows) ? (st->total_lines - max_disp_rows) : 0;
-
-            if (rel_y < sb_y + 16) {
-                /* Clicked Up arrow button */
-                st->scroll_offset += 3;
-            } else if (rel_y >= sb_y + sb_h - 16) {
-                /* Clicked Down arrow button */
-                st->scroll_offset -= 3;
-            } else {
-                /* Clicked on track or thumb */
-                int track_top = sb_y + 16;
-                int track_h = sb_h - 32;
-                int thumb_h = (max_scroll > 0 && st->total_lines > 0) ? ((max_disp_rows * track_h) / st->total_lines) : track_h;
-                if (thumb_h < 14) thumb_h = 14;
-                if (thumb_h > track_h) thumb_h = track_h;
-                int thumb_y = (max_scroll > 0) ? (track_top + ((max_scroll - st->scroll_offset) * (track_h - thumb_h)) / max_scroll) : track_top;
-
-                if (rel_y < thumb_y) {
-                    /* Page Up */
-                    st->scroll_offset += (max_disp_rows - 1);
-                } else if (rel_y >= thumb_y + thumb_h) {
-                    /* Page Down */
-                    st->scroll_offset -= (max_disp_rows - 1);
-                } else {
-                    /* Clicked inside thumb: begin dragging */
+        if (hit != UI_SB_HIT_NONE) {
+            switch (hit) {
+                case UI_SB_HIT_PREV:   st->scroll_offset += 3; break;
+                case UI_SB_HIT_NEXT:   st->scroll_offset -= 3; break;
+                case UI_SB_HIT_PAGE_P: st->scroll_offset += (max_disp_rows - 1); break;
+                case UI_SB_HIT_PAGE_N: st->scroll_offset -= (max_disp_rows - 1); break;
+                case UI_SB_HIT_THUMB:
                     st->sb_dragging = TRUE;
                     st->sb_drag_start_y = rel_y;
                     st->sb_drag_start_offset = st->scroll_offset;
-                }
+                    break;
             }
-
             if (st->scroll_offset < 0) st->scroll_offset = 0;
             if (st->scroll_offset > max_scroll) st->scroll_offset = max_scroll;
             inval_wnd(wnd);
@@ -1944,10 +1933,7 @@ static void paint_gterm_impl(WND *wnd, GDEV *dev) {
     int end_line = start_line + max_disp_rows;
     if (end_line > st->total_lines) end_line = st->total_lines;
 
-    int sb_w = 16;
-    int sb_x = dev->width - sb_w;
-    int sb_y = canvas_top;
-    int sb_h = dev->height - canvas_top - 2;
+    int sb_x = dev->width - UI_SB_THICKNESS;
 
     int y = canvas_top + 2;
     for (int i = start_line; i < end_line; i++) {
@@ -1975,53 +1961,13 @@ static void paint_gterm_impl(WND *wnd, GDEV *dev) {
         drw_tc_string(dev, sb_x - 140, canvas_top + 2, s_ind, COLOR_YELLOW, eff_bg);
     }
 
-    /* ── 4b. Default Vertical Scroll Bar (Right Margin) ─────────────────── */
-    if (sb_h > 24) {
-        /* Track background */
-        RECT sb_bg = { sb_x, sb_y, sb_x + sb_w, sb_y + sb_h };
-        fill_rec(dev, &sb_bg, COLOR_LTGRAY);
-        drw_lin(dev, sb_x, sb_y, sb_x, sb_y + sb_h);
-
-        /* Up arrow button */
-        RECT up_btn = { sb_x, sb_y, sb_x + sb_w, sb_y + 16 };
-        fill_rec(dev, &up_btn, COLOR_LTGRAY);
-        drw_rec(dev, &up_btn);
-        drw_lin(dev, sb_x + 1, sb_y + 1, sb_x + sb_w - 2, sb_y + 1);
-        drw_lin(dev, sb_x + 8, sb_y + 4, sb_x + 4, sb_y + 11);
-        drw_lin(dev, sb_x + 8, sb_y + 4, sb_x + 12, sb_y + 11);
-        drw_lin(dev, sb_x + 4, sb_y + 11, sb_x + 12, sb_y + 11);
-
-        /* Down arrow button */
-        int dy_b = sb_y + sb_h - 16;
-        RECT dn_btn = { sb_x, dy_b, sb_x + sb_w, sb_y + sb_h };
-        fill_rec(dev, &dn_btn, COLOR_LTGRAY);
-        drw_rec(dev, &dn_btn);
-        drw_lin(dev, sb_x + 1, dy_b + 1, sb_x + sb_w - 2, dy_b + 1);
-        drw_lin(dev, sb_x + 4, dy_b + 5, sb_x + 12, dy_b + 5);
-        drw_lin(dev, sb_x + 4, dy_b + 5, sb_x + 8, dy_b + 12);
-        drw_lin(dev, sb_x + 12, dy_b + 5, sb_x + 8, dy_b + 12);
-
-        /* Thumb / Elevator */
-        int track_top = sb_y + 16;
-        int track_h = sb_h - 32;
-        if (track_h > 10) {
-            int thumb_h;
-            int thumb_y;
-            if (max_scroll > 0) {
-                thumb_h = (max_disp_rows * track_h) / (st->total_lines ? st->total_lines : 1);
-                if (thumb_h < 14) thumb_h = 14;
-                if (thumb_h > track_h) thumb_h = track_h;
-                thumb_y = track_top + ((max_scroll - st->scroll_offset) * (track_h - thumb_h)) / max_scroll;
-            } else {
-                thumb_h = track_h;
-                thumb_y = track_top;
-            }
-            RECT thumb_r = { sb_x + 1, thumb_y, sb_x + sb_w - 1, thumb_y + thumb_h };
-            fill_rec(dev, &thumb_r, COLOR_GRAY);
-            drw_rec(dev, &thumb_r);
-            drw_lin(dev, sb_x + 2, thumb_y + 1, sb_x + sb_w - 3, thumb_y + 1);
-            drw_lin(dev, sb_x + 2, thumb_y + 1, sb_x + 2, thumb_y + thumb_h - 2);
-        }
+    /* ── 4b. System Vertical Scrollbar (include/btron/ui_scrollbar.h) ──── */
+    {
+        RECT sb_r = { (H)sb_x, (H)(APP_MENU_BAR_HEIGHT + 1), dev->width, dev->height };
+        int sb_off = (max_scroll > 0) ? (max_scroll - st->scroll_offset) : 0;
+        UI_SB_PAL sb_pal = ui_sb_pal_light();
+        ui_scrollbar_draw_v(dev, &sb_r, st->total_lines, max_disp_rows, sb_off,
+                            st->sb_dragging ? UI_SB_HIT_THUMB : st->sb_hot_part, &sb_pal);
     }
 
     int prompt_pixel_w = 8 + gterm_calc_text_pixel_width(prompt_line);

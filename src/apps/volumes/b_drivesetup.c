@@ -28,6 +28,7 @@
 #include <fs/volume.h>
 #include <btron/settings_dlg.h>
 #include <btron/ui_button.h>
+#include <btron/ui_scrollbar.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -78,18 +79,14 @@ void drivesetup_calc_layout(int w, int h, int dev_count, int part_count, DS_Layo
     lo->dev_box.right = w - 10;
     lo->dev_box.bottom = 130;
 
-    lo->sb_w = 16;
+    lo->sb_w = UI_SB_THICKNESS;
     lo->sb_x = lo->dev_box.right - lo->sb_w - 2;
     lo->sb_y = lo->dev_box.top + 2;
     lo->sb_h = (lo->dev_box.bottom - 2) - lo->sb_y; /* 80 px */
-    lo->dy_b = lo->sb_y + lo->sb_h - 16;
-    lo->track_top = lo->sb_y + 16;
-    lo->track_h = lo->sb_h - 32; /* 48 px */
-    int max_scroll = (dev_count > DRIVESETUP_VISIBLE_DEVS) ?
-                     (dev_count - DRIVESETUP_VISIBLE_DEVS) : 0;
-    lo->thumb_h = (max_scroll > 0) ? (DRIVESETUP_VISIBLE_DEVS * lo->track_h) / dev_count : lo->track_h;
-    if (lo->thumb_h < 12) lo->thumb_h = 12;
-    if (lo->thumb_h > lo->track_h) lo->thumb_h = lo->track_h;
+    lo->dy_b = lo->sb_y + lo->sb_h - UI_SB_THICKNESS;
+    lo->track_top = lo->sb_y + UI_SB_THICKNESS;
+    lo->track_h = lo->sb_h - UI_SB_THICKNESS * 2; /* 48 px */
+    ui_sb_calc_thumb(lo->track_top, lo->track_h, dev_count, DRIVESETUP_VISIBLE_DEVS, 0, NULL, &lo->thumb_h);
 
     /* 2. Visual Disk Slice Map */
     lo->slice_bar.left = 10;
@@ -123,18 +120,14 @@ void drivesetup_calc_layout(int w, int h, int dev_count, int part_count, DS_Layo
     lo->tbl_r.bottom = lo->tbl_r.top + 106;
 
     /* Partition Table Scrollbar */
-    lo->part_sb_w = 16;
+    lo->part_sb_w = UI_SB_THICKNESS;
     lo->part_sb_x = lo->tbl_r.right - lo->part_sb_w - 2;
     lo->part_sb_y = lo->tbl_r.top + 22; /* Starts below table header */
     lo->part_sb_h = (lo->tbl_r.bottom - 2) - lo->part_sb_y; /* 82 px */
-    lo->part_dy_b = lo->part_sb_y + lo->part_sb_h - 16;
-    lo->part_track_top = lo->part_sb_y + 16;
-    lo->part_track_h = lo->part_sb_h - 32; /* 50 px */
-    int max_part_scroll = (part_count > DRIVESETUP_VISIBLE_PARTS) ?
-                          (part_count - DRIVESETUP_VISIBLE_PARTS) : 0;
-    lo->part_thumb_h = (max_part_scroll > 0) ? (DRIVESETUP_VISIBLE_PARTS * lo->part_track_h) / part_count : lo->part_track_h;
-    if (lo->part_thumb_h < 12) lo->part_thumb_h = 12;
-    if (lo->part_thumb_h > lo->part_track_h) lo->part_thumb_h = lo->part_track_h;
+    lo->part_dy_b = lo->part_sb_y + lo->part_sb_h - UI_SB_THICKNESS;
+    lo->part_track_top = lo->part_sb_y + UI_SB_THICKNESS;
+    lo->part_track_h = lo->part_sb_h - UI_SB_THICKNESS * 2; /* 50 px */
+    ui_sb_calc_thumb(lo->part_track_top, lo->part_track_h, part_count, DRIVESETUP_VISIBLE_PARTS, 0, NULL, &lo->part_thumb_h);
 
     /* Partition Table Proportional Columns (reserve scrollbar space on right) */
     int tbl_w = (lo->tbl_r.right - lo->part_sb_w - 4) - lo->tbl_r.left;
@@ -305,42 +298,12 @@ static inline void paint_ui_radio(GDEV *dev, H x, H y, const char *label, bool c
     settings_draw_ui_radio(dev, x, y, label, (BOOL)checked, (BOOL)focused);
 }
 
-/* 3D Vertical Scrollbar */
+/* System Vertical Scrollbar (include/btron/ui_scrollbar.h) */
 static void paint_scrollbar(GDEV *dev, int sb_x, int sb_y, int sb_w, int sb_h,
-                            int dy_b, int track_top, int track_h, int thumb_h,
                             int scroll_offset, int total_count, int visible_count) {
-    RECT sb_bg = { sb_x, sb_y, sb_x + sb_w, sb_y + sb_h };
-    fill_rec(dev, &sb_bg, COLOR_LTGRAY);
-    drw_lin(dev, sb_x, sb_y, sb_x, sb_y + sb_h);
-
-    /* Up arrow button (16x16) */
-    RECT up_btn = { sb_x, sb_y, sb_x + sb_w, sb_y + 16 };
-    fill_rec(dev, &up_btn, COLOR_LTGRAY);
-    drw_rec(dev, &up_btn);
-    drw_lin(dev, sb_x + 1, sb_y + 1, sb_x + sb_w - 2, sb_y + 1);
-    drw_lin(dev, sb_x + 8, sb_y + 4, sb_x + 4, sb_y + 11);
-    drw_lin(dev, sb_x + 8, sb_y + 4, sb_x + 12, sb_y + 11);
-    drw_lin(dev, sb_x + 4, sb_y + 11, sb_x + 12, sb_y + 11);
-
-    /* Down arrow button (16x16) */
-    RECT dn_btn = { sb_x, dy_b, sb_x + sb_w, sb_y + sb_h };
-    fill_rec(dev, &dn_btn, COLOR_LTGRAY);
-    drw_rec(dev, &dn_btn);
-    drw_lin(dev, sb_x + 1, dy_b + 1, sb_x + sb_w - 2, dy_b + 1);
-    drw_lin(dev, sb_x + 4, dy_b + 5, sb_x + 12, dy_b + 5);
-    drw_lin(dev, sb_x + 4, dy_b + 5, sb_x + 8, dy_b + 12);
-    drw_lin(dev, sb_x + 12, dy_b + 5, sb_x + 8, dy_b + 12);
-
-    /* Scroll Thumb / Elevator */
-    int max_scroll = (total_count > visible_count) ? (total_count - visible_count) : 0;
-    int thumb_y = (max_scroll > 0) ?
-                  track_top + (scroll_offset * (track_h - thumb_h)) / max_scroll : track_top;
-
-    RECT thumb_r = { sb_x + 1, thumb_y, sb_x + sb_w - 1, thumb_y + thumb_h };
-    fill_rec(dev, &thumb_r, COLOR_GRAY);
-    drw_rec(dev, &thumb_r);
-    drw_lin(dev, sb_x + 2, thumb_y + 1, sb_x + sb_w - 3, thumb_y + 1);
-    drw_lin(dev, sb_x + 2, thumb_y + 1, sb_x + 2, thumb_y + thumb_h - 2);
+    RECT sb_r = { (H)sb_x, (H)sb_y, (H)(sb_x + sb_w), (H)(sb_y + sb_h) };
+    UI_SB_PAL pal = ui_sb_pal_light();
+    ui_scrollbar_draw_v(dev, &sb_r, total_count, visible_count, scroll_offset, UI_SB_HIT_NONE, &pal);
 }
 
 /* Modal Dialog Frame (Outer Box + Navy Title Bar) */
@@ -2240,9 +2203,8 @@ void drivesetup_paint(WND *wnd, GDEV *dev) {
     fill_rec(dev, &lo.dev_box, DS_COL_INSET_BG);
     paint_beveled_box(dev, &lo.dev_box, true);
 
-    /* Vertical Scrollbar (as in Terminal / gterm) */
+    /* System Vertical Scrollbar */
     paint_scrollbar(dev, lo.sb_x, lo.sb_y, lo.sb_w, lo.sb_h,
-                    lo.dy_b, lo.track_top, lo.track_h, lo.thumb_h,
                     st->dev_scroll_offset, st->device_count, DRIVESETUP_VISIBLE_DEVS);
 
     /* Render Exactly 4 Items in the list viewport */
@@ -2392,9 +2354,8 @@ void drivesetup_paint(WND *wnd, GDEV *dev) {
 
     ds_draw_fit(dev, lo.col_stat + 6, lo.tbl_r.top + 4, lo.part_sb_x - (lo.col_stat + 8), "Active Features", COLOR_BLACK, DS_COL_PANEL_BG);
 
-    /* Vertical Scrollbar for Partitions Table */
+    /* System Vertical Scrollbar for Partitions Table */
     paint_scrollbar(dev, lo.part_sb_x, lo.part_sb_y, lo.part_sb_w, lo.part_sb_h,
-                    lo.part_dy_b, lo.part_track_top, lo.part_track_h, lo.part_thumb_h,
                     st->part_scroll_offset, cur_pcount, DRIVESETUP_VISIBLE_PARTS);
 
     /* Partition Rows */
