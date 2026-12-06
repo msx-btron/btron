@@ -37,22 +37,25 @@
     <div class="section">
       <h2>1. Pixel Anatomy &amp; Metrics</h2>
       <div class="anatomy-box">Standard Thickness : UI_SB_THICKNESS = 16 px (zero outer margin, flush against pane edge)
-Left Seam          : 1px solid border separating scrollbar track from content pane
-Arrow Buttons      : 16×16 top (Up) and bottom (Down) with 3D highlight &amp; filled 4-row triangle
-Elevator Thumb     : Proportional to (visible / total), min height 14px, 3D bevel + 3-line center grip
-Modes              : ui_sb_pal_light() (0xFFE4E4E4 track) | ui_sb_pal_dark() (0xFF14171E track)</div>
+Left / Top Seam    : 1px solid border separating scrollbar track from content pane
+Cursor Buttons     : 16×16 Prev/Next with button-style 2-layer bevel, hover brighten, sunken press (+1px nudge)
+Slider Button      : Proportional to (visible / total), min 14px, 2-layer button shadow bevel, hover/press + 3-line grip
+Disabled Mode      : UI_SB_DISABLED — muted cursor glyphs, clean recessed track, ignores hover/click input
+Modes              : ui_sb_pal_light() (0xFFE4E4E4 track) | ui_sb_pal_dark() (Orchestra 0xFF090B0E track + graphite bevels)</div>
     </div>
     <div class="section">
       <h2>2. Programming Model</h2>
       <pre class="code-block"><span class="kw">#include</span> &lt;btron/ui_scrollbar.h&gt;
 
-<span class="cm">/* Paint flush vertical scrollbar along the right edge of a content pane */</span>
-<span class="ty">UI_SB_PAL</span> pal = ui_sb_pal_light();
+<span class="cm">/* Paint flush vertical scrollbar with hover, press &amp; disabled states */</span>
+<span class="ty">UI_SB_PAL</span> pal = ui_sb_pal_light(); <span class="cm">/* or ui_sb_pal_dark() for Orchestra/dark windows */</span>
 <span class="ty">RECT</span> sb = { pane.right, pane.top, pane.right + UI_SB_THICKNESS, pane.bottom };
-ui_scrollbar_draw_v(dev, &amp;sb, total_rows, visible_rows, scroll_offset, hot_part, &amp;pal);
+<span class="kw">unsigned</span> flags = (total_rows &lt;= visible_rows) ? UI_SB_DISABLED : UI_SB_NORMAL;
+ui_scrollbar_draw_v_ex(dev, &amp;sb, total_rows, visible_rows, scroll_offset,
+                       hot_part, pressed_part, flags, &amp;pal);
 
-<span class="cm">/* Hit-test pointer events (EV_MOUSE_MOVE / EV_BUT_DOWN) */</span>
-<span class="kw">int</span> hit = ui_scrollbar_hit_v(&amp;sb, mx, my, total_rows, visible_rows, scroll_offset);
+<span class="cm">/* Hit-test pointer events (returns UI_SB_HIT_NONE when UI_SB_DISABLED) */</span>
+<span class="kw">int</span> hit = ui_scrollbar_hit_v_ex(&amp;sb, mx, my, total_rows, visible_rows, scroll_offset, flags);
 <span class="kw">switch</span> (hit) {
     <span class="kw">case</span> UI_SB_HIT_PREV:   scroll_offset -= <span class="num">1</span>; <span class="kw">break</span>;
     <span class="kw">case</span> UI_SB_HIT_NEXT:   scroll_offset += <span class="num">1</span>; <span class="kw">break</span>;

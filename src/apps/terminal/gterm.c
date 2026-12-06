@@ -185,6 +185,7 @@ typedef struct {
     int   sb_drag_start_y; /* Initial mouse Y when dragging thumb */
     int   sb_drag_start_offset; /* Initial scroll_offset when dragging */
     int   sb_hot_part;     /* Hovered UI_SB_HIT_* zone */
+    int   sb_pressed_part; /* Pressed UI_SB_HIT_* zone (cursor button or slider) */
 
     /* In-window termios app mode (SC, TV, BE) */
     GTermAppMode app_mode;
@@ -1339,10 +1340,12 @@ static void handle_gterm_event(WND *wnd, const EVT *evt) {
     H rel_x = evt->pos.x - wnd->client.left;
     H rel_y = evt->pos.y - wnd->client.top;
 
-    /* ── Mouse Up: release scrollbar drag ────────────────────────────────── */
+    /* ── Mouse Up: release scrollbar drag / pressed button ───────────────── */
     if (evt->type == EV_BUT_UP) {
-        if (st->sb_dragging) {
+        if (st->sb_dragging || st->sb_pressed_part != UI_SB_HIT_NONE) {
             st->sb_dragging = FALSE;
+            st->sb_pressed_part = UI_SB_HIT_NONE;
+            inval_wnd(wnd);
             return;
         }
     }
@@ -1417,9 +1420,11 @@ static void handle_gterm_event(WND *wnd, const EVT *evt) {
         int max_scroll = (st->total_lines > max_disp_rows) ? (st->total_lines - max_disp_rows) : 0;
         RECT sb_r = { (H)(cli_w - UI_SB_THICKNESS), (H)(APP_MENU_BAR_HEIGHT + 1), (H)cli_w, (H)cli_h };
         int sb_off = (max_scroll > 0) ? (max_scroll - st->scroll_offset) : 0;
-        int hit = ui_scrollbar_hit_v(&sb_r, rel_x, rel_y, st->total_lines, max_disp_rows, sb_off);
+        int hit = ui_scrollbar_hit_v_ex(&sb_r, rel_x, rel_y, st->total_lines, max_disp_rows, sb_off,
+                                        (max_scroll == 0) ? UI_SB_DISABLED : UI_SB_NORMAL);
 
         if (hit != UI_SB_HIT_NONE) {
+            st->sb_pressed_part = hit;
             switch (hit) {
                 case UI_SB_HIT_PREV:   st->scroll_offset += 3; break;
                 case UI_SB_HIT_NEXT:   st->scroll_offset -= 3; break;
@@ -1973,8 +1978,11 @@ static void paint_gterm_impl(WND *wnd, GDEV *dev) {
             set_col(dev, 0xFF505050, eff_bg);
             drw_lin(dev, (H)(sb_x - 1), (H)(APP_MENU_BAR_HEIGHT + 1), (H)(sb_x - 1), (H)(dev->height - 1));
         }
-        ui_scrollbar_draw_v(dev, &sb_r, st->total_lines, max_disp_rows, sb_off,
-                            st->sb_dragging ? UI_SB_HIT_THUMB : st->sb_hot_part, &sb_pal);
+        ui_scrollbar_draw_v_ex(dev, &sb_r, st->total_lines, max_disp_rows, sb_off,
+                               st->sb_hot_part,
+                               st->sb_dragging ? UI_SB_HIT_THUMB : st->sb_pressed_part,
+                               (max_scroll == 0) ? UI_SB_DISABLED : UI_SB_NORMAL,
+                               &sb_pal);
     }
 
     int prompt_pixel_w = 8 + gterm_calc_text_pixel_width(prompt_line);
