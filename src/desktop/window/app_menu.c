@@ -380,12 +380,47 @@ static BOOL menu_accel_match(const char *accel, char key_char, BOOL is_ctrl) {
     return FALSE;
 }
 
+static BOOL menu_accel_match_key(const char *accel, UW key, BOOL is_ctrl, BOOL is_alt) {
+    if (!accel || !accel[0]) return FALSE;
+
+    /* Function keys: "F1".."F12" */
+    if ((accel[0] == 'F' || accel[0] == 'f') && accel[1] >= '1' && accel[1] <= '9') {
+        int fnum = 0;
+        if (accel[2] == '\0') {
+            fnum = accel[1] - '0';
+        } else if (accel[1] == '1' && accel[2] >= '0' && accel[2] <= '2' && accel[3] == '\0') {
+            fnum = 10 + (accel[2] - '0');
+        }
+        if (fnum >= 1 && fnum <= 12 && !is_ctrl && !is_alt) {
+            UW want = (UW)(BTRON_KEY_F1 + (UW)(fnum - 1));
+            return (key == want) ? TRUE : FALSE;
+        }
+    }
+
+    /* "Alt+Enter" */
+    if (is_alt && (strcmp(accel, "Alt+Enter") == 0 || strcmp(accel, "Alt+Return") == 0)) {
+        return (key == BTRON_KEY_RETURN || key == '\r' || key == '\n' || key == BTRON_KEY_KP_ENTER) ? TRUE : FALSE;
+    }
+
+    /* "Del" / "Delete" */
+    if (!is_ctrl && !is_alt && (strcmp(accel, "Del") == 0 || strcmp(accel, "Delete") == 0)) {
+        return (key == BTRON_KEY_DELETE) ? TRUE : FALSE;
+    }
+
+    char key_char = 0;
+    if (key >= 'a' && key <= 'z') key_char = (char)(key - 'a' + 'A');
+    else if (key >= ' ' && key <= '~') key_char = (char)key;
+    if (key_char == 0) return FALSE;
+
+    return menu_accel_match(accel, key_char, is_ctrl);
+}
+
 BOOL app_menu_handle_key(APP_MENU_BAR *bar, UW key, uint16_t mod, int *out_cmd) {
     if (!bar) return FALSE;
     if (out_cmd) *out_cmd = 0;
 
     BOOL is_alt = ((mod & (BTRON_KMOD_LALT | BTRON_KMOD_RALT | 0x0300)) != 0);
-    BOOL is_ctrl = ((mod & (BTRON_KMOD_CTRL | 0x00C0)) != 0);
+    BOOL is_ctrl = ((mod & (BTRON_KMOD_CTRL | BTRON_KMOD_GUI | 0x00C0 | 0x0C00)) != 0);
 
     /* 1. Alt + Letter mnemonic (e.g. Alt+F -> ファイル(F), Alt+T -> 端末(T)) */
     if (is_alt) {
@@ -502,19 +537,14 @@ BOOL app_menu_handle_key(APP_MENU_BAR *bar, UW key, uint16_t mod, int *out_cmd) 
         return TRUE;
     }
 
-    /* 4. Accelerator execution while menu is closed */
-    char target_key = 0;
-    if (key >= 'a' && key <= 'z') target_key = (char)(key - 'a' + 'A');
-    else if (key >= ' ' && key <= '~') target_key = (char)key;
-
-    if (target_key != 0) {
-        for (int h = 0; h < bar->header_count; h++) {
-            for (int i = 0; i < bar->headers[h].item_count; i++) {
-                if (bar->headers[h].items[i].enabled &&
-                    menu_accel_match(bar->headers[h].items[i].accel, target_key, is_ctrl)) {
-                    if (out_cmd) *out_cmd = bar->headers[h].items[i].cmd_id;
-                    return TRUE;
-                }
+    /* 4. Accelerator execution while menu is closed (Ctrl/Cmd+Key, F1..F12, Alt+Enter, Del) */
+    for (int h = 0; h < bar->header_count; h++) {
+        for (int i = 0; i < bar->headers[h].item_count; i++) {
+            if (bar->headers[h].items[i].enabled &&
+                !bar->headers[h].items[i].is_separator &&
+                menu_accel_match_key(bar->headers[h].items[i].accel, key, is_ctrl, is_alt)) {
+                if (out_cmd) *out_cmd = bar->headers[h].items[i].cmd_id;
+                return TRUE;
             }
         }
     }

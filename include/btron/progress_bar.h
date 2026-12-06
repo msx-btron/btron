@@ -150,20 +150,27 @@ static inline void btron_progress_bar_paint(GDEV *dev, const BTRON_PROGRESS_BAR 
                 int fx2 = inner_l + fill_w;
 
                 /* Glossy multi-band Haiku BStatusBar fill */
+                COLOR body_col = pb->fill_color ? pb->fill_color : BTRON_PB_COL_FILL_BODY;
                 RECT r_body = { (H)fx1, (H)inner_t, (H)fx2, (H)inner_b };
-                fill_rec(dev, &r_body, pb->fill_color ? pb->fill_color : BTRON_PB_COL_FILL_BODY);
+                fill_rec(dev, &r_body, body_col);
 
-                /* 1px top specular highlight */
-                set_col(dev, BTRON_PB_COL_FILL_SPECULAR, BTRON_PB_COL_WELL);
-                drw_lin(dev, (H)fx1, (H)inner_t, (H)(fx2 - 1), (H)inner_t);
+                if (body_col == BTRON_PB_COL_FILL_BODY) {
+                    /* 1px top specular highlight */
+                    set_col(dev, BTRON_PB_COL_FILL_SPECULAR, BTRON_PB_COL_WELL);
+                    drw_lin(dev, (H)fx1, (H)inner_t, (H)(fx2 - 1), (H)inner_t);
 
-                /* 3px upper sheen band */
-                RECT r_sheen = { (H)fx1, (H)(inner_t + 1), (H)fx2, (H)(inner_t + 4) };
-                fill_rec(dev, &r_sheen, BTRON_PB_COL_FILL_SHEEN);
+                    /* 3px upper sheen band */
+                    RECT r_sheen = { (H)fx1, (H)(inner_t + 1), (H)fx2, (H)(inner_t + 4) };
+                    fill_rec(dev, &r_sheen, BTRON_PB_COL_FILL_SHEEN);
 
-                /* 2px lower depth band */
-                RECT r_depth = { (H)fx1, (H)(inner_b - 2), (H)fx2, (H)inner_b };
-                fill_rec(dev, &r_depth, BTRON_PB_COL_FILL_DEPTH);
+                    /* 2px lower depth band */
+                    RECT r_depth = { (H)fx1, (H)(inner_b - 2), (H)fx2, (H)inner_b };
+                    fill_rec(dev, &r_depth, BTRON_PB_COL_FILL_DEPTH);
+                } else {
+                    /* Crisp 1px top highlight for custom status colors (green/amber/red) */
+                    set_col(dev, COLOR_WHITE, BTRON_PB_COL_WELL);
+                    drw_lin(dev, (H)fx1, (H)inner_t, (H)(fx2 - 1), (H)inner_t);
+                }
 
                 /* Crisp leading-edge separator */
                 if (fill_w < inner_w) {

@@ -169,10 +169,11 @@ int main(void) {
 
     WND *wnd = open_installer_window();
     assert(wnd != NULL);
-    assert(g_mock_list == NULL); /* all existing windows closed */
-    assert(g_test_cls_wnd_count == 2);
-    assert(desktop_get_icons_visible() == FALSE); /* desktop icons hidden */
-    printf("  [PASS] Installer isolated on desktop: existing windows closed, icons hidden.\n");
+    /* Installer now opens alongside existing desktop windows & icons */
+    assert(g_mock_list == &dummy1);
+    assert(g_test_cls_wnd_count == 0);
+    assert(desktop_get_icons_visible() == TRUE);
+    printf("  [PASS] Installer opened cleanly alongside desktop windows and icons.\n");
     installer_paint(wnd, &g_mock_gdev);
 
     /* 8b. Verify Tools menu item: Terminal (GTerm Console) keyboard shortcut 'T' */

@@ -326,6 +326,7 @@ extern Volume *g_sys_vol;
 extern Volume *g_anders_vol;
 extern WND* open_installer_window(void) __attribute__((weak));
 extern void b_installer_ui_tick(void) __attribute__((weak));
+extern void btron_file_copy_ui_tick(void) __attribute__((weak));
 
 #ifdef BTRON_ALLOW_VOL_BOOT
 static int s_slice_boot_enabled = 1;
@@ -1124,6 +1125,7 @@ static void launch_vesa_desktop_session(int active_cores) {
         orchestra_ui_tick();
         cassette_service();
         if (b_installer_ui_tick) b_installer_ui_tick();
+        if (btron_file_copy_ui_tick) btron_file_copy_ui_tick();
 
 #if defined(BTRON_UEFI_TARGET)
         /* Dispatch tasks in the UEFI scheduler (Local APIC timer driven) */

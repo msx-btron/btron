@@ -1,6 +1,22 @@
 #include <btron/wnd.h>
+#include <btron/dnd.h>
 #include <btron/app_menu.h>
 #include <btron/dp.h>
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((weak)) BTRON_DND_STATE btron_dnd_get_state(void) { return DND_STATE_IDLE; }
+__attribute__((weak)) BOOL btron_dnd_is_captured(void) { return FALSE; }
+__attribute__((weak)) BOOL btron_dnd_is_active(void) { return FALSE; }
+__attribute__((weak)) const BTRON_DND* btron_dnd_get(void) { return NULL; }
+__attribute__((weak)) BOOL btron_dnd_move(H x, H y, ID target_wndid, ID target_slot, BTRON_DND_OP offered_op) {
+    (void)x; (void)y; (void)target_wndid; (void)target_slot; (void)offered_op; return FALSE;
+}
+__attribute__((weak)) BTRON_DND_RELEASE_RESULT btron_dnd_release(H x, H y, BTRON_DND_TX *out_tx) {
+    (void)x; (void)y; (void)out_tx; return DND_REL_NONE;
+}
+__attribute__((weak)) void btron_dnd_cancel(void) {}
+__attribute__((weak)) void btron_dnd_cancel_if_wnd(ID wndid) { (void)wndid; }
+#endif
 #include <btron/troncode.h>
 #include <btron/fast_blit.h>
 #include <btron/fused_row.h>
@@ -208,6 +224,9 @@ ER cls_wnd(WND *wnd) {
 
     wnd_mgr_window_destroyed(wnd);
     app_menu_overlay_clear_wnd(wnd);
+    if (btron_dnd_cancel_if_wnd) {
+        btron_dnd_cancel_if_wnd(wnd->id);
+    }
 
     if (wnd->prev) wnd->prev->next = wnd->next;
     if (wnd->next) wnd->next->prev = wnd->prev;
@@ -1339,6 +1358,128 @@ BOOL wnd_mgr_flush_resize(void) {
     return changed;
 }
 
+static WND* wnd_find_by_id(ID id) {
+    if (id == 0) return NULL;
+    WND *cur = g_wnd_head;
+    while (cur) {
+        if (cur->id == id) return cur;
+        cur = cur->next;
+    }
+    return NULL;
+}
+
+static void wnd_send_dnd_leave(ID wndid) {
+    WND *prev = wnd_find_by_id(wndid);
+    if (prev && prev->event_handler) {
+        EVT lev;
+        memset(&lev, 0, sizeof(lev));
+        lev.type  = EV_DND_LEAVE;
+        lev.wndid = prev->id;
+        prev->event_handler(prev, &lev);
+    }
+}
+
+BOOL wnd_dnd_handle_move(H x, H y) {
+    if (!btron_dnd_get_state || !btron_dnd_move || !btron_dnd_get) return FALSE;
+    if (btron_dnd_get_state() == DND_STATE_IDLE) return FALSE;
+
+    ID prev_target = btron_dnd_get()->target_wndid;
+    WND *target = find_wnd_at(x, y);
+    ID target_id = target ? target->id : 0;
+
+    BOOL active = btron_dnd_move(x, y, target_id, -1, DND_OP_NONE);
+    if (!active) {
+        /* Still in DND_STATE_CAPTURED (below drag threshold) */
+        return FALSE;
+    }
+
+    if (prev_target != 0 && prev_target != target_id) {
+        wnd_send_dnd_leave(prev_target);
+    }
+
+    if (target && target->event_handler) {
+        EVT dev;
+        memset(&dev, 0, sizeof(dev));
+        dev.type  = EV_DND_OVER;
+        dev.wndid = target->id;
+        dev.pos.x = x;
+        dev.pos.y = y;
+        target->event_handler(target, &dev);
+
+        /* Legacy compatibility: targets like Clarity track hover on EV_MOUSE_MOVE */
+        if (btron_dnd_get()->offered_op == DND_OP_NONE) {
+            EVT mev;
+            memset(&mev, 0, sizeof(mev));
+            mev.type  = EV_MOUSE_MOVE;
+            mev.wndid = target->id;
+            mev.pos.x = x;
+            mev.pos.y = y;
+            target->event_handler(target, &mev);
+        }
+    }
+    return TRUE;
+}
+
+BOOL wnd_dnd_handle_release(H x, H y) {
+    if (!btron_dnd_get_state || !btron_dnd_release || !btron_dnd_get) return FALSE;
+    BTRON_DND_STATE st = btron_dnd_get_state();
+    if (st == DND_STATE_IDLE) return FALSE;
+
+    if (st == DND_STATE_CAPTURED) {
+        /* Released before drag threshold: pure click, let normal EV_BUT_UP proceed */
+        (void)btron_dnd_release(x, y, NULL);
+        return FALSE;
+    }
+
+    ID prev_target = btron_dnd_get()->target_wndid;
+    BTRON_DND_OP offered = btron_dnd_get()->offered_op;
+    WND *target = find_wnd_at(x, y);
+
+    /* Legacy compatibility: targets like Clarity handle drop inside EV_BUT_UP while active */
+    if (target && target->event_handler && offered == DND_OP_NONE) {
+        EVT uev;
+        memset(&uev, 0, sizeof(uev));
+        uev.type  = EV_BUT_UP;
+        uev.wndid = target->id;
+        uev.pos.x = x;
+        uev.pos.y = y;
+        target->event_handler(target, &uev);
+    }
+
+    BTRON_DND_TX tx;
+    BTRON_DND_RELEASE_RESULT res = btron_dnd_release(x, y, &tx);
+
+    if (prev_target != 0 && (!target || prev_target != target->id)) {
+        wnd_send_dnd_leave(prev_target);
+    }
+
+    if (res == DND_REL_DROP_TARGET && target && target->event_handler) {
+        EVT drop_ev;
+        memset(&drop_ev, 0, sizeof(drop_ev));
+        drop_ev.type  = EV_DND_DROP;
+        drop_ev.wndid = target->id;
+        drop_ev.pos.x = x;
+        drop_ev.pos.y = y;
+        drop_ev.data  = (VW)&tx;
+        target->event_handler(target, &drop_ev);
+    } else if (target && prev_target == target->id) {
+        wnd_send_dnd_leave(prev_target);
+    }
+
+    return TRUE;
+}
+
+BOOL wnd_dnd_handle_cancel(void) {
+    if (!btron_dnd_get_state || !btron_dnd_cancel || !btron_dnd_get) return FALSE;
+    if (btron_dnd_get_state() == DND_STATE_IDLE) return FALSE;
+    ID prev_target = btron_dnd_get()->target_wndid;
+    btron_dnd_cancel();
+    if (prev_target != 0) {
+        wnd_send_dnd_leave(prev_target);
+    }
+    return TRUE;
+}
+
 BOOL wnd_mgr_handle_event(const EVT *ev) {
     if (!ev) return FALSE;
 
@@ -1426,6 +1567,9 @@ BOOL wnd_mgr_handle_event(const EVT *ev) {
     }
 
     if (ev->type == EV_MOUSE_MOVE) {
+        if (wnd_dnd_handle_move(ev->pos.x, ev->pos.y)) {
+            return TRUE;
+        }
         if (s_wnd_sliding_tab && s_wnd_slide_target) {
             H new_off = s_wnd_slide_orig_off + (ev->pos.x - s_wnd_slide_start_x);
             wset_tab_offset(s_wnd_slide_target, new_off);
@@ -1470,6 +1614,9 @@ BOOL wnd_mgr_handle_event(const EVT *ev) {
         s_wnd_resize_target = NULL;
 
         if (was_interacting) return TRUE;
+        if (wnd_dnd_handle_release(ev->pos.x, ev->pos.y)) {
+            return TRUE;
+        }
         WND *top = get_top_wnd();
         if (top && top->focused && top->event_handler) {
             top->event_handler(top, ev);
@@ -1478,6 +1625,11 @@ BOOL wnd_mgr_handle_event(const EVT *ev) {
     }
 
     if (ev->type == EV_KEY_DOWN || ev->type == EV_KEY_UP) {
+        if (ev->type == EV_KEY_DOWN && ev->key == BTRON_KEY_ESCAPE) {
+            if (wnd_dnd_handle_cancel()) {
+                return TRUE;
+            }
+        }
         WND *target = NULL;
         /* Route wheel-generated arrow keys ONLY to window under mouse cursor */
         if (ev->data == (VW)(uintptr_t)EV_KEY_FROM_WHEEL && (ev->pos.x > 0 || ev->pos.y > 0)) {

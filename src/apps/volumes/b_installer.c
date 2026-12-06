@@ -19,6 +19,7 @@
 
 #include "b_installer.h"
 #include "b_drivesetup.h"
+#include <btron/file_copy.h>
 #include <btron/core.h>
 #include <drivers/virtio/virtio_blk.h>
 #include <btron/troncode.h>
@@ -890,9 +891,7 @@ bool b_installer_step_copy(InstallerState *st) {
 
                 uint32_t fsize = ((uint32_t)hdr_sec[28] << 24) | ((uint32_t)hdr_sec[29] << 16) |
                                  ((uint32_t)hdr_sec[30] <<  8) | ((uint32_t)hdr_sec[31]);
-                uint32_t blks  = (fsize + 1023U) / 1024U;
-                /* Real-time linear cost weight: 4 ms metadata/VOBJ overhead + 0.5 ms per 1 KiB block */
-                uint32_t weight = 4000U + blks * 500U;
+                uint32_t weight = btron_copy_calc_work_weight(fsize);
                 InstallerCopyItem *it = &st->copy_plan.items[st->copy_plan.count++];
                 it->src_fid     = (FID)fid;
                 it->size_bytes  = fsize;

@@ -2986,8 +2986,6 @@ void tad_browser_resolve_path(const char *current_path, const char *target, char
     while (strncmp(rel_target, "./", 2) == 0)  rel_target += 2;
 
     const char *prefixes[] = {
-        "btron_store/extracted/",
-        "btron_store/",
         "tad_bin/",
         "tad_bin/b-book/",
         "tad_bin/b-media/",
@@ -3006,6 +3004,8 @@ void tad_browser_resolve_path(const char *current_path, const char *target, char
         "tad_bin/b-system/verification/",
         "tad_bin/b-system/verification/theorems/",
         "tad_bin/osal/",
+        "btron_store/extracted/",
+        "btron_store/",
         NULL
     };
     for (int p = 0; prefixes[p] != NULL; p++) {

@@ -1459,13 +1459,19 @@ static void test_chokanji_binary_standard_tad(void) {
     const char *p5 = "btron_store/extracted/0005_バナー印刷／1版.tad";
     FILE *f5 = fopen(p5, "rb");
     if (f5) {
+        unsigned char hdr5[2] = { 0, 0 };
+        size_t nr = fread(hdr5, 1, 2, f5);
         fclose(f5);
         tad_browser_init(&tb);
         ER er = tad_browser_load_file(&tb, p5);
         TEST_ASSERT(er == E_OK, "Opened 0005_バナー印刷／1版.tad");
         TEST_ASSERT(tb.is_figure_tad == TRUE, "0005 detected as Figure TAD");
-        TEST_ASSERT(tb.vobj_link_fid_count == 1 && tb.vobj_link_fids[0] == 6,
-                    "0005 captured LINKREC target FID 6 (0006_SCRIPT.tad)");
+        if (nr == 2 && !(hdr5[0] == 0xE0 && hdr5[1] == 0xFF)) {
+            TEST_ASSERT(tb.vobj_link_fid_count == 1 && tb.vobj_link_fids[0] == 6,
+                        "0005 captured LINKREC target FID 6 (0006_SCRIPT.tad)");
+        } else {
+            TEST_SKIP("0005 BPK LINKREC FID 6", "raw stripped TAD without BPK prefix");
+        }
     } else {
         TEST_SKIP("0005 Figure+VOBJ TAD", "asset not present");
     }

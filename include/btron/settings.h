@@ -70,6 +70,10 @@ typedef enum {
 BTRON_ICON_SIZE appearance_get_icon_size(void);
 void appearance_set_icon_size(BTRON_ICON_SIZE size);
 
+/* Global Security / Integrity Preference: Verify copied files via MD5 */
+BOOL settings_get_verify_copy_md5(void);
+void settings_set_verify_copy_md5(BOOL enable);
+
 #ifdef __cplusplus
 }
 #endif

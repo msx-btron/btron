@@ -24,7 +24,10 @@ typedef enum {
     EV_WND_MOVE,
     EV_WND_FOCUS,
     EV_MENU_SELECT,
-    EV_TIMER
+    EV_TIMER,
+    EV_DND_OVER,
+    EV_DND_LEAVE,
+    EV_DND_DROP
 } EV_TYPE;
 
 typedef struct {

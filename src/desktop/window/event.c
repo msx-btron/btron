@@ -201,6 +201,7 @@ ER get_evt(EVT *p_evt, W timeout_ms) {
                 ev.type = EV_BUT_DOWN;
                 ev.pos.x = sdlev.button.x;
                 ev.pos.y = sdlev.button.y;
+                ev.key = (UW)SDL_GetModState();
                 ev.button = sdlev.button.button;
                 ev.data = (VW)(uintptr_t)sdlev.button.timestamp;
                 if (ev.data == 0) ev.data = (VW)(uintptr_t)SDL_GetTicks();
@@ -210,6 +211,7 @@ ER get_evt(EVT *p_evt, W timeout_ms) {
                 ev.type = EV_BUT_UP;
                 ev.pos.x = sdlev.button.x;
                 ev.pos.y = sdlev.button.y;
+                ev.key = (UW)SDL_GetModState();
                 ev.button = sdlev.button.button;
                 ev.data = (VW)(uintptr_t)sdlev.button.timestamp;
                 if (ev.data == 0) ev.data = (VW)(uintptr_t)SDL_GetTicks();

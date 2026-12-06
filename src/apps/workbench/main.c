@@ -191,12 +191,8 @@ static int posix_comp_drain(void *x) {
             s_slide_wnd = NULL;
             s_resizing = FALSE;
             s_resize_wnd = NULL;
-            if (btron_dnd_is_active()) {
-                WND *target = find_wnd_at(ev.pos.x, ev.pos.y);
-                if (target && target->event_handler) {
-                    target->event_handler(target, &ev);
-                }
-                btron_dnd_end();
+            if (wnd_dnd_handle_release(ev.pos.x, ev.pos.y)) {
+                /* Handled by canonical B-System DnD protocol */
             } else {
                 WND *top = get_top_wnd();
                 if (top && top->focused && top->event_handler) {
@@ -206,12 +202,8 @@ static int posix_comp_drain(void *x) {
         } else if (ev.type == EV_MOUSE_MOVE) {
             global_menu_handle_mouse_move(ev.pos.x, ev.pos.y);
             tracker_handle_mouse_move(ev.pos.x, ev.pos.y);
-            if (btron_dnd_is_active()) {
-                btron_dnd_update(ev.pos.x, ev.pos.y);
-                WND *target = find_wnd_at(ev.pos.x, ev.pos.y);
-                if (target && target->event_handler) {
-                    target->event_handler(target, &ev);
-                }
+            if (wnd_dnd_handle_move(ev.pos.x, ev.pos.y)) {
+                /* Handled by canonical B-System DnD protocol */
             } else if (s_sliding_tab && s_slide_wnd) {
                 H new_off = s_slide_orig_off + (ev.pos.x - s_slide_start_x);
                 wset_tab_offset(s_slide_wnd, new_off);
@@ -228,7 +220,9 @@ static int posix_comp_drain(void *x) {
                 }
             }
         } else if (ev.type == EV_KEY_DOWN || ev.type == EV_KEY_UP) {
-            if (ev.type == EV_KEY_DOWN && global_menu_handle_key(ev.key, ev.data)) {
+            if (ev.type == EV_KEY_DOWN && ev.key == BTRON_KEY_ESCAPE && wnd_dnd_handle_cancel()) {
+                /* Cancelled active DnD session cleanly */
+            } else if (ev.type == EV_KEY_DOWN && global_menu_handle_key(ev.key, ev.data)) {
                 /* Handled by Global System Menu */
             } else if (ev.type == EV_KEY_DOWN && tracker_handle_key(ev.key)) {
                 /* Handled by Tracker Start menu navigation */
@@ -341,9 +335,11 @@ static compositor_t s_posix_comp;
 static int s_posix_comp_ready;
 
 extern void b_installer_ui_tick(void) __attribute__((weak, weak_import));
+extern void btron_file_copy_ui_tick(void) __attribute__((weak, weak_import));
 
 void btron_desktop_step(void) {
     if (b_installer_ui_tick) b_installer_ui_tick();
+    if (btron_file_copy_ui_tick) btron_file_copy_ui_tick();
     if (!s_desktop_screen_dev) {
         s_desktop_screen_dev = wnd_mgr_get_screen();
         if (!s_desktop_screen_dev) return;

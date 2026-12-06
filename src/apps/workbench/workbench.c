@@ -5,7 +5,13 @@
 
 #include <btron/workbench.h>
 #include <btron/wnd.h>
+#include <btron/dnd.h>
 #include <btron/dp.h>
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((weak)) BOOL btron_dnd_is_active(void) { return FALSE; }
+__attribute__((weak)) void btron_dnd_render_ghost(GDEV *dev) { (void)dev; }
+#endif
 #include <btron/global_menu.h>
 #include <btron/tracker.h>
 #include <btron/desktop.h>
@@ -104,6 +110,11 @@ void workbench_render(GDEV *screen, H w, H h) {
         tracker_render_menu(screen);
     }
     workbench_cover_overlays();
+
+    /* Render Direct-Manipulation Drag-and-Drop Ghost Badge above windows/menus */
+    if (btron_dnd_is_active && btron_dnd_render_ghost && btron_dnd_is_active()) {
+        btron_dnd_render_ghost(screen);
+    }
 
     /* Overlay mouse cursor on top of active menus if enabled for backbuffer */
     if (g_cursor_in_backbuffer) {

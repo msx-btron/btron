@@ -73,17 +73,52 @@ end
 
 (* ── 3. Direct Manipulation DND Protocol State Machine ───────────── *)
 
+type dnd_op =
+  | OpNone
+  | OpCopy
+  | OpMove
+  | OpLink
+  | OpEmbed
+
 type dnd_state =
   | Idle
+  | Captured of robj * (int * int)          (* robj, anchor (x, y) *)
   | Dragging of robj * (int * int)
-  | Hovering of robj * int * (int * int) (* robj, target_frame_id, (x, y) *)
+  | Hovering of robj * int * (int * int)    (* robj, target_frame_id, (x, y) *)
+
+type dnd_release_outcome =
+  | RelNone
+  | RelClick of robj
+  | RelDropCanvas of robj * (int * int)
+  | RelDropTarget of robj * int * (int * int)
+
+let dnd_threshold_sq = 25 (* 5px drag initiation threshold *)
+
+let dnd_dist_sq (x1, y1) (x2, y2) =
+  let dx = x1 - x2 and dy = y1 - y2 in
+  (dx * dx) + (dy * dy)
+
+let dnd_capture (r : robj) (anchor : int * int) : dnd_state =
+  Captured (r, anchor)
+
+let dnd_drag (st : dnd_state) (pos : int * int) : dnd_state =
+  match st with
+  | Captured (r, _) -> Dragging (r, pos)
+  | other -> other
 
 let dnd_begin (r : robj) (pos : int * int) : dnd_state =
-  Dragging (r, pos)
+  dnd_drag (dnd_capture r pos) pos
 
 let dnd_move (st : dnd_state) (pos : int * int) (target_fid_opt : int option) : dnd_state =
   match st with
   | Idle -> Idle
+  | Captured (r, anchor) ->
+      if dnd_dist_sq pos anchor >= dnd_threshold_sq then
+        (match target_fid_opt with
+         | Some fid -> Hovering (r, fid, pos)
+         | None -> Dragging (r, pos))
+      else
+        Captured (r, anchor)
   | Dragging (r, _) | Hovering (r, _, _) ->
       (match target_fid_opt with
        | Some fid -> Hovering (r, fid, pos)
@@ -92,9 +127,19 @@ let dnd_move (st : dnd_state) (pos : int * int) (target_fid_opt : int option) : 
 let dnd_cancel (_st : dnd_state) : dnd_state =
   Idle
 
+let dnd_release (st : dnd_state) : dnd_release_outcome * dnd_state =
+  match st with
+  | Idle -> (RelNone, Idle)
+  | Captured (r, _) -> (RelClick r, Idle)
+  | Dragging (r, pos) -> (RelDropCanvas (r, pos), Idle)
+  | Hovering (r, fid, pos) -> (RelDropTarget (r, fid, pos), Idle)
+
+let dnd_negotiate_dir (src_dir : string) (dst_dir : string) (requested : dnd_op) : dnd_op =
+  if src_dir = dst_dir then OpNone else requested
+
 let dnd_drop (st : dnd_state) (doc : clarity_doc) : clarity_doc * dnd_state =
   match st with
-  | Idle -> (doc, Idle)
+  | Idle | Captured _ -> (doc, Idle)
   | Dragging (r, (x, y)) ->
       (* Dropped onto empty canvas -> auto-create frame *)
       let new_fid = List.length doc.frames + 1 in
@@ -282,6 +327,38 @@ let run_suite () =
   assert_prop "Restored Frame 2 VB1 Target" ((List.nth rf2.vobjs 0).target_robj = 101);
   assert_prop "Restored Frame 2 VB2 Target" ((List.nth rf2.vobjs 1).target_robj = 102);
 
-  printf "PASS: OCaml oracle (hypermedia_dnd_model.ml) - Invariants 1..6 passed.\n"
+  (* 7. Test Capture -> Release before threshold is a Click No-Op *)
+  let cap1 = dnd_capture r_spec (100, 100) in
+  assert_prop "cap1 is Captured" (match cap1 with Captured (r, _) -> r.id = 101 | _ -> false);
+  let cap2 = dnd_move cap1 (102, 102) (Some 2) in
+  assert_prop "Sub-threshold move stays Captured" (match cap2 with Captured _ -> true | _ -> false);
+  let (rel_click, st_after_click) = dnd_release cap2 in
+  assert_prop "Release from Captured yields RelClick and Idle"
+    (st_after_click = Idle && match rel_click with RelClick r -> r.id = 101 | _ -> false);
+  let (doc_unchanged, st_after_cap_drop) = dnd_drop cap2 doc3 in
+  assert_prop "Drop from Captured leaves document unchanged"
+    (st_after_cap_drop = Idle && doc_unchanged = doc3);
+
+  (* 8. Test Capture -> Threshold Promotion -> Hover -> Release Async Handoff *)
+  let cap3 = dnd_capture r_img (10, 10) in
+  let promoted = dnd_move cap3 (20, 20) (Some 1) in
+  assert_prop "Move past threshold promotes Captured to Hovering"
+    (match promoted with Hovering (r, 1, _) -> r.id = 103 | _ -> false);
+  let (rel_tx, st_after_tx) = dnd_release promoted in
+  assert_prop "Release emits async target transfer and returns Idle"
+    (st_after_tx = Idle && match rel_tx with RelDropTarget (r, 1, _) -> r.id = 103 | _ -> false);
+
+  (* 9. Test Self-Drop Rejection for Cabinet Directory Targets *)
+  assert_prop "Same-directory drop is rejected"
+    (dnd_negotiate_dir "/SYS/docs" "/SYS/docs" OpCopy = OpNone);
+  assert_prop "Cross-directory drop preserves requested Copy/Move op"
+    (dnd_negotiate_dir "/SYS/docs" "/ANDERS/docs" OpCopy = OpCopy &&
+     dnd_negotiate_dir "/SYS/docs" "/ANDERS/docs" OpMove = OpMove);
+
+  (* 10. Test Cancel from any state returns Idle *)
+  assert_prop "Cancel from Captured returns Idle" (dnd_cancel cap3 = Idle);
+  assert_prop "Cancel from Hovering returns Idle" (dnd_cancel promoted = Idle);
+
+  printf "PASS: OCaml oracle (hypermedia_dnd_model.ml) - Invariants 1..10 passed.\n"
 
 let () = run_suite ()

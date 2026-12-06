@@ -572,10 +572,24 @@ Section HypermediaModel.
 
   (* ── 8. The DND state machine ───────────────────────────────────── *)
 
+  Inductive dnd_op :=
+    | OpNone
+    | OpCopy
+    | OpMove
+    | OpLink
+    | OpEmbed.
+
   Inductive dnd_state :=
     | DND_Idle
+    | DND_Captured (r : robj) (anchor : point)
     | DND_Dragging (r : robj) (pt : point)
     | DND_Hovering (r : robj) (target_fid : robj_id) (pt : point).
+
+  Inductive dnd_release_outcome :=
+    | RelNone
+    | RelClick (r : robj)
+    | RelDropCanvas (r : robj) (pt : point)
+    | RelDropTarget (r : robj) (target_fid : robj_id) (pt : point).
 
   Definition frame_ids (doc : clarity_doc) : list robj_id :=
     map f_id (d_frames doc).
@@ -593,6 +607,7 @@ Section HypermediaModel.
   Definition dnd_body (st : dnd_state) : option robj :=
     match st with
     | DND_Idle => None
+    | DND_Captured r _ => Some r
     | DND_Dragging r _ => Some r
     | DND_Hovering r _ _ => Some r
     end.
@@ -601,11 +616,29 @@ Section HypermediaModel.
   Definition dnd_inv (doc : clarity_doc) (st : dnd_state) : Prop :=
     match st with
     | DND_Idle => True
+    | DND_Captured _ _ => True
     | DND_Dragging _ _ => True
     | DND_Hovering _ fid _ => In fid (frame_ids doc)
     end.
 
-  Definition dnd_begin (r : robj) (pt : point) : dnd_state := DND_Dragging r pt.
+  Definition dnd_threshold_sq : nat := 25.
+
+  Definition dnd_dist_sq (a b : point) : nat :=
+    let dx := (fst a - fst b) + (fst b - fst a) in
+    let dy := (snd a - snd b) + (snd b - snd a) in
+    dx * dx + dy * dy.
+
+  Definition dnd_capture (r : robj) (anchor : point) : dnd_state :=
+    DND_Captured r anchor.
+
+  Definition dnd_drag (st : dnd_state) (pt : point) : dnd_state :=
+    match st with
+    | DND_Captured r _ => DND_Dragging r pt
+    | other => other
+    end.
+
+  Definition dnd_begin (r : robj) (pt : point) : dnd_state :=
+    dnd_drag (dnd_capture r pt) pt.
 
   Definition dnd_cancel (_st : dnd_state) : dnd_state := DND_Idle.
 
@@ -613,6 +646,14 @@ Section HypermediaModel.
   Definition dnd_move (st : dnd_state) (pt : point) (hit : option robj_id) : dnd_state :=
     match st with
     | DND_Idle => DND_Idle
+    | DND_Captured r anchor =>
+        if Nat.leb dnd_threshold_sq (dnd_dist_sq pt anchor) then
+          match hit with
+          | None => DND_Dragging r pt
+          | Some fid => DND_Hovering r fid pt
+          end
+        else
+          DND_Captured r anchor
     | DND_Dragging r _ =>
         match hit with
         | None => DND_Dragging r pt
@@ -625,17 +666,41 @@ Section HypermediaModel.
         end
     end.
 
+  Definition dnd_release (st : dnd_state) : dnd_release_outcome * dnd_state :=
+    match st with
+    | DND_Idle => (RelNone, DND_Idle)
+    | DND_Captured r _ => (RelClick r, DND_Idle)
+    | DND_Dragging r pt => (RelDropCanvas r pt, DND_Idle)
+    | DND_Hovering r fid pt => (RelDropTarget r fid pt, DND_Idle)
+    end.
+
   Definition dnd_drop (st : dnd_state) (doc : clarity_doc) : clarity_doc * dnd_state :=
     match st with
     | DND_Idle => (doc, DND_Idle)
+    | DND_Captured _ _ => (doc, DND_Idle)
     | DND_Dragging r pt => (canvas_drop r pt doc, DND_Idle)
     | DND_Hovering r fid _ => (drop_into doc fid r, DND_Idle)
     end.
 
+  Definition dnd_negotiate_dir (src_dir dst_dir : string) (requested : dnd_op) : dnd_op :=
+    if String.eqb src_dir dst_dir then OpNone else requested.
+
+  Theorem dnd_capture_preserves_inv :
+    forall doc r anchor, dnd_inv doc (dnd_capture r anchor).
+  Proof.
+    intros doc r anchor. unfold dnd_capture, dnd_inv. exact I.
+  Qed.
+
+  Theorem dnd_drag_preserves_inv :
+    forall doc st pt, dnd_inv doc st -> dnd_inv doc (dnd_drag st pt).
+  Proof.
+    intros doc st pt Hinv. destruct st as [|r anchor|r p|r fid p]; cbn in *; exact Hinv.
+  Qed.
+
   Theorem dnd_begin_preserves_inv :
     forall doc r pt, dnd_inv doc (dnd_begin r pt).
   Proof.
-    intros doc r pt. unfold dnd_begin, dnd_inv. exact I.
+    intros doc r pt. unfold dnd_begin, dnd_drag, dnd_capture, dnd_inv. exact I.
   Qed.
 
   Lemma hit_test_sound :
@@ -657,8 +722,10 @@ Section HypermediaModel.
   Proof.
     intros doc st pt hit Hinv Ht.
     unfold dnd_move, dnd_inv in *.
-    destruct st as [|[r pt0]|[s fid pt0]].
+    destruct st as [|r anchor|r pt0|s fid pt0].
     - exact I.
+    - destruct (Nat.leb dnd_threshold_sq (dnd_dist_sq pt anchor)); [| exact I].
+      destruct hit as [g|]; [ apply Ht; reflexivity | exact I].
     - destruct hit as [g|]; [ apply Ht; reflexivity | exact I].
     - destruct hit as [g|]; [ apply Ht; reflexivity | exact I].
   Qed.
@@ -679,10 +746,16 @@ Section HypermediaModel.
     intros st. unfold dnd_cancel. reflexivity.
   Qed.
 
+  Theorem dnd_release_returns_idle :
+    forall st, snd (dnd_release st) = DND_Idle.
+  Proof.
+    intros st. destruct st as [|r anchor|r pt|r fid pt]; reflexivity.
+  Qed.
+
   Theorem dnd_drop_returns_idle :
     forall st doc, snd (dnd_drop st doc) = DND_Idle.
   Proof.
-    intros st doc. destruct st as [|r pt|r fid pt]; reflexivity.
+    intros st doc. destruct st as [|r anchor|r pt|r fid pt]; reflexivity.
   Qed.
 
   Theorem dnd_idle_drop_is_identity :
@@ -691,14 +764,36 @@ Section HypermediaModel.
     intros doc. reflexivity.
   Qed.
 
-  (* So no session can strand a hover: the state after a drop is Idle for
-   * every input state, hence never a hover on a possibly stale Frame id. *)
+  (* Releasing while still in Captured (before drag threshold) is a click no-op. *)
+  Theorem dnd_captured_drop_is_identity :
+    forall r anchor doc, fst (dnd_drop (DND_Captured r anchor) doc) = doc.
+  Proof.
+    intros r anchor doc. reflexivity.
+  Qed.
+
+  (* So no session can strand a hover or capture: the state after release/drop
+   * is Idle for every input state. *)
   Theorem dnd_no_stranded_hover :
     forall st doc r fid pt,
       snd (dnd_drop st doc) <> DND_Hovering r fid pt.
   Proof.
     intros st doc r fid pt H.
     rewrite dnd_drop_returns_idle in H. discriminate H.
+  Qed.
+
+  Theorem dnd_no_stranded_capture_on_release :
+    forall st r anchor,
+      snd (dnd_release st) <> DND_Captured r anchor.
+  Proof.
+    intros st r anchor H.
+    rewrite dnd_release_returns_idle in H. discriminate H.
+  Qed.
+
+  Theorem dnd_self_drop_rejected :
+    forall dir op, dnd_negotiate_dir dir dir op = OpNone.
+  Proof.
+    intros dir op. unfold dnd_negotiate_dir.
+    rewrite String.eqb_refl. reflexivity.
   Qed.
 
   Theorem dnd_drop_preserves_integrity :
@@ -709,7 +804,8 @@ Section HypermediaModel.
   Proof.
     intros s st doc Hbody Hint.
     unfold dnd_drop.
-    destruct st as [|[r pt]|[r fid pt]].
+    destruct st as [|r anchor|r pt|r fid pt].
+    - exact Hint.
     - exact Hint.
     - apply dnd_canvas_drop_preserves_integrity.
       + apply Hbody. reflexivity.
@@ -728,7 +824,8 @@ Section HypermediaModel.
   Proof.
     intros s st doc Hbody Hwf Hok.
     unfold dnd_drop.
-    destruct st as [|[r pt]|[r fid pt]].
+    destruct st as [|r anchor|r pt|r fid pt].
+    - exact Hok.
     - exact Hok.
     - apply dnd_canvas_drop_preserves_img_bindings.
       + apply Hbody. reflexivity.
@@ -1025,7 +1122,11 @@ Section HypermediaModel.
 
   Print Assumptions dnd_drop_into_preserves_integrity.
   Print Assumptions dnd_drop_returns_idle.
+  Print Assumptions dnd_release_returns_idle.
+  Print Assumptions dnd_captured_drop_is_identity.
   Print Assumptions dnd_no_stranded_hover.
+  Print Assumptions dnd_no_stranded_capture_on_release.
+  Print Assumptions dnd_self_drop_rejected.
   Print Assumptions drop_onto_never_rebinds_to_a_non_draw_body.
   Print Assumptions tad_roundtrip_isomorphic.
   Print Assumptions tad_encoding_is_injective.

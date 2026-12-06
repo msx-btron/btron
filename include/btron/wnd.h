@@ -155,6 +155,11 @@ BOOL wnd_mgr_is_interacting(void);
 WND* wnd_mgr_get_drag_target(void);
 BOOL wnd_mgr_flush_resize(void);
 
+/* Canonical Async Drag-and-Drop Window Manager Dispatchers */
+BOOL wnd_dnd_handle_move(H x, H y);
+BOOL wnd_dnd_handle_release(H x, H y);
+BOOL wnd_dnd_handle_cancel(void);
+
 enum {
     WND_INTERACT_NONE = 0,
     WND_INTERACT_DRAG,
