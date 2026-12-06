@@ -1146,8 +1146,8 @@ static void paint_about_dialog(WND *wnd, GDEV *dev) {
 static void handle_about_dialog_event(WND *wnd, const EVT *evt) {
     if (!wnd || !evt) return;
 
-    H rel_x = evt->pos.x - (wnd->bounds.left + 4);
-    H rel_y = evt->pos.y - (wnd->bounds.top + 26);
+    H rel_x = evt->pos.x - wnd->client.left;
+    H rel_y = evt->pos.y - wnd->client.top;
     H btn_w = 80, btn_h = 24;
     H dev_w = wnd->dev ? wnd->dev->width  : (wnd->bounds.right - wnd->bounds.left - 8);
     H dev_h = wnd->dev ? wnd->dev->height : (wnd->bounds.bottom - wnd->bounds.top - 30);

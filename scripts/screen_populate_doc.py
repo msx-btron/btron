@@ -244,6 +244,28 @@ APPS_MAP = {
             "alt": "ボリューム管理 バージョン情報 (About Volumes / DriveSetup)"
         }
     ],
+    "Installer.html": [
+        {
+            "screen": "../img/screens/Installer_Setup.png",
+            "caption": "実機描画フレームバッファより自動抽出された B-Installer インストール設定画面 (ソース・ターゲット選択)",
+            "alt": "B-Installer Setup View (Source & Destination Selectors)"
+        },
+        {
+            "screen": "../img/screens/Installer_Packages.png",
+            "caption": "実機描画フレームバッファより自動抽出された B-Installer オプションパッケージ選択展開画面",
+            "alt": "B-Installer Optional Packages Expanded"
+        },
+        {
+            "screen": "../img/screens/Installer_Copying.png",
+            "caption": "実機描画フレームバッファより自動抽出された B-Installer 実身複製プログレスバー画面 (65%)",
+            "alt": "B-Installer Active Installation Progress"
+        },
+        {
+            "screen": "../img/screens/Installer_Complete.png",
+            "caption": "実機描画フレームバッファより自動抽出された B-Installer インストール完了・再起動画面",
+            "alt": "B-Installer Installation Complete"
+        }
+    ],
     "Workbench.html": [
         {
             "screen": "../img/screens/Desktop_Full.png",

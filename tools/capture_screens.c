@@ -17,6 +17,7 @@
 #include <btron/types.h>
 #include <btron/dp.h>
 #include <btron/wnd.h>
+#include "b_installer.h"
 #include <btron/event.h>
 #include <btron/itron.h>
 #include <btron/settings.h>
@@ -1021,6 +1022,52 @@ int main(int argc, char **argv) {
         if (w_abt_ds) {
             redraw_all_windows();
             dump_window_rect(dev, w_abt_ds, "/tmp/btron_raw_screens/DriveSetup_About.raw");
+        }
+
+        /* B-Installer Application Views (Setup, Optional Packages, Copying, Complete) */
+        reset_isolation_state(dev);
+        WND *w_inst = open_installer_window();
+        if (w_inst) {
+            InstallerState *ist = b_installer_get_state();
+            if (ist) {
+                ist->mode = INSTALLER_STATE_SETUP;
+                ist->show_optional_packages = false;
+                inval_wnd(w_inst);
+                redraw_all_windows();
+                dump_window_rect(dev, w_inst, "/tmp/btron_raw_screens/Installer_Setup.raw");
+
+                ist->show_optional_packages = true;
+                inval_wnd(w_inst);
+                redraw_all_windows();
+                dump_window_rect(dev, w_inst, "/tmp/btron_raw_screens/Installer_Packages.raw");
+
+                ist->mode = INSTALLER_STATE_COPYING;
+                ist->progress_percent = 65;
+                ist->current_step = 3;
+                snprintf(ist->current_file_path, sizeof(ist->current_file_path), "/SYS/b-system/kernel/btron3.elf");
+                snprintf(ist->status_msg, sizeof(ist->status_msg), "Replicating /SYS -> B-FS V2 target (65%%)...");
+                ist->progress_bar.current = 65;
+                ist->progress_bar.maximum = 100;
+                snprintf(ist->progress_bar.label, sizeof(ist->progress_bar.label), "Copying Real Bodies...");
+                snprintf(ist->progress_bar.trailing_text, sizeof(ist->progress_bar.trailing_text), "65%% (130/200 files)");
+                snprintf(ist->progress_bar.detail_text, sizeof(ist->progress_bar.detail_text), "Copying: /SYS/b-system/kernel/btron3.elf");
+                inval_wnd(w_inst);
+                redraw_all_windows();
+                dump_window_rect(dev, w_inst, "/tmp/btron_raw_screens/Installer_Copying.raw");
+
+                ist->mode = INSTALLER_STATE_COMPLETE;
+                ist->progress_percent = 100;
+                ist->current_step = 4;
+                snprintf(ist->status_msg, sizeof(ist->status_msg), "B-System 3.20 installed successfully.");
+                ist->progress_bar.current = 100;
+                ist->progress_bar.maximum = 100;
+                snprintf(ist->progress_bar.label, sizeof(ist->progress_bar.label), "Installation Complete");
+                snprintf(ist->progress_bar.trailing_text, sizeof(ist->progress_bar.trailing_text), "100%% (200/200 files)");
+                snprintf(ist->progress_bar.detail_text, sizeof(ist->progress_bar.detail_text), "Ready to restart into installed B-System 3.20");
+                inval_wnd(w_inst);
+                redraw_all_windows();
+                dump_window_rect(dev, w_inst, "/tmp/btron_raw_screens/Installer_Complete.raw");
+            }
         }
 
         /* Clarity DTP Application Window with Left TOC Window (Opened Osal Book) */

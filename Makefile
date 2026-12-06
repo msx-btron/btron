@@ -4128,6 +4128,7 @@ CAPTURE_SCREENS_SRCS = tools/capture_screens.c \
                        $(CLU_APPS_SRCS) \
                        src/apps/clu/clu.c \
                        src/apps/volumes/b_drivesetup.c \
+                       src/apps/volumes/b_installer.c \
                        src/apps/clarity/clarity.c \
                        src/apps/clarity/clarity_layout.c \
                        src/apps/clarity/clarity_render.c \
