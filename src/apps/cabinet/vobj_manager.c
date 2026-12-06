@@ -2248,7 +2248,37 @@ static BOOL cab_exec_menu_cmd(CABINET_EXPLORER *cab, WND *wnd, int cmd) {
     return TRUE;
 }
 
+#if BTRON_HOSTED
+#include <pthread.h>
+static pthread_mutex_t s_cab_lock;
+static pthread_once_t  s_cab_lock_once = PTHREAD_ONCE_INIT;
+static void cab_lock_init_cb(void) {
+    pthread_mutexattr_t attr;
+    pthread_mutexattr_init(&attr);
+    pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_init(&s_cab_lock, &attr);
+    pthread_mutexattr_destroy(&attr);
+}
+static inline void cab_lock(void) {
+    pthread_once(&s_cab_lock_once, cab_lock_init_cb);
+    pthread_mutex_lock(&s_cab_lock);
+}
+static inline void cab_unlock(void) {
+    pthread_mutex_unlock(&s_cab_lock);
+}
+#else
+static inline void cab_lock(void) {}
+static inline void cab_unlock(void) {}
+#endif
+
+static void paint_vobj_manager_impl(WND *wnd, GDEV *dev);
 static void paint_vobj_manager(WND *wnd, GDEV *dev) {
+    cab_lock();
+    paint_vobj_manager_impl(wnd, dev);
+    cab_unlock();
+}
+
+static void paint_vobj_manager_impl(WND *wnd, GDEV *dev) {
     if (!wnd || !dev) return;
     CABINET_EXPLORER *cab = cab_from_wnd(wnd);
     if (!cab) return;
@@ -3135,6 +3165,9 @@ BOOL cabinet_handle_click(int mouse_x, int mouse_y, BOOL is_double_click, ID *ou
 
 void cabinet_refresh_dir(const char *dir_path) {
     if (!dir_path) return;
+    WND *to_inval[CAB_MAX_INSTANCES];
+    int n_inval = 0;
+    cab_lock();
     for (int i = 0; i < CAB_MAX_INSTANCES; i++) {
         CABINET_EXPLORER *cab = &s_cab_pool[i];
         if (!cab->in_use) continue;
@@ -3145,8 +3178,12 @@ void cabinet_refresh_dir(const char *dir_path) {
 #else
             cabinet_open_dir(cab, dir_path);
 #endif
-            if (cab->wnd) inval_wnd(cab->wnd);
+            if (cab->wnd && n_inval < CAB_MAX_INSTANCES) to_inval[n_inval++] = cab->wnd;
         }
+    }
+    cab_unlock();
+    for (int i = 0; i < n_inval; i++) {
+        inval_wnd(to_inval[i]);
     }
 }
 
@@ -3238,8 +3275,11 @@ const char* cabinet_wnd_current_dir(const WND *wnd) {
 }
 
 int cabinet_wnd_item_count(const WND *wnd) {
+    cab_lock();
     CABINET_EXPLORER *cab = cab_from_wnd(wnd);
-    return cab ? cab->item_count : 0;
+    int r = cab ? cab->item_count : 0;
+    cab_unlock();
+    return r;
 }
 
 int cabinet_active_instances(void) {
@@ -3266,43 +3306,58 @@ int cabinet_clipboard_count(void) {
 }
 
 int32_t cabinet_wnd_item_size(const WND *wnd, int idx) {
+    cab_lock();
     CABINET_EXPLORER *cab = cab_from_wnd(wnd);
-    if (!cab || idx < 0 || idx >= cab->item_count) return -1;
-    if (cab->items[idx].is_dir || strcmp(cab->items[idx].name, "..") == 0) return -1;
-    return (int32_t)cab->items[idx].size_bytes;
+    int32_t r = -1;
+    if (cab && idx >= 0 && idx < cab->item_count &&
+        !cab->items[idx].is_dir && strcmp(cab->items[idx].name, "..") != 0) {
+        r = (int32_t)cab->items[idx].size_bytes;
+    }
+    cab_unlock();
+    return r;
 }
 
 void cabinet_wnd_sel_clear(WND *wnd) {
+    cab_lock();
     CABINET_EXPLORER *cab = cab_from_wnd(wnd);
-    if (!cab) return;
-    cab_sel_clear(cab);
-    cab->selected_idx = -1;
-    cab->anchor_idx   = -1;
+    if (cab) {
+        cab_sel_clear(cab);
+        cab->selected_idx = -1;
+        cab->anchor_idx   = -1;
+    }
+    cab_unlock();
     if (wnd) inval_wnd(wnd);
 }
 
 void cabinet_wnd_sel_add(WND *wnd, int idx) {
+    cab_lock();
     CABINET_EXPLORER *cab = cab_from_wnd(wnd);
-    if (!cab || idx < 0 || idx >= cab->item_count) return;
-    if (strcmp(cab->items[idx].name, "..") == 0) return;
-    cab_sel_set(cab, idx, TRUE);
-    cab->selected_idx = idx;
-    if (cab->anchor_idx < 0) cab->anchor_idx = idx;
+    if (cab && idx >= 0 && idx < cab->item_count && strcmp(cab->items[idx].name, "..") != 0) {
+        cab_sel_set(cab, idx, TRUE);
+        cab->selected_idx = idx;
+        if (cab->anchor_idx < 0) cab->anchor_idx = idx;
+    }
+    cab_unlock();
     if (wnd) inval_wnd(wnd);
 }
 
 int cabinet_wnd_copy_sel_to(WND *wnd, const char *dst_dir) {
+    if (!dst_dir || !dst_dir[0] || !btron_file_copy_enqueue_batch) return -1;
+    BTRON_COPY_BATCH_SRC batch[BTRON_COPY_MAX_BATCH];
+    int n = 0;
+    cab_lock();
     CABINET_EXPLORER *cab = cab_from_wnd(wnd);
-    if (!cab || !dst_dir || !dst_dir[0] || !btron_file_copy_enqueue_batch) return -1;
-    static BTRON_COPY_BATCH_SRC s_auto_batch[BTRON_COPY_MAX_BATCH];
-    int n = cab_collect_selected_batch(cab, s_auto_batch, BTRON_COPY_MAX_BATCH);
+    if (cab) {
+        n = cab_collect_selected_batch(cab, batch, BTRON_COPY_MAX_BATCH);
+    }
+    cab_unlock();
     if (n <= 0) return -1;
     char lbl[64];
     if (n == 1) {
-        strncpy(lbl, s_auto_batch[0].name, sizeof(lbl) - 1);
+        strncpy(lbl, batch[0].name, sizeof(lbl) - 1);
         lbl[sizeof(lbl) - 1] = '\0';
     } else {
         snprintf(lbl, sizeof(lbl), "%d items", n);
     }
-    return btron_file_copy_enqueue_batch(s_auto_batch, n, dst_dir, lbl, COPY_OP_COPY);
+    return btron_file_copy_enqueue_batch(batch, n, dst_dir, lbl, COPY_OP_COPY);
 }

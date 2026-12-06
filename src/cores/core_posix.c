@@ -271,6 +271,17 @@ void btron_core_hfds_log(void) {
                 blk_destroy(msx_blk);
         }
     }
+    /* ── Attach 64 MiB file-backed VirtIO target disk for POSIX DriveSetup & Installer ── */
+    {
+        extern int virtio_blk_attach_file(int dev_idx, const char *path, uint64_t create_bytes) __attribute__((weak));
+        if (virtio_blk_attach_file) {
+            if (virtio_blk_attach_file(0, "downloads/intel-uefi/target_hdd.img", 0) == 0) {
+                printf("[FS  ] Attached downloads/intel-uefi/target_hdd.img as /dev/virtio0  [OK]\n");
+            } else if (virtio_blk_attach_file(0, "downloads/btron_target_posix.img", 64ULL * 1024 * 1024) == 0) {
+                printf("[FS  ] Attached downloads/btron_target_posix.img (64 MiB) as /dev/virtio0  [OK]\n");
+            }
+        }
+    }
     /* ── Mount /CHOKANJI volume (B-right/V 4.02 disk image) ─────────── */
     if (!g_chokanji_vol) {
         const char *qcow2_paths[] = { "hda.qcow2", "../hda.qcow2", "PMC/chokanji_4_qemu/hda.qcow2", "../PMC/chokanji_4_qemu/hda.qcow2", NULL };

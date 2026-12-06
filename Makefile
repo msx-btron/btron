@@ -898,6 +898,8 @@ btron_disk.img: $(DISK_IMG)
 -include .build/btron_sys.vol.d
 -include .build/btron_anders.vol.d
 -include .build/btron_msx.vol.d
+-include .build/btron_sys_posix.vol.d
+-include .build/btron_anders_posix.vol.d
 
 # ── FS unit tests ──────────────────────────────────────────────────────
 TEST_FS_BIN = ./.build/test_fs

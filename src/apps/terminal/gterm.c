@@ -19,6 +19,28 @@
 #include "../clu/be/native.h"
 
 #if defined(__GNUC__) || defined(__clang__)
+#if BTRON_HOSTED
+#include <pthread.h>
+static pthread_mutex_t s_gterm_lock;
+static pthread_once_t  s_gterm_lock_once = PTHREAD_ONCE_INIT;
+static void gterm_lock_init_cb(void) {
+    pthread_mutexattr_t attr;
+    pthread_mutexattr_init(&attr);
+    pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_init(&s_gterm_lock, &attr);
+    pthread_mutexattr_destroy(&attr);
+}
+static inline void gterm_lock(void) {
+    pthread_once(&s_gterm_lock_once, gterm_lock_init_cb);
+    pthread_mutex_lock(&s_gterm_lock);
+}
+static inline void gterm_unlock(void) {
+    pthread_mutex_unlock(&s_gterm_lock);
+}
+#else
+static inline void gterm_lock(void) {}
+static inline void gterm_unlock(void) {}
+#endif
 __attribute__((weak)) int sc_session_init(const char *start_path, int rows, int cols) { (void)start_path; (void)rows; (void)cols; return -1; }
 __attribute__((weak)) int sc_session_step(int c) { (void)c; return 0; }
 __attribute__((weak)) void sc_session_close(void) {}
@@ -28,6 +50,9 @@ __attribute__((weak)) int tv_session_step(int key) { (void)key; return 0; }
 __attribute__((weak)) void tv_session_close(void) {}
 __attribute__((weak)) int be_native_session_init(BeNativeContext *ctx, const char *args, int rows, int cols) { (void)ctx; (void)args; (void)rows; (void)cols; return -1; }
 __attribute__((weak)) int be_native_session_step(BeNativeContext *ctx, int key) { (void)ctx; (void)key; return 0; }
+__attribute__((weak)) int clu_forth_is_running(void) { return 0; }
+__attribute__((weak)) void clu_forth_feed_key(int key) { (void)key; }
+__attribute__((weak)) int clu_forth_interrupt(void) { return 0; }
 __attribute__((weak)) void be_native_session_close(BeNativeContext *ctx) { (void)ctx; }
 __attribute__((weak)) void be_native_session_resize(BeNativeContext *ctx, int rows, int cols) { (void)ctx; (void)rows; (void)cols; }
 __attribute__((weak)) int term_get_cell(int r, int c, uint32_t *cp, int *style) { (void)r; (void)c; (void)cp; (void)style; return 0; }
@@ -291,7 +316,7 @@ static void gterm_init_banner(GTermState *st) {
     gterm_append_line(st, "Type 'help' or '?' for available system commands.", COLOR_GREEN);
 }
 
-void gterm_append_line(GTermState *st, const char *text, COLOR col) {
+static void gterm_append_line_impl(GTermState *st, const char *text, COLOR col) {
     if (!st || !text) return;
 
     /* Handle multi-line strings by splitting on '\n' */
@@ -1239,6 +1264,20 @@ WND* open_gterm_about_window(void) {
         300, 200);
 }
 
+static void paint_gterm_impl(WND *wnd, GDEV *dev);
+
+void gterm_append_line(GTermState *st, const char *text, COLOR col) {
+    gterm_lock();
+    gterm_append_line_impl(st, text, col);
+    gterm_unlock();
+}
+
+static void paint_gterm(WND *wnd, GDEV *dev) {
+    gterm_lock();
+    paint_gterm_impl(wnd, dev);
+    gterm_unlock();
+}
+
 static void handle_gterm_event(WND *wnd, const EVT *evt) {
     if (!wnd || !evt) return;
     GTermState *st = (GTermState*)(uintptr_t)wnd->user_data;
@@ -1479,8 +1518,40 @@ static void handle_gterm_event(WND *wnd, const EVT *evt) {
 
     if (evt->type == EV_KEY_DOWN) {
         UW key_code = evt->key;
-
         uint16_t mod = (uint16_t)(uintptr_t)evt->data;
+        BOOL ctrl = (mod & BTRON_KMOD_CTRL) != 0;
+
+        /* Terminal SIGINT (Ctrl+C) ALWAYS takes priority over Edit->Copy menu shortcut */
+        if ((ctrl && (key_code == 'c' || key_code == 'C')) || key_code == 0x03) {
+            if (clu_forth_is_running()) {
+                (void)clu_forth_interrupt();
+                inval_wnd(wnd);
+                return;
+            }
+            char cancel_msg[280];
+            snprintf(cancel_msg, sizeof(cancel_msg), "%s%s^C", st->prompt, st->input_buf);
+            gterm_append_line(st, cancel_msg, COLOR_RED);
+            st->input_buf[0] = '\0';
+            st->input_len = 0;
+            tip_cancel();
+            inval_wnd(wnd);
+            return;
+        }
+
+        /* When a foreground Forth script is running, capture terminal keys for KEY?/KEY */
+        if (clu_forth_is_running()) {
+            int fk = 0;
+            if (key_code == BTRON_KEY_ESCAPE || key_code == 27) fk = 27;
+            else if (key_code == BTRON_KEY_LEFT)  fk = 28;
+            else if (key_code == BTRON_KEY_RIGHT) fk = 29;
+            else if (key_code == BTRON_KEY_UP)    fk = 30;
+            else if (key_code == BTRON_KEY_DOWN)  fk = 31;
+            else if (key_code == BTRON_KEY_RETURN || key_code == '\r' || key_code == '\n') fk = 13;
+            else if (key_code >= 32 && key_code < 127) fk = (int)key_code;
+            if (fk != 0) clu_forth_feed_key(fk);
+            inval_wnd(wnd);
+            return;
+        }
 
         /* Forward to in-window menu bar shortcuts & keyboard navigation */
         int menu_cmd = 0;
@@ -1492,25 +1563,18 @@ static void handle_gterm_event(WND *wnd, const EVT *evt) {
         }
 
         char commit_buf[128] = "";
-        BOOL ctrl = (mod & BTRON_KMOD_CTRL) != 0;
 
-        /* Control key combinations */
+        /* Other control key combinations */
         if (ctrl) {
-            if (key_code == 'c' || key_code == 'C') {
-                char cancel_msg[280];
-                snprintf(cancel_msg, sizeof(cancel_msg), "%s%s^C", st->prompt, st->input_buf);
-                gterm_append_line(st, cancel_msg, COLOR_RED);
-                st->input_buf[0] = '\0';
-                st->input_len = 0;
-                tip_cancel();
-                return;
-            } else if (key_code == 'l' || key_code == 'L') {
+            if (key_code == 'l' || key_code == 'L') {
                 st->total_lines = 0;
+                inval_wnd(wnd);
                 return;
             } else if (key_code == 'u' || key_code == 'U') {
                 st->input_buf[0] = '\0';
                 st->input_len = 0;
                 tip_cancel();
+                inval_wnd(wnd);
                 return;
             }
         }
@@ -1655,7 +1719,7 @@ static void handle_gterm_event(WND *wnd, const EVT *evt) {
     }
 }
 
-static void paint_gterm(WND *wnd, GDEV *dev) {
+static void paint_gterm_impl(WND *wnd, GDEV *dev) {
     if (!wnd || !dev) return;
     GTermState *st = (GTermState*)(uintptr_t)wnd->user_data;
     if (!st) return;
@@ -1850,8 +1914,13 @@ static void paint_gterm(WND *wnd, GDEV *dev) {
     /* ── 4. Prompt line with TIP inline preview and cursor ─────────────── */
     int prompt_y = canvas_top + 2 + max_disp_rows * row_h;
     char prompt_line[300];
-    snprintf(prompt_line, sizeof(prompt_line), "%s%s", st->prompt, st->input_buf);
-    drw_tc_string(dev, 8, prompt_y, prompt_line, eff_fg, eff_bg);
+    if (clu_forth_is_running()) {
+        snprintf(prompt_line, sizeof(prompt_line), "[Forth running — press Ctrl+C to stop]");
+        drw_tc_string(dev, 8, prompt_y, prompt_line, COLOR_YELLOW, eff_bg);
+    } else {
+        snprintf(prompt_line, sizeof(prompt_line), "%s%s", st->prompt, st->input_buf);
+        drw_tc_string(dev, 8, prompt_y, prompt_line, eff_fg, eff_bg);
+    }
 
     /* Scrolled indicator badge */
     if (st->scroll_offset > 0) {

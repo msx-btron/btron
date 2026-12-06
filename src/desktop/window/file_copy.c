@@ -53,6 +53,13 @@ __attribute__((weak)) FID fs_resolve_dir_fid_vol(Volume *v, const char *path) {
 __attribute__((weak)) ER fs_create_dir_vol(Volume *dst_vol, FID parent_fid, const char *dir_name, FID *out_dir_fid) {
     (void)dst_vol; (void)parent_fid; (void)dir_name; if (out_dir_fid) *out_dir_fid = FID_INVALID; return E_NOSPT;
 }
+__attribute__((weak)) ER fs_read_body_range_vol(Volume *v, FID fid, UW offset, void *buf, UW len,
+                                                UW *out_read, UW *out_total) {
+    (void)v; (void)fid; (void)offset; (void)buf; (void)len;
+    if (out_read) *out_read = 0;
+    if (out_total) *out_total = 0;
+    return E_NOSPT;
+}
 __attribute__((weak)) int vfs_list_dir(const char *path, VfsEntry *entries, int max_entries) {
     (void)path; (void)entries; (void)max_entries; return 0;
 }
@@ -209,6 +216,41 @@ static void fc_md5_final(fc_md5_ctx *ctx, uint8_t digest[16]) {
         digest[i * 4 + 2] = (uint8_t)((ctx->state[i] >> 16) & 0xFFu);
         digest[i * 4 + 3] = (uint8_t)((ctx->state[i] >> 24) & 0xFFu);
     }
+}
+
+static BOOL fc_md5_volume_fid(Volume *v, FID fid, uint8_t out_digest[16], char out_hex[33]) {
+    if (!v || fid == FID_INVALID || !fs_read_body_range_vol) return FALSE;
+    fc_md5_ctx ctx;
+    fc_md5_init(&ctx);
+    static uint8_t s_md5_buf[4096];
+    UW offset = 0;
+    UW total = 0;
+    UW got = 0;
+    ER er = fs_read_body_range_vol(v, fid, 0, s_md5_buf, sizeof(s_md5_buf), &got, &total);
+    if (er != E_OK) return FALSE;
+    if (got > 0) {
+        fc_md5_update(&ctx, s_md5_buf, got);
+        offset += got;
+    }
+    while (offset < total) {
+        got = 0;
+        er = fs_read_body_range_vol(v, fid, offset, s_md5_buf, sizeof(s_md5_buf), &got, NULL);
+        if (er != E_OK || got == 0) return FALSE;
+        fc_md5_update(&ctx, s_md5_buf, got);
+        offset += got;
+    }
+    uint8_t dig[16];
+    fc_md5_final(&ctx, dig);
+    if (out_digest) memcpy(out_digest, dig, 16);
+    if (out_hex) {
+        static const char hx[] = "0123456789abcdef";
+        for (int i = 0; i < 16; i++) {
+            out_hex[i * 2]     = hx[(dig[i] >> 4) & 0xF];
+            out_hex[i * 2 + 1] = hx[dig[i] & 0xF];
+        }
+        out_hex[32] = '\0';
+    }
+    return TRUE;
 }
 
 BOOL btron_file_copy_md5_file(const char *path, uint8_t out_digest[16], char out_hex[33]) {
@@ -395,8 +437,16 @@ static void fc_sync_progress_bar(BTRON_COPY_JOB *job) {
     const char *dst_short = fc_basename(job->dst_dir);
     if (!dst_short || !dst_short[0]) dst_short = job->dst_dir[0] ? job->dst_dir : "/";
 
+    char short_title[40];
+    fc_strlcpy(short_title, sizeof(short_title), job->title_label);
+    if (strlen(short_title) > 22) {
+        short_title[19] = '.';
+        short_title[20] = '.';
+        short_title[21] = '.';
+        short_title[22] = '\0';
+    }
     snprintf(job->progress_bar.label, sizeof(job->progress_bar.label),
-             "%s '%s' to %s", verb, job->title_label, dst_short);
+             "%s '%s' to %s", verb, short_title, dst_short);
 
     char trailing[48];
     char detail[96];
@@ -542,12 +592,17 @@ static void fc_remove_hosted_src_rec(const char *path, int depth) {
 /* ── Single-Job Incremental Step ───────────────────────────────────────── */
 
 static void fc_notify_complete(BTRON_COPY_JOB *job) {
-    if (g_copy_mgr.refresh_cb) {
-        if (job->dst_dir[0]) g_copy_mgr.refresh_cb(job->dst_dir);
-        if (job->op == COPY_OP_MOVE && job->src_dir[0]) {
-            g_copy_mgr.refresh_cb(job->src_dir);
-        }
-    }
+    BTRON_COPY_REFRESH_CB cb = g_copy_mgr.refresh_cb;
+    if (!cb || !job) return;
+    char dst_copy[BTRON_COPY_PATH_MAX];
+    char src_copy[BTRON_COPY_PATH_MAX];
+    BOOL is_move = (job->op == COPY_OP_MOVE);
+    fc_strlcpy(dst_copy, sizeof(dst_copy), job->dst_dir);
+    fc_strlcpy(src_copy, sizeof(src_copy), job->src_dir);
+    FC_UNLOCK();
+    if (dst_copy[0]) cb(dst_copy);
+    if (is_move && src_copy[0]) cb(src_copy);
+    FC_LOCK();
 }
 
 static const char* fc_vol_err_str(ER er) {
@@ -843,6 +898,28 @@ static BOOL fc_step_job(BTRON_COPY_JOB *job) {
                 }
                 job->done_work += it->work_weight;
                 job->cursor++;
+            } else if (job->cur_file_pace_step > 0) {
+                /* Smooth human-visible progress glide for volume copies when test_delay_ms > 0 */
+                job->cur_file_pace_step--;
+                uint64_t rem_w = (it->work_weight > job->cur_file_work_done)
+                                 ? (it->work_weight - job->cur_file_work_done) : 0;
+                uint64_t step_w = rem_w / (uint64_t)(job->cur_file_pace_step + 1);
+                job->cur_file_work_done += step_w;
+                job->done_work          += step_w;
+                uint32_t rem_b = (job->cur_file_copied > 0)
+                                 ? (job->cur_file_copied / (uint32_t)(job->cur_file_pace_step + 1)) : 0;
+                job->copied_bytes    += rem_b;
+                job->cur_file_copied -= rem_b;
+                if (job->cur_file_pace_step == 0) {
+                    if (it->work_weight > job->cur_file_work_done) {
+                        job->done_work += (it->work_weight - job->cur_file_work_done);
+                    }
+                    job->copied_bytes       += job->cur_file_copied;
+                    job->cur_file_copied     = 0;
+                    job->cur_file_work_done  = 0;
+                    job->copied_files++;
+                    job->cursor++;
+                }
             } else {
                 FID dst_fid = FID_INVALID;
                 UW copied_b = 0;
@@ -867,10 +944,40 @@ static BOOL fc_step_job(BTRON_COPY_JOB *job) {
                     job->ui_dirty = TRUE;
                     return FALSE;
                 }
-                job->copied_bytes += copied_b;
-                job->done_work += it->work_weight;
-                job->copied_files++;
-                job->cursor++;
+                if (job->verify_md5) {
+                    uint8_t d_src[16], d_dst[16];
+                    char hx_dst[33];
+                    if (!fc_md5_volume_fid(job->src_vol, it->src_fid, d_src, NULL) ||
+                        !fc_md5_volume_fid(job->dst_vol, dst_fid, d_dst, hx_dst) ||
+                        memcmp(d_src, d_dst, 16) != 0) {
+                        job->md5_failed = TRUE;
+                        job->state = COPY_STATE_ERROR;
+                        job->last_err = E_SYS;
+                        snprintf(job->error_msg, sizeof(job->error_msg), "MD5 mismatch: %s", it->name);
+                        fc_sync_progress_bar(job);
+                        job->ui_dirty = TRUE;
+                        return FALSE;
+                    }
+                    job->verified_files++;
+                    fc_strlcpy(job->last_md5_hex, sizeof(job->last_md5_hex), hx_dst);
+                }
+                if (g_copy_mgr.test_delay_ms > 0) {
+                    /* Proportional visual slices: small=8, medium=16, big=28 */
+                    int slices = (copied_b >= 262144U) ? 28
+                               : (copied_b >= 32768U)  ? 16 : 8;
+                    uint64_t step_w = it->work_weight / (uint64_t)slices;
+                    uint32_t step_b = (uint32_t)copied_b / (uint32_t)slices;
+                    job->cur_file_work_done = step_w;
+                    job->done_work         += step_w;
+                    job->copied_bytes      += step_b;
+                    job->cur_file_copied    = (uint32_t)copied_b - step_b;
+                    job->cur_file_pace_step = slices - 1;
+                } else {
+                    job->copied_bytes += copied_b;
+                    job->done_work    += it->work_weight;
+                    job->copied_files++;
+                    job->cursor++;
+                }
             }
         } else {
             job->done_work += it->work_weight;
@@ -1040,7 +1147,9 @@ static void file_copy_worker_task(VW exinf) {
             dly_tsk((W)dly);
         }
     }
+    FC_LOCK();
     g_copy_mgr.worker_tskid = 0;
+    FC_UNLOCK();
 }
 
 BOOL btron_file_copy_spawn_task(void) {
@@ -1239,6 +1348,7 @@ void btron_file_copy_init(void) {
         memset(&g_copy_mgr, 0, sizeof(g_copy_mgr));
         g_copy_mgr.next_job_id   = 1;
         g_copy_mgr.test_delay_ms = BTRON_COPY_DEFAULT_TEST_DELAY_MS;
+        g_copy_mgr.verify_md5    = TRUE;
         g_copy_mgr.inited        = TRUE;
     }
     FC_UNLOCK();
@@ -1326,10 +1436,10 @@ int btron_file_copy_enqueue(const char *src_path, const char *dst_dir,
     fc_sync_progress_bar(job);
     job->ui_dirty = TRUE;
 
-    btron_file_copy_open_dialog();
-    (void)btron_file_copy_spawn_task();
     int jid = job->job_id;
+    (void)btron_file_copy_spawn_task();
     FC_UNLOCK();
+    btron_file_copy_open_dialog();
     return jid;
 }
 
@@ -1377,10 +1487,10 @@ int btron_file_copy_enqueue_vol(Volume *src_vol, FID src_fid,
     fc_sync_progress_bar(job);
     job->ui_dirty = TRUE;
 
-    btron_file_copy_open_dialog();
-    (void)btron_file_copy_spawn_task();
     int jid = job->job_id;
+    (void)btron_file_copy_spawn_task();
     FC_UNLOCK();
+    btron_file_copy_open_dialog();
     return jid;
 }
 
@@ -1490,29 +1600,34 @@ void btron_file_copy_ui_tick(void) {
         }
     }
 
+    WND *wnd_to_inval = g_copy_mgr.wnd;
+    FC_UNLOCK();
     if (rows_changed) {
         fc_sync_dialog_height();
     }
-    if (any_dirty && g_copy_mgr.wnd) {
-        inval_wnd(g_copy_mgr.wnd);
+    if (any_dirty && wnd_to_inval && wnd_mgr_contains(wnd_to_inval)) {
+        inval_wnd(wnd_to_inval);
     }
-    FC_UNLOCK();
 }
 
 int btron_file_copy_active_count(void) {
     int n = 0;
+    FC_LOCK();
     for (int i = 0; i < BTRON_COPY_MAX_JOBS; i++) {
         BTRON_COPY_STATE st = g_copy_mgr.jobs[i].state;
         if (st == COPY_STATE_SCANNING || st == COPY_STATE_RUNNING) n++;
     }
+    FC_UNLOCK();
     return n;
 }
 
 int btron_file_copy_visible_count(void) {
     int n = 0;
+    FC_LOCK();
     for (int i = 0; i < BTRON_COPY_MAX_JOBS; i++) {
         if (g_copy_mgr.jobs[i].state != COPY_STATE_FREE) n++;
     }
+    FC_UNLOCK();
     return n;
 }
 

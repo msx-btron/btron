@@ -5,6 +5,26 @@
 #include <rt/libstr.h>
 #if BTRON_HOSTED
 #include <time.h>
+#include <pthread.h>
+static pthread_mutex_t s_fs_lock;
+static pthread_once_t  s_fs_lock_once = PTHREAD_ONCE_INIT;
+static void fs_lock_init_cb(void) {
+    pthread_mutexattr_t attr;
+    pthread_mutexattr_init(&attr);
+    pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_init(&s_fs_lock, &attr);
+    pthread_mutexattr_destroy(&attr);
+}
+static inline void fs_lock(void) {
+    pthread_once(&s_fs_lock_once, fs_lock_init_cb);
+    pthread_mutex_lock(&s_fs_lock);
+}
+static inline void fs_unlock(void) {
+    pthread_mutex_unlock(&s_fs_lock);
+}
+#else
+static inline void fs_lock(void) {}
+static inline void fs_unlock(void) {}
 #endif
 
 #include <fs/block.h>
@@ -870,7 +890,7 @@ static FID resolve_path_fid(const char *path)
 }
 
 /* ── opn_fil ─────────────────────────────────────────────────────── */
-ID opn_fil(const char *path, UW mode)
+static ID opn_fil_impl(const char *path, UW mode)
 {
     Volume *v = resolve_volume_from_path(path);
     if (!v) return (ID)-1;
@@ -881,7 +901,7 @@ ID opn_fil(const char *path, UW mode)
 }
 
 /* ── opn_fil_fid ─────────────────────────────────────────────────── */
-ID opn_fil_fid(Volume *v, FID fid, UW mode)
+static ID opn_fil_fid_impl(Volume *v, FID fid, UW mode)
 {
     if (!v || fid == FID_INVALID) return (ID)-1;
     BLK hblk = vol_fid_get_blk(v, fid);
@@ -989,7 +1009,7 @@ ID cre_fil(const char *path, UW mode)
 }
 
 /* ── cls_fil ─────────────────────────────────────────────────────── */
-ER cls_fil(ID fd)
+static ER cls_fil_impl(ID fd)
 {
     if (fd < 0 || fd >= MAX_OPEN_FILES) return (ER)-1;
     OpenFile *of = &g_open_files[(int)fd];
@@ -1698,7 +1718,7 @@ typedef struct {
 static DirState g_dirs[16];
 static int      g_dir_used[16];
 
-ID opn_dir(const char *path)
+static ID opn_dir_impl(const char *path)
 {
     Volume *v = resolve_volume_from_path(path);
     if (!v) return (ID)-1;
@@ -1782,7 +1802,7 @@ static int body_name(Volume *v, FID fid, char *out, size_t out_max)
     return n != 0;
 }
 
-ER rd_dir(ID dir_id, DIR_ENTRY *entry)
+static ER rd_dir_impl(ID dir_id, DIR_ENTRY *entry)
 {
     int slot = (int)(dir_id - 0x1000);
     if (slot < 0 || slot >= 16 || !g_dir_used[slot]) return (ER)-1;
@@ -1881,7 +1901,7 @@ ER rd_dir(ID dir_id, DIR_ENTRY *entry)
     return (ER)1; /* E_EOF / end of directory */
 }
 
-ER cls_dir(ID dir_id)
+static ER cls_dir_impl(ID dir_id)
 {
     int slot = (int)(dir_id - 0x1000);
     if (slot < 0 || slot >= 16) return (ER)-1;
@@ -2137,7 +2157,7 @@ ER fil_get_rec_link_info(ID fd, W rec_idx, FID *out_fid, char *out_name, size_t 
 }
 
 /* ── Production Cross-Volume Real Body Copy & VOBJ Link API ─────── */
-ER fs_copy_file_vol(Volume *src_vol, FID src_fid, Volume *dst_vol,
+static ER fs_copy_file_vol_impl(Volume *src_vol, FID src_fid, Volume *dst_vol,
                     const char *dst_name, FID *out_dst_fid, UW *out_bytes_copied)
 {
     if (out_bytes_copied) *out_bytes_copied = 0;
@@ -2241,7 +2261,7 @@ ER fs_copy_file_vol(Volume *src_vol, FID src_fid, Volume *dst_vol,
     return E_OK;
 }
 
-ER fs_add_vobj_link_vol(Volume *dst_vol, FID parent_fid, FID child_fid, const char *child_name)
+static ER fs_add_vobj_link_vol_impl(Volume *dst_vol, FID parent_fid, FID child_fid, const char *child_name)
 {
     if (!dst_vol || !child_name || !child_name[0]) return E_PAR;
     if (parent_fid >= vol_nfmax(dst_vol) || child_fid >= vol_nfmax(dst_vol)) return ER_ID;
@@ -2274,7 +2294,7 @@ ER fs_add_vobj_link_vol(Volume *dst_vol, FID parent_fid, FID child_fid, const ch
     return err;
 }
 
-FID fs_resolve_dir_fid_vol(Volume *v, const char *path)
+static FID fs_resolve_dir_fid_vol_impl(Volume *v, const char *path)
 {
     if (!v) return FID_INVALID;
     if (!path || !path[0]) return FID_ROOT;
@@ -2285,7 +2305,7 @@ FID fs_resolve_dir_fid_vol(Volume *v, const char *path)
     return resolve_obj_fid(v, rel);
 }
 
-ER fs_create_dir_vol(Volume *dst_vol, FID parent_fid, const char *dir_name, FID *out_dir_fid)
+static ER fs_create_dir_vol_impl(Volume *dst_vol, FID parent_fid, const char *dir_name, FID *out_dir_fid)
 {
     if (out_dir_fid) *out_dir_fid = FID_INVALID;
     if (!dst_vol || !dir_name || !dir_name[0]) return E_PAR;
@@ -2368,7 +2388,7 @@ ER cpy_fil(const char *src_path, const char *dst_path)
 
 /* ── Volume Filesystem Integrity Checker & Staging Dir Cleaner ────── */
 
-int fs_vol_check_integrity(Volume *v)
+static int fs_vol_check_integrity_impl(Volume *v)
 {
     if (!v) return 1;
     int errs = 0;
@@ -2399,17 +2419,31 @@ int fs_vol_check_integrity(Volume *v)
         if (vol_fid_refcount(v, fid) == 0) continue;
         BLK hblk = vol_fid_get_blk(v, fid);
         if (hblk == 0 || hblk >= nlb) {
+#if BTRON_HOSTED
+            fprintf(stderr, "[FSCK] fid=%u invalid hblk=%u (nlb=%u)\n",
+                    (unsigned)fid, (unsigned)hblk, (unsigned)nlb);
+#endif
             errs++;
             continue;
         }
         memset(&s_chk_of, 0, sizeof(s_chk_of));
         if (read_header_block(v, hblk, &s_chk_of) != 0) {
+#if BTRON_HOSTED
+            fprintf(stderr, "[FSCK] fid=%u read_header_block failed hblk=%u\n",
+                    (unsigned)fid, (unsigned)hblk);
+#endif
             errs++;
             continue;
         }
         if (s_chk_of.data_used > 0) {
             UW dblks = (s_chk_of.data_used + bsize - 1) / bsize;
             if (s_chk_of.data_blk == 0 || s_chk_of.data_blk + dblks > nlb) {
+#if BTRON_HOSTED
+                fprintf(stderr, "[FSCK] fid=%u name='%s' invalid data_blk=%u dblks=%u data_used=%u nlb=%u\n",
+                        (unsigned)fid, (const char *)s_chk_of.hdr.name,
+                        (unsigned)s_chk_of.data_blk, (unsigned)dblks,
+                        (unsigned)s_chk_of.data_used, (unsigned)nlb);
+#endif
                 errs++;
             }
         }
@@ -2446,7 +2480,7 @@ static void fs_free_body_vol(Volume *v, FID fid)
     vol_hash_set(v, fid, 0);
 }
 
-int fs_clean_staging_dir_vol(Volume *v, const char *dir_name)
+static int fs_clean_staging_dir_vol_impl(Volume *v, const char *dir_name)
 {
     if (!v || !dir_name || !dir_name[0]) return 0;
     const char *rel = strip_volume_prefix(v, dir_name);
@@ -2500,4 +2534,143 @@ int fs_clean_staging_dir_vol(Volume *v, const char *dir_name)
     fil_hier_invalidate(v);
     vol_sync(v);
     return n_children;
+}
+
+/* ── Thread-Safe Public FS Wrappers (POSIX pthread safe) ────────── */
+
+ID opn_fil(const char *path, UW mode) {
+    fs_lock();
+    ID r = opn_fil_impl(path, mode);
+    fs_unlock();
+    return r;
+}
+
+ID opn_fil_fid(Volume *v, FID fid, UW mode) {
+    fs_lock();
+    ID r = opn_fil_fid_impl(v, fid, mode);
+    fs_unlock();
+    return r;
+}
+
+ER cls_fil(ID fd) {
+    fs_lock();
+    ER r = cls_fil_impl(fd);
+    fs_unlock();
+    return r;
+}
+
+ER cls_dir(ID dir_id) {
+    fs_lock();
+    ER r = cls_dir_impl(dir_id);
+    fs_unlock();
+    return r;
+}
+
+FID fs_resolve_dir_fid_vol(Volume *v, const char *path) {
+    fs_lock();
+    FID r = fs_resolve_dir_fid_vol_impl(v, path);
+    fs_unlock();
+    return r;
+}
+
+ER fs_create_dir_vol(Volume *dst_vol, FID parent_fid, const char *dir_name, FID *out_dir_fid) {
+    fs_lock();
+    ER r = fs_create_dir_vol_impl(dst_vol, parent_fid, dir_name, out_dir_fid);
+    fs_unlock();
+    return r;
+}
+
+ID opn_dir(const char *path) {
+    fs_lock();
+    ID r = opn_dir_impl(path);
+    fs_unlock();
+    return r;
+}
+
+ER rd_dir(ID dir_id, DIR_ENTRY *entry) {
+    fs_lock();
+    ER r = rd_dir_impl(dir_id, entry);
+    fs_unlock();
+    return r;
+}
+
+ER fs_copy_file_vol(Volume *src_vol, FID src_fid, Volume *dst_vol,
+                    const char *dst_name, FID *out_dst_fid, UW *out_bytes_copied) {
+    fs_lock();
+    ER r = fs_copy_file_vol_impl(src_vol, src_fid, dst_vol, dst_name, out_dst_fid, out_bytes_copied);
+    fs_unlock();
+    return r;
+}
+
+ER fs_add_vobj_link_vol(Volume *dst_vol, FID parent_fid, FID child_fid, const char *child_name) {
+    fs_lock();
+    ER r = fs_add_vobj_link_vol_impl(dst_vol, parent_fid, child_fid, child_name);
+    fs_unlock();
+    return r;
+}
+
+int fs_vol_check_integrity(Volume *v) {
+    fs_lock();
+    int r = fs_vol_check_integrity_impl(v);
+    fs_unlock();
+    return r;
+}
+
+int fs_clean_staging_dir_vol(Volume *v, const char *dir_name) {
+    fs_lock();
+    int r = fs_clean_staging_dir_vol_impl(v, dir_name);
+    fs_unlock();
+    return r;
+}
+
+ER fs_read_body_range_vol(Volume *v, FID fid, UW offset, void *buf, UW len,
+                          UW *out_read, UW *out_total)
+{
+    if (out_read) *out_read = 0;
+    if (out_total) *out_total = 0;
+    if (!v || !buf || fid >= vol_nfmax(v)) return E_PAR;
+    fs_lock();
+    if (vol_fid_refcount(v, fid) == 0 && fid != FID_ROOT) {
+        fs_unlock();
+        return E_NOEXS;
+    }
+    BLK hblk = vol_fid_get_blk(v, fid);
+    UW bsize = vol_block_size(v);
+    if (hblk == 0 || hblk == FID_INVALID || bsize == 0) {
+        fs_unlock();
+        return ER_FS_CORRUPT;
+    }
+    static OpenFile s_md5_of;
+    memset(&s_md5_of, 0, sizeof(s_md5_of));
+    if (read_header_block(v, hblk, &s_md5_of) != 0) {
+        fs_unlock();
+        return ER_IO;
+    }
+    UW total = s_md5_of.data_used;
+    if (out_total) *out_total = total;
+    if (offset >= total || len == 0 || s_md5_of.data_blk == 0) {
+        fs_unlock();
+        return E_OK;
+    }
+    UW to_read = total - offset;
+    if (to_read > len) to_read = len;
+    unsigned char *dst = (unsigned char *)buf;
+    static unsigned char s_blk_tmp[8192];
+    UW copied = 0;
+    while (copied < to_read) {
+        UW pos = offset + copied;
+        BLK blk = s_md5_of.data_blk + (pos / bsize);
+        UW boff = pos % bsize;
+        UW chunk = bsize - boff;
+        if (chunk > to_read - copied) chunk = to_read - copied;
+        if (bsize > sizeof(s_blk_tmp) || vol_read_blks(v, blk, s_blk_tmp, 1) != E_OK) {
+            fs_unlock();
+            return ER_IO;
+        }
+        memcpy(dst + copied, s_blk_tmp + boff, chunk);
+        copied += chunk;
+    }
+    if (out_read) *out_read = copied;
+    fs_unlock();
+    return E_OK;
 }

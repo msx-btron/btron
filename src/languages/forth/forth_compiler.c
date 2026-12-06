@@ -1833,6 +1833,7 @@ __attribute__((weak)) int btron_file_copy_active_count(void) { return 0; }
 __attribute__((weak)) const BTRON_COPY_JOB* btron_file_copy_get_job(int slot_idx) {
     (void)slot_idx; return NULL;
 }
+__attribute__((weak)) void btron_file_copy_cancel(int slot_idx) { (void)slot_idx; }
 __attribute__((weak)) Volume* vol_find_by_prefix(const char *path, const char **out_suffix) {
     (void)path; if (out_suffix) *out_suffix = NULL; return NULL;
 }
@@ -2004,6 +2005,8 @@ static void forth_worker_task(VW exinf) {
     clu_forth_flush();
     s_forth_task_running = false;
     s_forth_tskid = 0;
+    /* Notify terminal to redraw prompt now that foreground Forth exited */
+    if (s_clu_out) s_clu_out("", COLOR_WHITE, s_clu_ud);
 }
 
 static void forth_wnd_destroy(WND *wnd) {
@@ -2036,6 +2039,12 @@ static void forth_wnd_event_handler(WND *wnd, const EVT *evt) {
     if (evt->type == EV_KEY_DOWN) {
         UW k = evt->key;
         uint16_t mod = (uint16_t)(uintptr_t)evt->data;
+        if ((((mod & BTRON_KMOD_CTRL) != 0) && (k == 'c' || k == 'C')) || k == 3) {
+            s_forth_vm.halted = true;
+            forth_enqueue_key(3);
+            if (s_forth_tskid > 0) wup_tsk(s_forth_tskid);
+            return;
+        }
         BOOL shift = (mod & BTRON_KMOD_SHIFT) != 0;
 
         if (k == BTRON_KEY_LEFT || k == 28) {
@@ -2135,8 +2144,11 @@ static void clu_forth_wnd_on_paint(ForthVM *vm, forth_cell_t wnd_val, forth_cell
 
 static void clu_forth_ms(ForthVM *vm, forth_cell_t ms) {
     if (vm && vm->halted) return;
-    if (ms > 0) {
-        dly_tsk((W)ms);
+    forth_cell_t rem = ms;
+    while (rem > 0 && !(vm && vm->halted)) {
+        W slice = (rem > 25) ? 25 : (W)rem;
+        dly_tsk(slice);
+        rem -= slice;
     }
 }
 
@@ -3792,6 +3804,30 @@ int clu_forth_is_halted(void) {
 
 void clu_forth_reset_halt(void) {
     s_forth_vm.halted = false;
+}
+
+int clu_forth_is_running(void) {
+    return s_forth_task_running ? 1 : 0;
+}
+
+void clu_forth_feed_key(int key) {
+    forth_enqueue_key(key);
+}
+
+int clu_forth_interrupt(void) {
+    int was_running = s_forth_task_running ? 1 : 0;
+    s_forth_vm.halted = true;
+    forth_enqueue_key(3);
+    if (s_forth_tskid > 0) {
+        wup_tsk(s_forth_tskid);
+    }
+    if (was_running) {
+        for (int i = 0; i < BTRON_COPY_MAX_JOBS; i++) {
+            btron_file_copy_cancel(i);
+        }
+        forth_say("^C [FORTH] Script interrupted.", COLOR_RED);
+    }
+    return was_running;
 }
 
 /* ── Interactive CLI REPL ───────────────────────────────────────── */

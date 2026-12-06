@@ -11,6 +11,8 @@
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((weak)) BOOL btron_dnd_is_active(void) { return FALSE; }
 __attribute__((weak)) void btron_dnd_render_ghost(GDEV *dev) { (void)dev; }
+__attribute__((weak)) int  clu_forth_is_running(void) { return 0; }
+__attribute__((weak)) int  clu_forth_interrupt(void) { return 0; }
 #endif
 #include <btron/global_menu.h>
 #include <btron/tracker.h>
@@ -68,6 +70,12 @@ void workbench_process_event(GDEV *screen, const EVT *ev) {
         wnd_mgr_handle_event(ev);
 
     } else if (ev->type == EV_KEY_DOWN) {
+        uint16_t kmod = (uint16_t)(uintptr_t)ev->data;
+        if (clu_forth_is_running() &&
+            ((((kmod & BTRON_KMOD_CTRL) != 0) && (ev->key == 'c' || ev->key == 'C')) || ev->key == 0x03)) {
+            (void)clu_forth_interrupt();
+            return;
+        }
         if (global_menu_handle_key(ev->key, ev->data)) {
             return;
         }

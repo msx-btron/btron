@@ -14,7 +14,8 @@
 \ ──────────────────────────────────────────────────────────────────
 
 32768 CONSTANT BIG-THRESH
-3072  CONSTANT LOW-FREE-KB
+10240 CONSTANT LOW-FREE-KB
+0     CONSTANT RUN-INFINITE   \ set to 1 to run infinitely until Ctrl+C / 'q' / ESC
 12    CONSTANT MAX-ROUNDS
 
 VARIABLE SEED
@@ -50,11 +51,11 @@ VARIABLE DST-ID
   RAND SWAP MOD
 ;
 
-\ Check quit keys ('q', 'Q', ESC)
+\ Check quit keys ('q', 'Q', ESC, Ctrl+C)
 : CHECK-QUIT ( -- )
   KEY? IF
     KEY
-    DUP 113 = OVER 81 = OR SWAP 27 = OR IF
+    DUP 113 = OVER 81 = OR OVER 27 = OR SWAP 3 = OR IF
       0 RUNNING !
     THEN
   THEN
@@ -93,9 +94,14 @@ VARIABLE DST-ID
   HAS-MSX @ IF 5 ELSE 3 THEN RAND-MOD
 ;
 
-\ Pick random destination volume ID (0..1 without /MSX, 0..2 with /MSX)
+\ Pick random destination volume ID with guaranteed free space (>= 9 MiB)
 : PICK-DST ( -- id )
-  HAS-MSX @ IF 3 ELSE 2 THEN RAND-MOD
+  HAS-MSX @ IF
+    S" /MSX" VOL-INFO DROP 9216 >= IF
+      3 RAND-MOD EXIT
+    THEN
+  THEN
+  2 RAND-MOD
 ;
 
 \ Balanced Multi-Selection: pick up to 2 big files & 3 small files
@@ -190,7 +196,7 @@ VARIABLE DST-ID
     COPY-STATUS ( active errs )
     COPY-ERRS !
     0 = IF EXIT THEN
-    120 MS
+    160 MS
   REPEAT
 ;
 
@@ -198,6 +204,9 @@ VARIABLE DST-ID
 : RUN-ROUND ( r -- )
   ." [DND] Round " DUP . CR
   DUP >R
+
+  \ 0. Reclaim space before round if any volume is below 10 MiB free
+  0 CLEAN-STAGING
 
   \ 1. Open Source Cabinet A & B and Destination Cabinet C at rotated phi slots
   PICK-SRC SRC-DIR CAB-OPEN DUP WND-A !
@@ -209,7 +218,6 @@ VARIABLE DST-ID
   PICK-DST DST-ID !
   DST-ID @ DST-DIR CAB-OPEN DUP WND-C !
   DUP IF R@ 2 + PLACE-PHI ELSE DROP THEN
-  200 MS
 
   \ 2. Select balanced Big + Small files in BOTH Cabinets before enqueuing
   WND-A @ IF
@@ -227,8 +235,6 @@ VARIABLE DST-ID
       DROP
     THEN
   THEN
-  220 MS
-
   \ 3. Enqueue overlapping multi-select copies for stacked Haiku File Operations dialog
   WND-A @ IF
     WND-A @ DST-ID @ DST-DIR CAB-COPY-SEL DROP
@@ -247,7 +253,6 @@ VARIABLE DST-ID
   R@ 1 AND 1 = CLEAN-STAGING
   CHECK-ALL-VOLS
 
-  300 MS
   CLOSE-CABS
   R> DROP
   DROP
@@ -256,17 +261,18 @@ VARIABLE DST-ID
 : DND-DEMO ( -- )
   ." ======================================================" CR
   ."  B-System Automated Cabinet & File Copy Demo (phi)" CR
-  ."  Press 'q' or ESC to stop." CR
+  ."  Press Ctrl+C, 'q', or ESC to stop." CR
   ." ======================================================" CR
 
-  \ Probe mounted volumes
+  \ Probe mounted volumes & clean any leftover staging files from interrupted runs
   S" /MSX" VOL-INFO SWAP DROP 0 > IF 1 ELSE 0 THEN HAS-MSX !
+  1 CLEAN-STAGING
   CHECK-ALL-VOLS
 
   1 RUNNING !
   0 ROUND-NO !
   BEGIN
-    RUNNING @ ROUND-NO @ MAX-ROUNDS < AND
+    RUNNING @ RUN-INFINITE ROUND-NO @ MAX-ROUNDS < OR AND
   WHILE
     CHECK-QUIT
     RUNNING @ IF

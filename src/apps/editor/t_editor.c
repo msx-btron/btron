@@ -2164,11 +2164,11 @@ int teditor_load_file(TEditor *ed, const char *filepath) {
 #endif
     const char *base = slash ? slash + 1 : filepath;
 
-    /* 1. Try loading from BTRON volume if mounted */
-    if (g_sys_vol || g_anders_vol) {
-        ID fd = opn_fil(base, 0x0001 /* F_READ */);
-        if (fd < 0 && filepath[0] != '/') {
-            fd = opn_fil(filepath, 0x0001);
+    /* 1. Try loading from BTRON volume if mounted (full volume path first so /ANDERS, /MSX, /SYS resolve accurately) */
+    if (g_sys_vol || g_anders_vol || vol_mounted_count() > 0) {
+        ID fd = opn_fil(filepath, 0x0001 /* F_READ */);
+        if (fd < 0 && base != filepath && filepath[0] != '/') {
+            fd = opn_fil(base, 0x0001);
         }
         if (fd >= 0) {
             ID rec = opn_rec(fd, 0, 0x0001);

@@ -21,7 +21,7 @@ typedef struct {
 } AppletState_security;
 
 static AppletState_security g_state_security;
-static BOOL g_verify_copy_md5 = FALSE;
+static BOOL g_verify_copy_md5 = TRUE;
 
 BOOL settings_get_verify_copy_md5(void) {
     return g_verify_copy_md5;

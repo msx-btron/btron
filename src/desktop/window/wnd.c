@@ -2,6 +2,29 @@
 #include <btron/dnd.h>
 #include <btron/app_menu.h>
 #include <btron/dp.h>
+#include <btron/libc_shim.h>
+#if BTRON_HOSTED
+#include <pthread.h>
+static pthread_mutex_t s_wnd_lock;
+static pthread_once_t  s_wnd_lock_once = PTHREAD_ONCE_INIT;
+static void wnd_lock_init_cb(void) {
+    pthread_mutexattr_t attr;
+    pthread_mutexattr_init(&attr);
+    pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_init(&s_wnd_lock, &attr);
+    pthread_mutexattr_destroy(&attr);
+}
+static inline void wnd_mgr_lock(void) {
+    pthread_once(&s_wnd_lock_once, wnd_lock_init_cb);
+    pthread_mutex_lock(&s_wnd_lock);
+}
+static inline void wnd_mgr_unlock(void) {
+    pthread_mutex_unlock(&s_wnd_lock);
+}
+#else
+static inline void wnd_mgr_lock(void) {}
+static inline void wnd_mgr_unlock(void) {}
+#endif
 
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((weak)) BTRON_DND_STATE btron_dnd_get_state(void) { return DND_STATE_IDLE; }
@@ -152,7 +175,7 @@ ER wset_tab_offset(WND *wnd, H offset_x) {
     return E_OK;
 }
 
-WND* opn_wnd(const char *title, H x, H y, H w, H h, UW attr) {
+static WND* opn_wnd_impl(const char *title, H x, H y, H w, H h, UW attr) {
     WND *wnd = (WND*)calloc(1, sizeof(WND));
     if (!wnd) return NULL;
 
@@ -218,7 +241,7 @@ WND* opn_wnd(const char *title, H x, H y, H w, H h, UW attr) {
     return wnd;
 }
 
-ER cls_wnd(WND *wnd) {
+static ER cls_wnd_impl(WND *wnd) {
     if (!wnd) return E_PAR;
     if (!wnd_mgr_contains(wnd)) return E_PAR;
 
@@ -267,7 +290,7 @@ ER cls_wnd(WND *wnd) {
     return E_OK;
 }
 
-ER top_wnd(WND *wnd) {
+static ER top_wnd_impl(WND *wnd) {
     if (!wnd) return E_PAR;
     if (g_wnd_head == wnd) {
         wnd->focused = TRUE;
@@ -303,7 +326,7 @@ ER top_wnd(WND *wnd) {
     return E_OK;
 }
 
-ER mov_wnd(WND *wnd, H x, H y) {
+static ER mov_wnd_impl(WND *wnd, H x, H y) {
     if (!wnd) return E_PAR;
 
     RECT old_r = wnd->bounds;
@@ -473,7 +496,7 @@ ER wnd_resize_chrome(WND *wnd, H w, H h) {
     return E_OK;
 }
 
-ER rsz_wnd(WND *wnd, H w, H h) {
+static ER rsz_wnd_impl(WND *wnd, H w, H h) {
     if (!wnd) return E_PAR;
     if (w < 160) w = 160;
     if (h < 64) h = 64;
@@ -676,7 +699,7 @@ int wnd_gl_cover_take(wnd_gl_cover *out) {
     return n;
 }
 
-ER inval_wnd(WND *wnd) {
+static ER inval_wnd_impl(WND *wnd) {
     if (!wnd) return E_PAR;
 
     wnd->img_valid = FALSE;
@@ -805,7 +828,7 @@ BOOL wnd_damage_needs_paint(const RECT *damage) {
 void wnd_gl_freeze(int frozen) { s_gl_frozen = frozen ? TRUE : FALSE; }
 int  wnd_gl_is_frozen(void) { return s_gl_frozen ? 1 : 0; }
 
-BOOL wnd_any_image_invalid(void) {
+static BOOL wnd_any_image_invalid_impl(void) {
     WND *lay = find_gl_layer();
     for (WND *curr = g_wnd_head; curr; curr = curr->next)
         if (curr->visible && curr->paint && (!curr->img_valid || (curr->gl_layer && curr == lay))) return TRUE;
@@ -962,7 +985,9 @@ void redraw_all_windows(void) {
     redraw_all_windows_clip(&full, FALSE);
 }
 
-void redraw_all_windows_clip(const RECT *damage, BOOL blit_only) {
+static BOOL wnd_mgr_contains_impl(const WND *wnd);
+
+static void redraw_all_windows_clip_impl(const RECT *damage, BOOL blit_only) {
     if (!g_screen_dev || !damage) return;
     wnd_gl_pass_begin();
 
@@ -1058,7 +1083,10 @@ void redraw_all_windows_clip(const RECT *damage, BOOL blit_only) {
                 app_menu_set_paint_context(NULL, 0, 0);
                 s_gl_scope_owner = NULL;
                 t_paint += btron_render_perf_us() - t_mark;
+                if (!wnd_mgr_contains_impl(wnd) || !wnd->dev || !wnd->dev->pixels) continue;
                 wnd->img_valid = TRUE;
+                dest_x = wnd->bounds.left + border;
+                dest_y = wnd->bounds.top + title_h + border;
                 if (wnd->gl_layer && wnd == gl_wnd) {
                     RECT cr;
                     if (gl_client_rect(wnd, &cr)) {
@@ -1115,6 +1143,7 @@ void redraw_top_window(void) {
 
 void wnd_get_union_bounds(RECT *out) {
     if (!out) return;
+    wnd_mgr_lock();
     out->left = 32767; out->top = 32767; out->right = -32768; out->bottom = -32768;
     WND *curr = g_wnd_head;
     while (curr) {
@@ -1129,9 +1158,11 @@ void wnd_get_union_bounds(RECT *out) {
     if (out->right < out->left || out->bottom < out->top) {
         out->left = out->top = out->right = out->bottom = 0;
     }
+    wnd_mgr_unlock();
 }
 
 WND* find_wnd_at(H x, H y) {
+    wnd_mgr_lock();
     WND *curr = g_wnd_head;
     while (curr) {
         if (curr->visible) {
@@ -1139,16 +1170,19 @@ WND* find_wnd_at(H x, H y) {
             /* 1. Main window body (below title tab row) */
             if (x >= curr->bounds.left && x <= curr->bounds.right &&
                 y >= curr->bounds.top + title_h && y <= curr->bounds.bottom) {
+                wnd_mgr_unlock();
                 return curr;
             }
 
             if ((curr->attr & WND_ATTR_TITLE) &&
                 (whit_test_tab(curr, x, y) || whit_test_close_btn(curr, x, y))) {
+                wnd_mgr_unlock();
                 return curr;
             }
         }
         curr = curr->next;
     }
+    wnd_mgr_unlock();
     return NULL;
 }
 
@@ -1156,7 +1190,7 @@ WND* get_top_wnd(void) {
     return g_wnd_head;
 }
 
-BOOL wnd_mgr_contains(const WND *wnd) {
+static BOOL wnd_mgr_contains_impl(const WND *wnd) {
     for (WND *curr = g_wnd_head; curr; curr = curr->next) {
         if (curr == wnd) return TRUE;
     }
@@ -1327,7 +1361,7 @@ WND* wnd_mgr_get_interaction(int *kind) {
     return NULL;
 }
 
-BOOL wnd_mgr_flush_resize(void) {
+static BOOL wnd_mgr_flush_resize_impl(void) {
     WND *target = s_wnd_resize_target;
     BOOL changed = FALSE;
     H need_w, need_h, title_h, border, dev_w, dev_h;
@@ -1480,7 +1514,7 @@ BOOL wnd_dnd_handle_cancel(void) {
     return TRUE;
 }
 
-BOOL wnd_mgr_handle_event(const EVT *ev) {
+static BOOL wnd_mgr_handle_event_impl(const EVT *ev) {
     if (!ev) return FALSE;
 
     if (ev->type == EV_BUT_DOWN) {
@@ -1789,4 +1823,82 @@ int btron_wrap_text(const char *utf8_text, int max_w, btron_wrap_line_cb cb, voi
     }
 
     return line_idx;
+}
+
+/* ── Thread-Safe Public Window Manager Wrappers (POSIX pthread safe) ───── */
+
+WND* opn_wnd(const char *title, H x, H y, H w, H h, UW attr) {
+    wnd_mgr_lock();
+    WND *r = opn_wnd_impl(title, x, y, w, h, attr);
+    wnd_mgr_unlock();
+    return r;
+}
+
+ER cls_wnd(WND *wnd) {
+    wnd_mgr_lock();
+    ER r = cls_wnd_impl(wnd);
+    wnd_mgr_unlock();
+    return r;
+}
+
+ER top_wnd(WND *wnd) {
+    wnd_mgr_lock();
+    ER r = top_wnd_impl(wnd);
+    wnd_mgr_unlock();
+    return r;
+}
+
+ER mov_wnd(WND *wnd, H x, H y) {
+    wnd_mgr_lock();
+    ER r = mov_wnd_impl(wnd, x, y);
+    wnd_mgr_unlock();
+    return r;
+}
+
+ER rsz_wnd(WND *wnd, H w, H h) {
+    wnd_mgr_lock();
+    ER r = rsz_wnd_impl(wnd, w, h);
+    wnd_mgr_unlock();
+    return r;
+}
+
+ER inval_wnd(WND *wnd) {
+    wnd_mgr_lock();
+    ER r = inval_wnd_impl(wnd);
+    wnd_mgr_unlock();
+    return r;
+}
+
+BOOL wnd_any_image_invalid(void) {
+    wnd_mgr_lock();
+    BOOL r = wnd_any_image_invalid_impl();
+    wnd_mgr_unlock();
+    return r;
+}
+
+void redraw_all_windows_clip(const RECT *damage, BOOL blit_only) {
+    wnd_mgr_lock();
+    redraw_all_windows_clip_impl(damage, blit_only);
+    wnd_mgr_unlock();
+}
+
+BOOL wnd_mgr_contains(const WND *wnd) {
+    wnd_mgr_lock();
+    BOOL r = wnd_mgr_contains_impl(wnd);
+    wnd_mgr_unlock();
+    return r;
+}
+
+BOOL wnd_mgr_flush_resize(void) {
+    wnd_mgr_lock();
+    BOOL r = wnd_mgr_flush_resize_impl();
+    wnd_mgr_unlock();
+    return r;
+}
+
+BOOL wnd_mgr_handle_event(const EVT *ev) {
+    wnd_mgr_lock();
+    BOOL r = wnd_mgr_handle_event_impl(ev);
+    wnd_mgr_unlock();
+    return r;
 }

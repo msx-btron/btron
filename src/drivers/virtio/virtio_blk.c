@@ -141,10 +141,12 @@ static uint8_t               s_status_bufs[VIRTIO_BLK_MAX_DEVICES] __attribute__
 /* Static BlkDev handles */
 static BlkDev s_blk_dev_handles[VIRTIO_BLK_MAX_DEVICES];
 
-/* Mock storage for hosted testing when PCI device not physically present */
+/* Mock storage & host file-backed targets for hosted POSIX builds */
 #if defined(__STDC_HOSTED__) && __STDC_HOSTED__ == 1 && !defined(BTRON_UEFI_TARGET)
 static uint8_t *s_mock_storage[VIRTIO_BLK_MAX_DEVICES] = {NULL};
 static uint64_t s_mock_storage_size[VIRTIO_BLK_MAX_DEVICES] = {0};
+static FILE    *s_host_file[VIRTIO_BLK_MAX_DEVICES] = {NULL};
+static uint64_t s_host_file_size[VIRTIO_BLK_MAX_DEVICES] = {0};
 
 void virtio_blk_set_mock_storage(int dev_idx, void *buf, uint64_t size_bytes) {
     if (dev_idx >= 0 && dev_idx < VIRTIO_BLK_MAX_DEVICES) {
@@ -155,6 +157,38 @@ void virtio_blk_set_mock_storage(int dev_idx, void *buf, uint64_t size_bytes) {
         s_blk_devices[dev_idx].capacity_sectors = size_bytes / 512;
         if (s_blk_dev_count <= dev_idx) s_blk_dev_count = dev_idx + 1;
     }
+}
+
+int virtio_blk_attach_file(int dev_idx, const char *path, uint64_t create_bytes) {
+    if (dev_idx < 0 || dev_idx >= VIRTIO_BLK_MAX_DEVICES || !path || !path[0]) return -1;
+    if (s_host_file[dev_idx]) {
+        fclose(s_host_file[dev_idx]);
+        s_host_file[dev_idx] = NULL;
+    }
+    FILE *fp = fopen(path, "r+b");
+    if (!fp && create_bytes > 0) {
+        fp = fopen(path, "w+b");
+        if (fp) {
+            if (fseek(fp, (long)(create_bytes - 1), SEEK_SET) == 0) {
+                fputc(0, fp);
+                fflush(fp);
+            }
+        }
+    }
+    if (!fp) return -1;
+    fseek(fp, 0, SEEK_END);
+    long sz = ftell(fp);
+    if (sz < 512) {
+        fclose(fp);
+        return -1;
+    }
+    s_host_file[dev_idx] = fp;
+    s_host_file_size[dev_idx] = (uint64_t)sz;
+    s_blk_devices[dev_idx].is_detected = true;
+    s_blk_devices[dev_idx].is_initialized = true;
+    s_blk_devices[dev_idx].capacity_sectors = (uint64_t)sz / 512;
+    if (s_blk_dev_count <= dev_idx) s_blk_dev_count = dev_idx + 1;
+    return 0;
 }
 #endif
 
@@ -321,6 +355,13 @@ int virtio_blk_read_sectors(int dev_idx, uint64_t sector, void *buf, uint32_t co
         memcpy(buf, s_mock_storage[dev_idx] + offset, bytes);
         return 0;
     }
+    if (s_host_file[dev_idx]) {
+        uint64_t offset = sector * 512;
+        uint64_t bytes = (uint64_t)count * 512;
+        if (offset + bytes > s_host_file_size[dev_idx]) return -3;
+        if (fseek(s_host_file[dev_idx], (long)offset, SEEK_SET) != 0) return -3;
+        return (fread(buf, 1, (size_t)bytes, s_host_file[dev_idx]) == (size_t)bytes) ? 0 : -3;
+    }
 #endif
 
     if (!d->notify_addr) return -3;
@@ -391,6 +432,15 @@ int virtio_blk_write_sectors(int dev_idx, uint64_t sector, const void *buf, uint
         uint64_t bytes = (uint64_t)count * 512;
         if (offset + bytes > s_mock_storage_size[dev_idx]) return -3;
         memcpy(s_mock_storage[dev_idx] + offset, buf, bytes);
+        return 0;
+    }
+    if (s_host_file[dev_idx]) {
+        uint64_t offset = sector * 512;
+        uint64_t bytes = (uint64_t)count * 512;
+        if (offset + bytes > s_host_file_size[dev_idx]) return -3;
+        if (fseek(s_host_file[dev_idx], (long)offset, SEEK_SET) != 0) return -3;
+        if (fwrite(buf, 1, (size_t)bytes, s_host_file[dev_idx]) != (size_t)bytes) return -3;
+        fflush(s_host_file[dev_idx]);
         return 0;
     }
 #endif
