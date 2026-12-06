@@ -20,6 +20,7 @@ extern WND* open_t_editor_window(void);
 #include <btron/dp.h>
 #include <btron/wnd.h>
 #include <btron/app_menu.h>
+#include <btron/ui_scrollbar.h>
 #include <btron/tip.h>
 #include <btron/event.h>
 #include <btron/troncode.h>
@@ -274,109 +275,23 @@ static ClarityFrame *doc_add_frame(ClarityFrameType type, int x, int y, int w, i
 }
 
 /* ------------------------------------------------------------------ */
-/* Scrollbar Rendering (Canonical BTRON 3D Steppers & Elevators)       */
+/* System Scrollbar Wrappers (include/btron/ui_scrollbar.h)            */
 /* ------------------------------------------------------------------ */
 
 static void paint_scrollbar_v(GDEV *dev, int x, int y, int w, int h,
                               int scroll, int max_scroll, int view_h)
 {
-    RECT bg = { (H)x, (H)y, (H)(x + w), (H)(y + h) };
-    fill_rec(dev, &bg, COLOR_LTGRAY);
-    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
-    drw_lin(dev, (H)x, (H)y, (H)x, (H)(y + h));
-
-    /* Up Button */
-    RECT up_btn = { (H)x, (H)y, (H)(x + w), (H)(y + 16) };
-    fill_rec(dev, &up_btn, COLOR_LTGRAY);
-    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
-    drw_rec(dev, &up_btn);
-    drw_lin(dev, (H)(x + 8), (H)(y + 4), (H)(x + 4),  (H)(y + 11));
-    drw_lin(dev, (H)(x + 8), (H)(y + 4), (H)(x + 12), (H)(y + 11));
-    drw_lin(dev, (H)(x + 4), (H)(y + 11), (H)(x + 12), (H)(y + 11));
-
-    /* Down Button */
-    int dy_b = y + h - 16;
-    RECT dn_btn = { (H)x, (H)dy_b, (H)(x + w), (H)(y + h) };
-    fill_rec(dev, &dn_btn, COLOR_LTGRAY);
-    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
-    drw_rec(dev, &dn_btn);
-    drw_lin(dev, (H)(x + 4),  (H)(dy_b + 5), (H)(x + 12), (H)(dy_b + 5));
-    drw_lin(dev, (H)(x + 4),  (H)(dy_b + 5), (H)(x + 8),  (H)(dy_b + 12));
-    drw_lin(dev, (H)(x + 12), (H)(dy_b + 5), (H)(x + 8),  (H)(dy_b + 12));
-
-    /* Elevator Thumb */
-    int track_y = y + 16;
-    int track_h = h - 32;
-    if (track_h > 20) {
-        int thumb_h = (max_scroll > 0) ? (track_h * view_h) / (view_h + max_scroll) : track_h;
-        if (thumb_h < 16) thumb_h = 16;
-        if (thumb_h > track_h) thumb_h = track_h;
-
-        int thumb_y = track_y;
-        if (max_scroll > 0) {
-            thumb_y = track_y + (scroll * (track_h - thumb_h)) / max_scroll;
-        }
-
-        RECT thumb = { (H)(x + 1), (H)thumb_y, (H)(x + w - 1), (H)(thumb_y + thumb_h) };
-        fill_rec(dev, &thumb, COLOR_GRAY);
-        set_col(dev, COLOR_BLACK, COLOR_GRAY);
-        drw_rec(dev, &thumb);
-        set_col(dev, COLOR_WHITE, COLOR_GRAY);
-        drw_lin(dev, (H)(x + 2), (H)(thumb_y + 1), (H)(x + w - 3), (H)(thumb_y + 1));
-        drw_lin(dev, (H)(x + 2), (H)(thumb_y + 1), (H)(x + 2), (H)(thumb_y + thumb_h - 2));
-        set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
-    }
+    RECT r = { (H)x, (H)y, (H)(x + w), (H)(y + h) };
+    UI_SB_PAL pal = ui_sb_pal_light();
+    ui_scrollbar_draw_v(dev, &r, view_h + max_scroll, view_h, scroll, UI_SB_HIT_NONE, &pal);
 }
 
 static void paint_scrollbar_h(GDEV *dev, int x, int y, int w, int h,
                               int scroll, int max_scroll, int view_w)
 {
-    RECT bg = { (H)x, (H)y, (H)(x + w), (H)(y + h) };
-    fill_rec(dev, &bg, COLOR_LTGRAY);
-    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
-    drw_lin(dev, (H)x, (H)y, (H)(x + w), (H)y);
-
-    /* Left Button */
-    RECT lt_btn = { (H)x, (H)y, (H)(x + 16), (H)(y + h) };
-    fill_rec(dev, &lt_btn, COLOR_LTGRAY);
-    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
-    drw_rec(dev, &lt_btn);
-    drw_lin(dev, (H)(x + 4), (H)(y + 8), (H)(x + 11), (H)(y + 4));
-    drw_lin(dev, (H)(x + 4), (H)(y + 8), (H)(x + 11), (H)(y + 12));
-    drw_lin(dev, (H)(x + 11), (H)(y + 4), (H)(x + 11), (H)(y + 12));
-
-    /* Right Button */
-    int rx_b = x + w - 16;
-    RECT rt_btn = { (H)rx_b, (H)y, (H)(x + w), (H)(y + h) };
-    fill_rec(dev, &rt_btn, COLOR_LTGRAY);
-    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
-    drw_rec(dev, &rt_btn);
-    drw_lin(dev, (H)(rx_b + 5), (H)(y + 4),  (H)(rx_b + 12), (H)(y + 8));
-    drw_lin(dev, (H)(rx_b + 5), (H)(y + 12), (H)(rx_b + 12), (H)(y + 8));
-    drw_lin(dev, (H)(rx_b + 5), (H)(y + 4),  (H)(rx_b + 5),  (H)(y + 12));
-
-    /* Elevator Thumb */
-    int track_x = x + 16;
-    int track_w = w - 32;
-    if (track_w > 20) {
-        int thumb_w = (max_scroll > 0) ? (track_w * view_w) / (view_w + max_scroll) : track_w;
-        if (thumb_w < 16) thumb_w = 16;
-        if (thumb_w > track_w) thumb_w = track_w;
-
-        int thumb_x = track_x;
-        if (max_scroll > 0) {
-            thumb_x = track_x + (scroll * (track_w - thumb_w)) / max_scroll;
-        }
-
-        RECT thumb = { (H)thumb_x, (H)(y + 1), (H)(thumb_x + thumb_w), (H)(y + h - 1) };
-        fill_rec(dev, &thumb, COLOR_GRAY);
-        set_col(dev, COLOR_BLACK, COLOR_GRAY);
-        drw_rec(dev, &thumb);
-        set_col(dev, COLOR_WHITE, COLOR_GRAY);
-        drw_lin(dev, (H)(thumb_x + 1), (H)(y + 2), (H)(thumb_x + thumb_w - 2), (H)(y + 2));
-        drw_lin(dev, (H)(thumb_x + 1), (H)(y + 2), (H)(thumb_x + 1), (H)(y + h - 3));
-        set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
-    }
+    RECT r = { (H)x, (H)y, (H)(x + w), (H)(y + h) };
+    UI_SB_PAL pal = ui_sb_pal_light();
+    ui_scrollbar_draw_h(dev, &r, view_w + max_scroll, view_w, scroll, UI_SB_HIT_NONE, &pal);
 }
 
 /* ------------------------------------------------------------------ */
@@ -609,96 +524,13 @@ static void paint_clarity_dialog(GDEV *dev, int win_w, int win_h)
 #define TOC_SCROLLBAR_W  12   /* reduced width for mini-window (12px vs 16px)*/
 #define TOC_SB_BTN_H     12   /* square mini stepper button (12x12)          */
 
-/* Mini-window Vertical Scrollbar (Reduced Size Canonical BTRON 3D Elevator) */
+/* Mini-window Vertical Scrollbar (System Scrollbar scaled to w=12) */
 static void paint_mini_scrollbar_v(GDEV *dev, int x, int y, int w, int h,
                                    int scroll, int max_scroll, int view_h)
 {
-    int btn_h = TOC_SB_BTN_H;
-    int mid_x = x + w / 2;
-
-    /* Background track & vertical gutter boundary */
-    RECT bg = { (H)x, (H)y, (H)(x + w), (H)(y + h) };
-    fill_rec(dev, &bg, COLOR_LTGRAY);
-    set_col(dev, COLOR_DKGRAY, COLOR_LTGRAY);
-    drw_lin(dev, (H)x, (H)y, (H)x, (H)(y + h));
-
-    /* 1. Up Stepper Button */
-    RECT up_btn = { (H)x, (H)y, (H)(x + w), (H)(y + btn_h) };
-    fill_rec(dev, &up_btn, COLOR_LTGRAY);
-    set_col(dev, COLOR_DKGRAY, COLOR_LTGRAY);
-    drw_rec(dev, &up_btn);
-    set_col(dev, COLOR_WHITE, COLOR_LTGRAY);
-    drw_lin(dev, (H)(x + 1), (H)(y + 1), (H)(x + w - 2), (H)(y + 1));
-    drw_lin(dev, (H)(x + 1), (H)(y + 1), (H)(x + 1), (H)(y + btn_h - 2));
-
-    /* Up Arrow (solid crisp mini-triangle) */
-    COLOR arrow_col = (scroll > 0) ? COLOR_BLACK : COLOR_GRAY;
-    set_col(dev, arrow_col, COLOR_LTGRAY);
-    drw_lin(dev, (H)mid_x, (H)(y + 3), (H)mid_x, (H)(y + 8));
-    drw_lin(dev, (H)(mid_x - 1), (H)(y + 4), (H)(mid_x + 1), (H)(y + 4));
-    drw_lin(dev, (H)(mid_x - 2), (H)(y + 6), (H)(mid_x + 2), (H)(y + 6));
-    drw_lin(dev, (H)(mid_x - 3), (H)(y + 8), (H)(mid_x + 3), (H)(y + 8));
-
-    /* 2. Down Stepper Button */
-    int dy_b = y + h - btn_h;
-    RECT dn_btn = { (H)x, (H)dy_b, (H)(x + w), (H)(y + h) };
-    fill_rec(dev, &dn_btn, COLOR_LTGRAY);
-    set_col(dev, COLOR_DKGRAY, COLOR_LTGRAY);
-    drw_rec(dev, &dn_btn);
-    set_col(dev, COLOR_WHITE, COLOR_LTGRAY);
-    drw_lin(dev, (H)(x + 1), (H)(dy_b + 1), (H)(x + w - 2), (H)(dy_b + 1));
-    drw_lin(dev, (H)(x + 1), (H)(dy_b + 1), (H)(x + 1), (H)(y + h - 2));
-
-    /* Down Arrow (solid crisp mini-triangle) */
-    COLOR dn_arrow_col = (max_scroll > 0 && scroll < max_scroll) ? COLOR_BLACK : COLOR_GRAY;
-    set_col(dev, dn_arrow_col, COLOR_LTGRAY);
-    drw_lin(dev, (H)mid_x, (H)(dy_b + 3), (H)mid_x, (H)(dy_b + 8));
-    drw_lin(dev, (H)(mid_x - 3), (H)(dy_b + 3), (H)(mid_x + 3), (H)(dy_b + 3));
-    drw_lin(dev, (H)(mid_x - 2), (H)(dy_b + 5), (H)(mid_x + 2), (H)(dy_b + 5));
-    drw_lin(dev, (H)(mid_x - 1), (H)(dy_b + 7), (H)(mid_x + 1), (H)(dy_b + 7));
-
-    /* 3. Track & Elevator Thumb */
-    int track_y = y + btn_h;
-    int track_h = h - btn_h * 2;
-    if (track_h > 12) {
-        int thumb_h = track_h;
-        if (max_scroll > 0 && view_h + max_scroll > 0) {
-            thumb_h = (track_h * view_h) / (view_h + max_scroll);
-        }
-        if (thumb_h < 12) thumb_h = 12;
-        if (thumb_h > track_h) thumb_h = track_h;
-
-        int thumb_y = track_y;
-        if (max_scroll > 0) {
-            thumb_y = track_y + (scroll * (track_h - thumb_h)) / max_scroll;
-        }
-
-        RECT thumb = { (H)(x + 1), (H)thumb_y, (H)(x + w - 1), (H)(thumb_y + thumb_h) };
-        fill_rec(dev, &thumb, COLOR_LTGRAY);
-        set_col(dev, COLOR_DKGRAY, COLOR_LTGRAY);
-        drw_rec(dev, &thumb);
-
-        /* 3D Bevel highlight */
-        set_col(dev, COLOR_WHITE, COLOR_LTGRAY);
-        drw_lin(dev, (H)(x + 1), (H)thumb_y, (H)(x + w - 2), (H)thumb_y);
-        drw_lin(dev, (H)(x + 1), (H)thumb_y, (H)(x + 1), (H)(thumb_y + thumb_h - 2));
-
-        set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
-        drw_lin(dev, (H)(x + 1), (H)(thumb_y + thumb_h - 1), (H)(x + w - 1), (H)(thumb_y + thumb_h - 1));
-        drw_lin(dev, (H)(x + w - 1), (H)thumb_y, (H)(x + w - 1), (H)(thumb_y + thumb_h - 1));
-
-        /* Etched thumb ribs */
-        if (thumb_h >= 16) {
-            int gy = thumb_y + thumb_h / 2;
-            set_col(dev, COLOR_DKGRAY, COLOR_LTGRAY);
-            drw_lin(dev, (H)(x + 3), (H)(gy - 2), (H)(x + w - 4), (H)(gy - 2));
-            drw_lin(dev, (H)(x + 3), (H)(gy + 1), (H)(x + w - 4), (H)(gy + 1));
-            set_col(dev, COLOR_WHITE, COLOR_LTGRAY);
-            drw_lin(dev, (H)(x + 3), (H)(gy - 1), (H)(x + w - 4), (H)(gy - 1));
-            drw_lin(dev, (H)(x + 3), (H)(gy + 2), (H)(x + w - 4), (H)(gy + 2));
-        }
-    }
-    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
+    RECT r = { (H)x, (H)y, (H)(x + w), (H)(y + h) };
+    UI_SB_PAL pal = ui_sb_pal_light();
+    ui_scrollbar_draw_v(dev, &r, view_h + max_scroll, view_h, scroll, UI_SB_HIT_NONE, &pal);
 }
 
 /* Scroll selected chapter into visible TOC viewport if outside */
@@ -1176,18 +1008,20 @@ static void clarity_paint(WND *wnd, GDEV *dev)
     /* 4. Frame Outlines & 8-point Resize Handles */
     clarity_draw_frames(dev, &g_doc, ox, oy);
 
-    /* 5. Right Margin Vertical Scrollbar */
-    paint_scrollbar_v(dev, vw, APP_MENU_BAR_HEIGHT, SCROLLBAR_SIZE, vh,
+    /* 5. Right Margin Vertical Scrollbar (flush below menu bar) */
+    paint_scrollbar_v(dev, vw, APP_MENU_BAR_HEIGHT + 1, SCROLLBAR_SIZE, vh - 1,
                       g_scroll_y, max_y, vh);
 
     /* 6. Bottom Horizontal Scrollbar */
     paint_scrollbar_h(dev, 0, APP_MENU_BAR_HEIGHT + vh, vw, SCROLLBAR_SIZE,
                       g_scroll_x, max_x, vw);
 
-    /* 7. Bottom-Right Corner Filler */
+    /* 7. Bottom-Right Corner Filler (flush against window frame) */
     RECT corner = { (H)vw, (H)(APP_MENU_BAR_HEIGHT + vh), (H)win_w, (H)win_h };
     fill_rec(dev, &corner, COLOR_LTGRAY);
-    drw_rec(dev, &corner);
+    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
+    drw_lin(dev, corner.left, corner.top, (H)(corner.right - 1), corner.top);
+    drw_lin(dev, corner.left, corner.top, corner.left, (H)(corner.bottom - 1));
 
     /* 8. Modal Dialog Overlay (if active) */
     if (g_dlg.type != CLARITY_DLG_NONE) {

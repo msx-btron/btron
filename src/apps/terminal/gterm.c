@@ -1966,6 +1966,13 @@ static void paint_gterm_impl(WND *wnd, GDEV *dev) {
         RECT sb_r = { (H)sb_x, (H)(APP_MENU_BAR_HEIGHT + 1), dev->width, dev->height };
         int sb_off = (max_scroll > 0) ? (max_scroll - st->scroll_offset) : 0;
         UI_SB_PAL sb_pal = ui_sb_pal_light();
+        /* On dark terminal backgrounds, add a crisp outer contrast edge at sb_x - 1
+         * so the scrollbar's left border is as bold and clear as on light windows. */
+        int bg_luma = (int)((eff_bg >> 16) & 0xFF) + (int)((eff_bg >> 8) & 0xFF) + (int)(eff_bg & 0xFF);
+        if (bg_luma < 240 && sb_x > 0) {
+            set_col(dev, 0xFF505050, eff_bg);
+            drw_lin(dev, (H)(sb_x - 1), (H)(APP_MENU_BAR_HEIGHT + 1), (H)(sb_x - 1), (H)(dev->height - 1));
+        }
         ui_scrollbar_draw_v(dev, &sb_r, st->total_lines, max_disp_rows, sb_off,
                             st->sb_dragging ? UI_SB_HIT_THUMB : st->sb_hot_part, &sb_pal);
     }
@@ -2091,7 +2098,7 @@ WND* open_gterm_window(void) {
     if (desk && desk->width > 320 && desk->height > 240) {
         x = (H)(12 + step);
         y = (H)(20 + step);
-        w = (H)(desk->width - 24 - step);
+        w = (H)(((desk->width - 24 - step - 8) & ~3) + 8);
         h = (H)(desk->height - 64 - step);
     }
 #if defined(BTRON_PS2_TARGET)

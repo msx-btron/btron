@@ -226,7 +226,7 @@ static WND* opn_wnd_impl(const char *title, H x, H y, H w, H h, UW attr) {
     if (tw < 100) tw = 100;
     wnd->tab_width = tw;
 
-    H dev_w = (w - border * 2) & ~3;
+    H dev_w = w - border * 2;
     wnd->dev = opn_dev(dev_w, h - title_h - border * 2);
 
     /* Insert at head of z-stack */
@@ -508,7 +508,7 @@ static ER rsz_wnd_impl(WND *wnd, H w, H h) {
 
     H title_h = (wnd->attr & WND_ATTR_TITLE) ? WND_TITLE_HEIGHT : 0;
     H border = (wnd->attr & WND_ATTR_BORDER) ? 4 : 0;
-    H new_dev_w = (w - border * 2) & ~3;
+    H new_dev_w = w - border * 2;
     H new_dev_h = h - title_h - border * 2;
     if (new_dev_w < 10) new_dev_w = 10;
     if (new_dev_h < 10) new_dev_h = 10;
@@ -1394,7 +1394,7 @@ static BOOL wnd_mgr_flush_resize_impl(void) {
     need_h = s_wnd_resize_pending_h;
     title_h = (target->attr & WND_ATTR_TITLE) ? WND_TITLE_HEIGHT : 0;
     border = (target->attr & WND_ATTR_BORDER) ? 4 : 0;
-    dev_w = (need_w - border * 2) & ~3;
+    dev_w = need_w - border * 2;
     dev_h = need_h - title_h - border * 2;
     if (dev_w < 10) dev_w = 10;
     if (dev_h < 10) dev_h = 10;

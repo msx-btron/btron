@@ -12,6 +12,7 @@
 #include <btron/error.h>
 #include <btron/tad_browser.h>
 #include <btron/app_menu.h>
+#include <btron/ui_scrollbar.h>
 #include <btron/settings.h>
 #include <btron/settings_icon.h>
 #include <btron/dnd.h>
@@ -420,7 +421,7 @@ static void cab_sbar_layout(const CABINET_EXPLORER *cab, H dev_w, H dev_h, cab_s
     sb->bar.left = (int)dev_w - CAB_SBAR_W;
     sb->bar.top = CAB_GRID_TOP;
     sb->bar.right = (int)dev_w;
-    sb->bar.bottom = (int)dev_h - 24;
+    sb->bar.bottom = (int)dev_h - 22;
 
     sb->up_btn.left = sb->bar.left; sb->up_btn.right = sb->bar.right;
     sb->up_btn.top = sb->bar.top;   sb->up_btn.bottom = sb->bar.top + CAB_SBAR_BTN;
@@ -542,51 +543,17 @@ static void cab_grid_navigate(CABINET_EXPLORER *cab, UW key, H dev_w, H dev_h, B
     cab_grid_keep_visible(cab, dev_w, dev_h);
 }
 
-/* Draw the Windows 95 scrollbar: recessed track, raised arrow buttons with
- * triangles (same style as the Terminal), and a raised elevator thumb. When
- * nothing overflows the thumb fills the track and the arrows render greyed. */
+/* System Vertical Scrollbar (include/btron/ui_scrollbar.h) */
 static void cab_draw_scrollbar(const CABINET_EXPLORER *cab, GDEV *dev, H dev_w, H dev_h) {
     cab_sbar_t sb;
     cab_sbar_layout(cab, dev_w, dev_h, &sb);
     if (sb.bar.bottom <= sb.bar.top + 2 * CAB_SBAR_BTN) return;
 
-    const int sx = sb.bar.left;
-    const int sy = sb.bar.top;
-    const int sh = sb.bar.bottom - sb.bar.top;
-    const COLOR btn_pen = sb.overflow ? COLOR_BLACK : COLOR_DKGRAY;
-
-    /* Recessed face across the whole column. */
-    fill_rec(dev, &sb.bar, COLOR_LTGRAY);
-    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
-    drw_lin(dev, sx, sy + CAB_SBAR_BTN, sx + CAB_SBAR_W - 1, sy + CAB_SBAR_BTN);
-    drw_lin(dev, sx, sy + sh - CAB_SBAR_BTN, sx + CAB_SBAR_W - 1, sy + sh - CAB_SBAR_BTN);
-
-    /* Up arrow button. */
-    fill_rec(dev, &sb.up_btn, COLOR_LTGRAY);
-    drw_rec(dev, &sb.up_btn);
-    set_col(dev, btn_pen, COLOR_LTGRAY);
-    drw_lin(dev, sx + 8, sy + 4, sx + 4, sy + 11);
-    drw_lin(dev, sx + 8, sy + 4, sx + 12, sy + 11);
-    drw_lin(dev, sx + 4, sy + 11, sx + 12, sy + 11);
-
-    /* Down arrow button. */
-    const int dy_b = sy + sh - CAB_SBAR_BTN;
-    fill_rec(dev, &sb.dn_btn, COLOR_LTGRAY);
-    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
-    drw_rec(dev, &sb.dn_btn);
-    set_col(dev, btn_pen, COLOR_LTGRAY);
-    drw_lin(dev, sx + 4, dy_b + 5, sx + 12, dy_b + 5);
-    drw_lin(dev, sx + 4, dy_b + 5, sx + 8, dy_b + 12);
-    drw_lin(dev, sx + 12, dy_b + 5, sx + 8, dy_b + 12);
-
-    /* Elevator thumb with a raised bevel. */
-    fill_rec(dev, &sb.thumb, sb.overflow ? COLOR_GRAY : COLOR_LTGRAY);
-    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
-    drw_rec(dev, &sb.thumb);
-    drw_lin(dev, sb.thumb.left, sb.thumb.top, sb.thumb.right - 1, sb.thumb.top);
-    drw_lin(dev, sb.thumb.left, sb.thumb.top, sb.thumb.left, sb.thumb.bottom - 1);
-    drw_lin(dev, sb.thumb.left, sb.thumb.bottom - 1, sb.thumb.right - 1, sb.thumb.bottom - 1);
-    drw_lin(dev, sb.thumb.right - 1, sb.thumb.top, sb.thumb.right - 1, sb.thumb.bottom - 1);
+    int total, vis, off;
+    cab_scroll_get(cab, dev_w, dev_h, &total, &vis, &off);
+    UI_SB_PAL pal = ui_sb_pal_light();
+    ui_scrollbar_draw_v(dev, &sb.bar, total, vis, off,
+                        cab->sbar_dragging ? UI_SB_HIT_THUMB : UI_SB_HIT_NONE, &pal);
 }
 
 
@@ -2491,7 +2458,11 @@ static void paint_vobj_manager_impl(WND *wnd, GDEV *dev) {
     /* ── 4. Status Bar Footer (Bottom: height-22 .. height) ────────────────── */
     RECT status_r = { 0, dev->height - 22, dev->width, dev->height };
     fill_rec(dev, &status_r, COLOR_LTGRAY);
-    drw_lin(dev, 0, dev->height - 22, dev->width, dev->height - 22);
+    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
+    drw_lin(dev, 0, dev->height - 22, (H)(dev->width - 1), dev->height - 22);
+    set_col(dev, COLOR_WHITE, COLOR_LTGRAY);
+    drw_lin(dev, 0, dev->height - 21, (H)(dev->width - 1), dev->height - 21);
+    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
 
     char foot_text[160];
     const char *dir_lbl = cab->current_label[0] ? cab->current_label : "tad_bin";

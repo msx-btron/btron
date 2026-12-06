@@ -104,10 +104,13 @@ static inline void ui_scrollbar_draw_v(GDEV *dev, const RECT *r,
     /* Up arrow button */
     RECT up_r = { (H)(x + 1), (H)y, (H)(x + w), (H)(y + btn_h) };
     COLOR up_bg = (hot_part == UI_SB_HIT_PREV) ? pal->thumb_hot : pal->arrow_bg;
+    COLOR up_bev_br = ui_btn_tint(up_bg, UI_T_DARKEN_1);
     fill_rec(dev, &up_r, up_bg);
     set_col(dev, pal->thumb_hi, up_bg);
     drw_lin(dev, (H)(x + 1), (H)y, (H)(x + w - 1), (H)y);
     drw_lin(dev, (H)(x + 1), (H)y, (H)(x + 1), (H)(y + btn_h - 2));
+    set_col(dev, up_bev_br, up_bg);
+    drw_lin(dev, (H)(x + 1), (H)(y + btn_h - 2), (H)(x + w - 1), (H)(y + btn_h - 2));
     set_col(dev, pal->border, up_bg);
     drw_lin(dev, (H)(x + 1), (H)(y + btn_h - 1), (H)(x + w - 1), (H)(y + btn_h - 1));
     /* Crisp filled up triangle */
@@ -122,12 +125,15 @@ static inline void ui_scrollbar_draw_v(GDEV *dev, const RECT *r,
     int dy = y + h - btn_h;
     RECT dn_r = { (H)(x + 1), (H)dy, (H)(x + w), (H)(y + h) };
     COLOR dn_bg = (hot_part == UI_SB_HIT_NEXT) ? pal->thumb_hot : pal->arrow_bg;
+    COLOR dn_bev_br = ui_btn_tint(dn_bg, UI_T_DARKEN_1);
     fill_rec(dev, &dn_r, dn_bg);
     set_col(dev, pal->border, dn_bg);
     drw_lin(dev, (H)(x + 1), (H)dy, (H)(x + w - 1), (H)dy);
     set_col(dev, pal->thumb_hi, dn_bg);
     drw_lin(dev, (H)(x + 1), (H)(dy + 1), (H)(x + w - 1), (H)(dy + 1));
     drw_lin(dev, (H)(x + 1), (H)(dy + 1), (H)(x + 1), (H)(y + h - 1));
+    set_col(dev, dn_bev_br, dn_bg);
+    drw_lin(dev, (H)(x + 1), (H)(y + h - 1), (H)(x + w - 1), (H)(y + h - 1));
     /* Crisp filled down triangle */
     cy = dy + btn_h / 2 + 2;
     set_col(dev, pal->arrow_fg, dn_bg);
@@ -135,7 +141,7 @@ static inline void ui_scrollbar_draw_v(GDEV *dev, const RECT *r,
         drw_lin(dev, (H)(cx - row), (H)(cy - row), (H)(cx + row), (H)(cy - row));
     }
 
-    /* Elevator thumb */
+    /* Elevator thumb (active slider button with ui_button.h 2-layer bevel & shadow lines) */
     int track_top = y + btn_h;
     int track_h = h - btn_h * 2;
     if (track_h >= 16) {
@@ -143,12 +149,24 @@ static inline void ui_scrollbar_draw_v(GDEV *dev, const RECT *r,
         ui_sb_calc_thumb(track_top, track_h, total, visible, offset, &ty, &th);
         RECT tr = { (H)(x + 1), (H)ty, (H)(x + w), (H)(ty + th) };
         COLOR tf = (hot_part == UI_SB_HIT_THUMB) ? pal->thumb_hot : pal->thumb_fill;
+        bool is_dark = (((tf >> 16) & 0xFF) + ((tf >> 8) & 0xFF) + (tf & 0xFF)) < 240;
+        COLOR outer_tl = is_dark ? 0xFF0A0D12 : ui_btn_tint(tf, UI_T_DARKEN_3);
+        COLOR outer_br = is_dark ? 0xFF06080B : ui_btn_tint(tf, UI_T_DARKEN_4);
+        COLOR bev_tl   = pal->thumb_hi;
+        COLOR bev_br   = is_dark ? 0xFF11141B : ui_btn_tint(tf, UI_T_DARKEN_1);
+
         fill_rec(dev, &tr, tf);
-        set_col(dev, pal->thumb_hi, tf);
+        /* Outer border (top & bottom, matching ui_button.h; right edge stays flush with frame) */
+        set_col(dev, outer_tl, tf);
         drw_lin(dev, tr.left, tr.top, (H)(tr.right - 1), tr.top);
-        drw_lin(dev, tr.left, tr.top, tr.left, (H)(tr.bottom - 1));
-        set_col(dev, pal->thumb_lo, tf);
+        set_col(dev, outer_br, tf);
         drw_lin(dev, tr.left, (H)(tr.bottom - 1), (H)(tr.right - 1), (H)(tr.bottom - 1));
+        /* Inner 1px bevel highlight (top+1 & left) and shadow (bottom-2) */
+        set_col(dev, bev_tl, tf);
+        drw_lin(dev, tr.left, (H)(tr.top + 1), (H)(tr.right - 1), (H)(tr.top + 1));
+        drw_lin(dev, tr.left, (H)(tr.top + 1), tr.left, (H)(tr.bottom - 2));
+        set_col(dev, bev_br, tf);
+        drw_lin(dev, (H)(tr.left + 1), (H)(tr.bottom - 2), (H)(tr.right - 1), (H)(tr.bottom - 2));
         /* Subtle 3-line grip in center of thumb */
         if (th >= 22) {
             int my = ty + th / 2;
@@ -172,6 +190,112 @@ static inline int ui_scrollbar_hit_v(const RECT *r, int mx, int my,
     ui_sb_calc_thumb(r->top + btn_h, h - btn_h * 2, total, visible, offset, &ty, &th);
     if (my < ty) return UI_SB_HIT_PAGE_P;
     if (my >= ty + th) return UI_SB_HIT_PAGE_N;
+    return UI_SB_HIT_THUMB;
+}
+
+static inline void ui_scrollbar_draw_h(GDEV *dev, const RECT *r,
+                                       int total, int visible, int offset,
+                                       int hot_part, const UI_SB_PAL *pal) {
+    if (!dev || !r || !pal) return;
+    int x = r->left, y = r->top, w = r->right - r->left, h = r->bottom - r->top;
+    if (h < 10 || w < 34) return;
+
+    /* Track + top 1px hairline border separating scrollbar from content pane */
+    fill_rec(dev, r, pal->track);
+    set_col(dev, pal->border, pal->track);
+    drw_lin(dev, (H)x, (H)y, (H)(x + w - 1), (H)y);
+
+    int btn_w = (h < 16) ? h : 16;
+
+    /* Left arrow button */
+    RECT lf_r = { (H)x, (H)(y + 1), (H)(x + btn_w), (H)(y + h) };
+    COLOR lf_bg = (hot_part == UI_SB_HIT_PREV) ? pal->thumb_hot : pal->arrow_bg;
+    COLOR lf_bev_br = ui_btn_tint(lf_bg, UI_T_DARKEN_1);
+    fill_rec(dev, &lf_r, lf_bg);
+    set_col(dev, pal->thumb_hi, lf_bg);
+    drw_lin(dev, (H)x, (H)(y + 1), (H)(x + btn_w - 2), (H)(y + 1));
+    drw_lin(dev, (H)x, (H)(y + 1), (H)x, (H)(y + h - 1));
+    set_col(dev, lf_bev_br, lf_bg);
+    drw_lin(dev, (H)(x + btn_w - 2), (H)(y + 1), (H)(x + btn_w - 2), (H)(y + h - 1));
+    set_col(dev, pal->border, lf_bg);
+    drw_lin(dev, (H)(x + btn_w - 1), (H)(y + 1), (H)(x + btn_w - 1), (H)(y + h - 1));
+    /* Crisp filled left triangle */
+    int cx = x + btn_w / 2 - 2;
+    int cy = y + 1 + (h - 1) / 2;
+    set_col(dev, pal->arrow_fg, lf_bg);
+    for (int col = 0; col < 4; col++) {
+        drw_lin(dev, (H)(cx + col), (H)(cy - col), (H)(cx + col), (H)(cy + col));
+    }
+
+    /* Right arrow button */
+    int rx = x + w - btn_w;
+    RECT rt_r = { (H)rx, (H)(y + 1), (H)(x + w), (H)(y + h) };
+    COLOR rt_bg = (hot_part == UI_SB_HIT_NEXT) ? pal->thumb_hot : pal->arrow_bg;
+    COLOR rt_bev_br = ui_btn_tint(rt_bg, UI_T_DARKEN_1);
+    fill_rec(dev, &rt_r, rt_bg);
+    set_col(dev, pal->border, rt_bg);
+    drw_lin(dev, (H)rx, (H)(y + 1), (H)rx, (H)(y + h - 1));
+    set_col(dev, pal->thumb_hi, rt_bg);
+    drw_lin(dev, (H)(rx + 1), (H)(y + 1), (H)(x + w - 1), (H)(y + 1));
+    drw_lin(dev, (H)(rx + 1), (H)(y + 1), (H)(rx + 1), (H)(y + h - 1));
+    set_col(dev, rt_bev_br, rt_bg);
+    drw_lin(dev, (H)(x + w - 1), (H)(y + 1), (H)(x + w - 1), (H)(y + h - 1));
+    /* Crisp filled right triangle */
+    cx = rx + btn_w / 2 + 2;
+    set_col(dev, pal->arrow_fg, rt_bg);
+    for (int col = 0; col < 4; col++) {
+        drw_lin(dev, (H)(cx - col), (H)(cy - col), (H)(cx - col), (H)(cy + col));
+    }
+
+    /* Elevator thumb (active slider button with ui_button.h 2-layer bevel & shadow lines) */
+    int track_left = x + btn_w;
+    int track_w = w - btn_w * 2;
+    if (track_w >= 16) {
+        int tx = 0, tw = 0;
+        ui_sb_calc_thumb(track_left, track_w, total, visible, offset, &tx, &tw);
+        RECT tr = { (H)tx, (H)(y + 1), (H)(tx + tw), (H)(y + h) };
+        COLOR tf = (hot_part == UI_SB_HIT_THUMB) ? pal->thumb_hot : pal->thumb_fill;
+        bool is_dark = (((tf >> 16) & 0xFF) + ((tf >> 8) & 0xFF) + (tf & 0xFF)) < 240;
+        COLOR outer_tl = is_dark ? 0xFF0A0D12 : ui_btn_tint(tf, UI_T_DARKEN_3);
+        COLOR outer_br = is_dark ? 0xFF06080B : ui_btn_tint(tf, UI_T_DARKEN_4);
+        COLOR bev_tl   = pal->thumb_hi;
+        COLOR bev_br   = is_dark ? 0xFF11141B : ui_btn_tint(tf, UI_T_DARKEN_1);
+
+        fill_rec(dev, &tr, tf);
+        /* Outer border (left & right, matching ui_button.h; bottom edge stays flush) */
+        set_col(dev, outer_tl, tf);
+        drw_lin(dev, tr.left, tr.top, tr.left, (H)(tr.bottom - 1));
+        set_col(dev, outer_br, tf);
+        drw_lin(dev, (H)(tr.right - 1), tr.top, (H)(tr.right - 1), (H)(tr.bottom - 1));
+        /* Inner 1px bevel highlight (left+1 & top) and shadow (right-2) */
+        set_col(dev, bev_tl, tf);
+        drw_lin(dev, (H)(tr.left + 1), tr.top, (H)(tr.right - 2), tr.top);
+        drw_lin(dev, (H)(tr.left + 1), tr.top, (H)(tr.left + 1), (H)(tr.bottom - 1));
+        set_col(dev, bev_br, tf);
+        drw_lin(dev, (H)(tr.right - 2), (H)(tr.top + 1), (H)(tr.right - 2), (H)(tr.bottom - 1));
+        /* Subtle 3-line vertical grip in center of thumb */
+        if (tw >= 22) {
+            int mx = tx + tw / 2;
+            set_col(dev, pal->thumb_lo, tf);
+            drw_lin(dev, (H)(mx - 2), (H)(y + 4), (H)(mx - 2), (H)(y + h - 4));
+            drw_lin(dev, (H)mx,       (H)(y + 4), (H)mx,       (H)(y + h - 4));
+            drw_lin(dev, (H)(mx + 2), (H)(y + 4), (H)(mx + 2), (H)(y + h - 4));
+        }
+    }
+    set_col(dev, 0xFF000000, 0xFFFFFFFF);
+}
+
+static inline int ui_scrollbar_hit_h(const RECT *r, int mx, int my,
+                                     int total, int visible, int offset) {
+    if (!r || mx < r->left || mx >= r->right || my < r->top || my >= r->bottom) return UI_SB_HIT_NONE;
+    int w = r->right - r->left, h = r->bottom - r->top;
+    int btn_w = (h < 16) ? h : 16;
+    if (mx < r->left + btn_w) return UI_SB_HIT_PREV;
+    if (mx >= r->right - btn_w) return UI_SB_HIT_NEXT;
+    int tx = 0, tw = 0;
+    ui_sb_calc_thumb(r->left + btn_w, w - btn_w * 2, total, visible, offset, &tx, &tw);
+    if (mx < tx) return UI_SB_HIT_PAGE_P;
+    if (mx >= tx + tw) return UI_SB_HIT_PAGE_N;
     return UI_SB_HIT_THUMB;
 }
 

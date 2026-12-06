@@ -73,16 +73,16 @@ void drivesetup_calc_layout(int w, int h, int dev_count, int part_count, DS_Layo
     lo->w = w;
     lo->h = h;
 
-    /* 1. Storage Devices List Box (fixed 4 items height = 80px + 4px border) */
+    /* 1. Storage Devices List Box (fixed 4 items height = 84px, 1px border) */
     lo->dev_box.left = 10;
     lo->dev_box.top = 46;
     lo->dev_box.right = w - 10;
     lo->dev_box.bottom = 130;
 
     lo->sb_w = UI_SB_THICKNESS;
-    lo->sb_x = lo->dev_box.right - lo->sb_w - 2;
-    lo->sb_y = lo->dev_box.top + 2;
-    lo->sb_h = (lo->dev_box.bottom - 2) - lo->sb_y; /* 80 px */
+    lo->sb_x = lo->dev_box.right - lo->sb_w - 1;
+    lo->sb_y = lo->dev_box.top + 1;
+    lo->sb_h = (lo->dev_box.bottom - 1) - lo->sb_y; /* 82 px, flush inside 1px border */
     lo->dy_b = lo->sb_y + lo->sb_h - UI_SB_THICKNESS;
     lo->track_top = lo->sb_y + UI_SB_THICKNESS;
     lo->track_h = lo->sb_h - UI_SB_THICKNESS * 2; /* 48 px */
@@ -113,20 +113,20 @@ void drivesetup_calc_layout(int w, int h, int dev_count, int part_count, DS_Layo
     lo->btn4 = (RECT){ 10 + 3 * (b_w + spacing), btn_y, 10 + 4 * b_w + 3 * spacing, btn_y + btn_h };
     lo->btn5 = (RECT){ 10 + 4 * (b_w + spacing), btn_y, w - 10, btn_y + btn_h };
 
-    /* 5. Partitions Table (fixed 4 items height = 106px: 2px border + 22px header + 80px items + 2px border) */
+    /* 5. Partitions Table (fixed 4 items height = 106px) */
     lo->tbl_r.left = 10;
     lo->tbl_r.top = 212;
     lo->tbl_r.right = w - 10;
     lo->tbl_r.bottom = lo->tbl_r.top + 106;
 
-    /* Partition Table Scrollbar */
+    /* Partition Table Scrollbar (flush inside 1px border & below header divider) */
     lo->part_sb_w = UI_SB_THICKNESS;
-    lo->part_sb_x = lo->tbl_r.right - lo->part_sb_w - 2;
-    lo->part_sb_y = lo->tbl_r.top + 22; /* Starts below table header */
-    lo->part_sb_h = (lo->tbl_r.bottom - 2) - lo->part_sb_y; /* 82 px */
+    lo->part_sb_x = lo->tbl_r.right - lo->part_sb_w - 1;
+    lo->part_sb_y = lo->tbl_r.top + 23; /* Starts right below 1px table header divider */
+    lo->part_sb_h = (lo->tbl_r.bottom - 1) - lo->part_sb_y; /* 82 px */
     lo->part_dy_b = lo->part_sb_y + lo->part_sb_h - UI_SB_THICKNESS;
     lo->part_track_top = lo->part_sb_y + UI_SB_THICKNESS;
-    lo->part_track_h = lo->part_sb_h - UI_SB_THICKNESS * 2; /* 50 px */
+    lo->part_track_h = lo->part_sb_h - UI_SB_THICKNESS * 2; /* 48 px */
     ui_sb_calc_thumb(lo->part_track_top, lo->part_track_h, part_count, DRIVESETUP_VISIBLE_PARTS, 0, NULL, &lo->part_thumb_h);
 
     /* Partition Table Proportional Columns (reserve scrollbar space on right) */
@@ -218,13 +218,9 @@ static void safe_strcpy(char *dst, const char *src, int max_len) {
 /* 3D Sunken / Raised Beveled Box */
 static void paint_beveled_box(GDEV *dev, const RECT *r, bool sunken) {
     if (!dev || !r) return;
-    COLOR c_tl = sunken ? DS_COL_BORDER_LO : DS_COL_BORDER_HI;
-    COLOR c_br = sunken ? DS_COL_BORDER_HI : DS_COL_BORDER_LO;
-    drw_lin(dev, r->left, r->top, r->right - 1, r->top);
-    drw_lin(dev, r->left, r->top, r->left, r->bottom - 1);
-    drw_lin(dev, r->left + 1, r->bottom - 1, r->right - 1, r->bottom - 1);
-    drw_lin(dev, r->right - 1, r->top + 1, r->right - 1, r->bottom - 1);
-    (void)c_tl; (void)c_br;
+    (void)sunken;
+    set_col(dev, COLOR_BLACK, DS_COL_BG);
+    drw_rec(dev, r);
 }
 
 /* Push Button: Global Button Architecture pilot (include/btron/ui_button.h) */
@@ -2213,12 +2209,12 @@ void drivesetup_paint(WND *wnd, GDEV *dev) {
         if (dev_idx >= st->device_count) break;
 
         DriveSetupDevice *d = &st->devices[dev_idx];
-        H y = lo.dev_box.top + 2 + r * 20;
+        H y = lo.dev_box.top + 1 + r * 20;
         bool is_sel = (dev_idx == st->selected_dev_idx);
         COLOR fg = is_sel ? DS_COL_TEXT_WHITE : DS_COL_TEXT_BLACK;
         COLOR bg = is_sel ? DS_COL_SEL_BG : DS_COL_INSET_BG;
 
-        RECT row_r = { lo.dev_box.left + 2, y, lo.sb_x - 1, y + 20 };
+        RECT row_r = { lo.dev_box.left + 1, y, lo.sb_x, y + 20 };
         if (is_sel) fill_rec(dev, &row_r, bg);
 
         /* Icon Badge [DISK] */
@@ -2256,8 +2252,8 @@ void drivesetup_paint(WND *wnd, GDEV *dev) {
         fill_rec(dev, &lo.slice_bar, DS_COL_INSET_BG);
         paint_beveled_box(dev, &lo.slice_bar, true);
 
-        H bar_left = lo.slice_bar.left + 2;
-        H bar_w = lo.slice_bar.right - lo.slice_bar.left - 4;
+        H bar_left = lo.slice_bar.left + 1;
+        H bar_w = lo.slice_bar.right - lo.slice_bar.left - 2;
         uint64_t sec_sz = cur_dev->sector_size ? cur_dev->sector_size : 512;
         uint64_t total_sec = cur_dev->total_bytes / sec_sz;
         if (total_sec == 0) total_sec = 1;
@@ -2269,10 +2265,10 @@ void drivesetup_paint(WND *wnd, GDEV *dev) {
             alloc_sec += part_sec;
             H slice_w = (H)((part_sec * bar_w) / total_sec);
             if (slice_w < 55) slice_w = 55;
-            if (bar_left + slice_w > lo.slice_bar.right - 2)
-                slice_w = lo.slice_bar.right - 2 - bar_left;
+            if (bar_left + slice_w > lo.slice_bar.right - 1)
+                slice_w = lo.slice_bar.right - 1 - bar_left;
 
-            RECT s = { bar_left, lo.slice_bar.top + 2, bar_left + slice_w, lo.slice_bar.bottom - 2 };
+            RECT s = { bar_left, lo.slice_bar.top + 1, bar_left + slice_w, lo.slice_bar.bottom - 1 };
             COLOR scol = (p == 0) ? DS_COL_SLICE_SYS : DS_COL_SLICE_DATA;
             fill_rec(dev, &s, scol);
             paint_beveled_box(dev, &s, false);
@@ -2308,8 +2304,8 @@ void drivesetup_paint(WND *wnd, GDEV *dev) {
         }
 
         /* Unallocated free space area */
-        if (bar_left < lo.slice_bar.right - 4) {
-            RECT s_free = { bar_left, lo.slice_bar.top + 2, lo.slice_bar.right - 2, lo.slice_bar.bottom - 2 };
+        if (bar_left < lo.slice_bar.right - 2) {
+            RECT s_free = { bar_left, lo.slice_bar.top + 1, lo.slice_bar.right - 1, lo.slice_bar.bottom - 1 };
             fill_rec(dev, &s_free, DS_COL_SLICE_FREE);
             paint_beveled_box(dev, &s_free, false);
 
@@ -2331,26 +2327,27 @@ void drivesetup_paint(WND *wnd, GDEV *dev) {
     fill_rec(dev, &lo.tbl_r, DS_COL_INSET_BG);
     paint_beveled_box(dev, &lo.tbl_r, true);
 
-    /* Table Column Header Row */
-    RECT hdr_r = { lo.tbl_r.left + 2, lo.tbl_r.top + 2, lo.tbl_r.right - 2, lo.tbl_r.top + 22 };
+    /* Table Column Header Row (flush inside 1px box border) */
+    RECT hdr_r = { lo.tbl_r.left + 1, lo.tbl_r.top + 1, lo.tbl_r.right - 1, lo.tbl_r.top + 22 };
     fill_rec(dev, &hdr_r, DS_COL_PANEL_BG);
-    drw_lin(dev, lo.tbl_r.left, lo.tbl_r.top + 22, lo.tbl_r.right, lo.tbl_r.top + 22);
+    set_col(dev, COLOR_BLACK, DS_COL_PANEL_BG);
+    drw_lin(dev, lo.tbl_r.left, lo.tbl_r.top + 22, lo.tbl_r.right - 1, lo.tbl_r.top + 22);
 
     /* Responsive Column Dividers */
     ds_draw_fit(dev, lo.tbl_r.left + 6, lo.tbl_r.top + 4, lo.col_dev - (lo.tbl_r.left + 8), "Device/Slice", COLOR_BLACK, DS_COL_PANEL_BG);
-    drw_lin(dev, lo.col_dev, lo.tbl_r.top + 2, lo.col_dev, lo.tbl_r.top + 22);
+    drw_lin(dev, lo.col_dev, lo.tbl_r.top + 1, lo.col_dev, lo.tbl_r.top + 21);
 
     ds_draw_fit(dev, lo.col_dev + 6, lo.tbl_r.top + 4, lo.col_type - (lo.col_dev + 8), "Type", COLOR_BLACK, DS_COL_PANEL_BG);
-    drw_lin(dev, lo.col_type, lo.tbl_r.top + 2, lo.col_type, lo.tbl_r.top + 22);
+    drw_lin(dev, lo.col_type, lo.tbl_r.top + 1, lo.col_type, lo.tbl_r.top + 21);
 
     ds_draw_fit(dev, lo.col_type + 6, lo.tbl_r.top + 4, lo.col_fs - (lo.col_type + 8), "Filesystem", COLOR_BLACK, DS_COL_PANEL_BG);
-    drw_lin(dev, lo.col_fs, lo.tbl_r.top + 2, lo.col_fs, lo.tbl_r.top + 22);
+    drw_lin(dev, lo.col_fs, lo.tbl_r.top + 1, lo.col_fs, lo.tbl_r.top + 21);
 
     ds_draw_fit(dev, lo.col_fs + 6, lo.tbl_r.top + 4, lo.col_size - (lo.col_fs + 8), "Size", COLOR_BLACK, DS_COL_PANEL_BG);
-    drw_lin(dev, lo.col_size, lo.tbl_r.top + 2, lo.col_size, lo.tbl_r.top + 22);
+    drw_lin(dev, lo.col_size, lo.tbl_r.top + 1, lo.col_size, lo.tbl_r.top + 21);
 
     ds_draw_fit(dev, lo.col_size + 6, lo.tbl_r.top + 4, lo.col_stat - (lo.col_size + 8), "Status", COLOR_BLACK, DS_COL_PANEL_BG);
-    drw_lin(dev, lo.col_stat, lo.tbl_r.top + 2, lo.col_stat, lo.tbl_r.top + 22);
+    drw_lin(dev, lo.col_stat, lo.tbl_r.top + 1, lo.col_stat, lo.tbl_r.top + 21);
 
     ds_draw_fit(dev, lo.col_stat + 6, lo.tbl_r.top + 4, lo.part_sb_x - (lo.col_stat + 8), "Active Features", COLOR_BLACK, DS_COL_PANEL_BG);
 
@@ -2365,13 +2362,13 @@ void drivesetup_paint(WND *wnd, GDEV *dev) {
             int p = st->part_scroll_offset + r;
             if (p >= cur_dev->partition_count) break;
             DriveSetupPartition *part = &cur_dev->partitions[p];
-            H y = lo.tbl_r.top + 24 + r * 20;
+            H y = lo.tbl_r.top + 23 + r * 20;
 
             bool is_sel = (p == st->selected_part_idx);
             COLOR fg = is_sel ? DS_COL_TEXT_WHITE : DS_COL_TEXT_BLACK;
             COLOR bg = is_sel ? DS_COL_SEL_BG : DS_COL_INSET_BG;
 
-            RECT row_r = { lo.tbl_r.left + 2, y, lo.part_sb_x - 1, y + 20 };
+            RECT row_r = { lo.tbl_r.left + 1, y, lo.part_sb_x, y + 20 };
             if (is_sel) fill_rec(dev, &row_r, bg);
 
             /* Device cell */
@@ -2429,11 +2426,12 @@ void drivesetup_paint(WND *wnd, GDEV *dev) {
     fill_rec(dev, &lo.insp_r, DS_COL_CARD_BG);
     paint_beveled_box(dev, &lo.insp_r, true);
 
-    /* Inspector Header Ribbon */
+    /* Inspector Header Ribbon (flush inside 1px box border) */
     if (lo.insp_r.bottom - lo.insp_r.top >= 22) {
-        RECT insp_hdr = { lo.insp_r.left + 2, lo.insp_r.top + 2, lo.insp_r.right - 2, lo.insp_r.top + 20 };
+        RECT insp_hdr = { lo.insp_r.left + 1, lo.insp_r.top + 1, lo.insp_r.right - 1, lo.insp_r.top + 20 };
         fill_rec(dev, &insp_hdr, DS_COL_PANEL_BG);
-        drw_lin(dev, lo.insp_r.left, lo.insp_r.top + 20, lo.insp_r.right, lo.insp_r.top + 20);
+        set_col(dev, COLOR_BLACK, DS_COL_PANEL_BG);
+        drw_lin(dev, lo.insp_r.left, lo.insp_r.top + 20, lo.insp_r.right - 1, lo.insp_r.top + 20);
         ds_draw_fit(dev, insp_hdr.left + 6, insp_hdr.top + 2, insp_hdr.right - insp_hdr.left - 12,
                     "\xe5\x8c\xba\xe7\x94\xbb\xe8\xa9\xb3\xe7\xb4\xb0 Volume & Partition Details:", COLOR_NAVY, DS_COL_PANEL_BG);
     }
@@ -3047,7 +3045,7 @@ void drivesetup_event_handler(WND *wnd, const EVT *evt) {
 
             /* Click on device item row */
             if (rel_x < lo.sb_x) {
-                int clicked_row = (rel_y - (lo.dev_box.top + 2)) / 20;
+                int clicked_row = (rel_y - (lo.dev_box.top + 1)) / 20;
                 if (clicked_row >= 0 && clicked_row < DRIVESETUP_VISIBLE_DEVS) {
                     int dev_idx = st->dev_scroll_offset + clicked_row;
                     if (dev_idx >= 0 && dev_idx < st->device_count) {
@@ -3126,8 +3124,8 @@ void drivesetup_event_handler(WND *wnd, const EVT *evt) {
             }
 
             /* Click on partition item row */
-            if (rel_x < lo.part_sb_x && rel_y >= lo.tbl_r.top + 24) {
-                int clicked_row = (rel_y - (lo.tbl_r.top + 24)) / 20;
+            if (rel_x < lo.part_sb_x && rel_y >= lo.tbl_r.top + 23) {
+                int clicked_row = (rel_y - (lo.tbl_r.top + 23)) / 20;
                 if (clicked_row >= 0 && clicked_row < DRIVESETUP_VISIBLE_PARTS) {
                     int part_idx = st->part_scroll_offset + clicked_row;
                     if (st->selected_dev_idx >= 0 && st->selected_dev_idx < st->device_count) {

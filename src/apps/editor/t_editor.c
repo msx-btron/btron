@@ -10,6 +10,7 @@
 #include <btron/wnd.h>
 #include <btron/troncode.h>
 #include <btron/dp.h>
+#include <btron/ui_scrollbar.h>
 #include <btron/event.h>
 #include <btron/tip.h>
 #include <btron/file.h>
@@ -38,11 +39,11 @@ static char g_clipboard[2048] = "";
  * bar greys out (thumb fills the track) when nothing overflows.  The mouse
  * wheel arrives as PAGE_UP/PAGE_DOWN and scrolls the content by one line
  * without moving the caret. */
-#define TE_SB_W    16
-#define TE_SB_BTN  16
-#define TE_SB_TOP  24
-#define TE_HSB_H   16
-#define TE_HSB_BTN 16
+#define TE_SB_W    UI_SB_THICKNESS
+#define TE_SB_BTN  UI_SB_THICKNESS
+#define TE_SB_TOP  (APP_MENU_BAR_HEIGHT + 1)
+#define TE_HSB_H   UI_SB_THICKNESS
+#define TE_HSB_BTN UI_SB_THICKNESS
 
 static BOOL s_sb_dragging  = FALSE;
 static H    s_sb_drag_y    = 0;
@@ -76,7 +77,7 @@ static void te_sbar_layout(const TEditor *ed, H dev_w, H dev_h, te_sbar_t *sb) {
     int max_off = total - vis;
     if (max_off < 0) max_off = 0;
 
-    int bar_bot = dev_h - 22 - (ed->wrap_text ? 0 : TE_HSB_H);
+    int bar_bot = dev_h - 20 - (ed->wrap_text ? 0 : TE_HSB_H);
 
     sb->bar.left = dev_w - TE_SB_W; sb->bar.right = dev_w;
     sb->bar.top = TE_SB_TOP;        sb->bar.bottom = bar_bot;
@@ -112,8 +113,8 @@ static void te_hsbar_layout(TEditor *ed, H dev_w, H dev_h, te_hsbar_t *sb) {
     int text_x_start = ed->show_line_nums ? 36 : 12;
     int bar_left = 0;
     int bar_right = dev_w - TE_SB_W;
-    int bar_top = dev_h - 22 - TE_HSB_H;
-    int bar_bot = dev_h - 22;
+    int bar_top = dev_h - 20 - TE_HSB_H;
+    int bar_bot = dev_h - 20;
 
     sb->bar.left = bar_left;   sb->bar.top = bar_top;
     sb->bar.right = bar_right; sb->bar.bottom = bar_bot;
@@ -143,21 +144,10 @@ static void te_hsbar_layout(TEditor *ed, H dev_w, H dev_h, te_hsbar_t *sb) {
     if (max_scroll < 0) max_scroll = 0;
     sb->overflow = (max_scroll > 0 && bar_right > bar_left + 2 * TE_HSB_BTN);
 
-    int th_w, tx;
-    if (sb->overflow && ed->max_content_width > 0) {
-        th_w = (page_w * track_w) / ed->max_content_width;
-        if (th_w < 15) th_w = 15;
-        if (th_w > track_w) th_w = track_w;
-        int sx = ed->scroll_x;
-        if (sx < 0) sx = 0;
-        if (sx > max_scroll) sx = max_scroll;
-        tx = sb->track_left + (sx * (track_w - th_w)) / max_scroll;
-    } else {
-        th_w = track_w;
-        tx = sb->track_left;
-    }
+    int th_w = 0, tx = sb->track_left;
+    ui_sb_calc_thumb(sb->track_left, track_w, ed->max_content_width, page_w, ed->scroll_x, &tx, &th_w);
     sb->thumb.left = tx;              sb->thumb.right = tx + th_w;
-    sb->thumb.top = sb->bar.top + 2;  sb->thumb.bottom = sb->bar.bottom - 2;
+    sb->thumb.top = sb->bar.top + 1;  sb->thumb.bottom = sb->bar.bottom;
 }
 
 void teditor_set_hscroll_clamped(TEditor *ed, int ns, H dev_w) {
@@ -187,90 +177,29 @@ static void te_draw_scrollbar(TEditor *ed, GDEV *dev) {
     te_sbar_layout(ed, dev->width, dev->height, &sb);
     if (sb.bar.bottom <= sb.bar.top + 2 * TE_SB_BTN) return;
 
-    const int sx = sb.bar.left;
-    const int sy = sb.bar.top;
-    const int sh = sb.bar.bottom - sb.bar.top;
-    const COLOR btn_pen = sb.overflow ? COLOR_BLACK : COLOR_DKGRAY;
-
-    /* Recessed face across the whole column. */
-    fill_rec(dev, &sb.bar, COLOR_LTGRAY);
-    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
-    drw_lin(dev, sx, sy + TE_SB_BTN, sx + TE_SB_W - 1, sy + TE_SB_BTN);
-    drw_lin(dev, sx, sy + sh - TE_SB_BTN, sx + TE_SB_W - 1, sy + sh - TE_SB_BTN);
-
-    /* Up arrow button. */
-    fill_rec(dev, &sb.up_btn, COLOR_LTGRAY);
-    drw_rec(dev, &sb.up_btn);
-    set_col(dev, btn_pen, COLOR_LTGRAY);
-    drw_lin(dev, sx + 8, sy + 4, sx + 4, sy + 11);
-    drw_lin(dev, sx + 8, sy + 4, sx + 12, sy + 11);
-    drw_lin(dev, sx + 4, sy + 11, sx + 12, sy + 11);
-
-    /* Down arrow button. */
-    const int dy_b = sy + sh - TE_SB_BTN;
-    fill_rec(dev, &sb.dn_btn, COLOR_LTGRAY);
-    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
-    drw_rec(dev, &sb.dn_btn);
-    set_col(dev, btn_pen, COLOR_LTGRAY);
-    drw_lin(dev, sx + 4, dy_b + 5, sx + 12, dy_b + 5);
-    drw_lin(dev, sx + 4, dy_b + 5, sx + 8, dy_b + 12);
-    drw_lin(dev, sx + 12, dy_b + 5, sx + 8, dy_b + 12);
-
-    /* Elevator thumb with a raised bevel. */
-    fill_rec(dev, &sb.thumb, sb.overflow ? COLOR_GRAY : COLOR_LTGRAY);
-    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
-    drw_rec(dev, &sb.thumb);
-    drw_lin(dev, sb.thumb.left, sb.thumb.top, sb.thumb.right - 1, sb.thumb.top);
-    drw_lin(dev, sb.thumb.left, sb.thumb.top, sb.thumb.left, sb.thumb.bottom - 1);
-    drw_lin(dev, sb.thumb.left, sb.thumb.bottom - 1, sb.thumb.right - 1, sb.thumb.bottom - 1);
-    drw_lin(dev, sb.thumb.right - 1, sb.thumb.top, sb.thumb.right - 1, sb.thumb.bottom - 1);
+    UI_SB_PAL pal = ui_sb_pal_light();
+    ui_scrollbar_draw_v(dev, &sb.bar, ed->total_lines, te_view_rows(dev->height),
+                        ed->scroll_row, s_sb_dragging ? UI_SB_HIT_THUMB : UI_SB_HIT_NONE, &pal);
 }
 
 static void te_draw_hscrollbar(TEditor *ed, GDEV *dev) {
     if (dev->height <= 90 || dev->width <= 60) return;
     te_hsbar_t sb;
     te_hsbar_layout(ed, dev->width, dev->height, &sb);
-    const int sx = sb.bar.left, sy = sb.bar.top, sw = sb.bar.right - sb.bar.left;
-    const COLOR btn_pen = sb.overflow ? COLOR_BLACK : COLOR_DKGRAY;
+    int page_w = dev->width - TE_SB_W;
+    if (page_w < 1) page_w = 1;
 
-    fill_rec(dev, &sb.bar, COLOR_LTGRAY);
-    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
-    drw_lin(dev, sx, sy, sx + sw, sy);
-    drw_lin(dev, sx + TE_HSB_BTN, sy, sx + TE_HSB_BTN, sy + TE_HSB_H - 1);
-    drw_lin(dev, sx + sw - TE_HSB_BTN, sy, sx + sw - TE_HSB_BTN, sy + TE_HSB_H - 1);
-
-    /* Left arrow button */
-    fill_rec(dev, &sb.left_btn, COLOR_LTGRAY);
-    drw_rec(dev, &sb.left_btn);
-    set_col(dev, btn_pen, COLOR_LTGRAY);
-    drw_lin(dev, sx + 4, sy + 8, sx + 11, sy + 4);
-    drw_lin(dev, sx + 4, sy + 8, sx + 11, sy + 12);
-    drw_lin(dev, sx + 11, sy + 4, sx + 11, sy + 12);
-
-    /* Right arrow button */
-    const int rx = sb.right_btn.left;
-    fill_rec(dev, &sb.right_btn, COLOR_LTGRAY);
-    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
-    drw_rec(dev, &sb.right_btn);
-    set_col(dev, btn_pen, COLOR_LTGRAY);
-    drw_lin(dev, rx + 11, sy + 8, rx + 4, sy + 4);
-    drw_lin(dev, rx + 11, sy + 8, rx + 4, sy + 12);
-    drw_lin(dev, rx + 4, sy + 4, rx + 4, sy + 12);
-
-    /* Thumb */
-    fill_rec(dev, &sb.thumb, sb.overflow ? COLOR_GRAY : COLOR_LTGRAY);
-    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
-    drw_rec(dev, &sb.thumb);
-    drw_lin(dev, sb.thumb.left, sb.thumb.top, sb.thumb.right - 1, sb.thumb.top);
-    drw_lin(dev, sb.thumb.left, sb.thumb.top, sb.thumb.left, sb.thumb.bottom - 1);
-    drw_lin(dev, sb.thumb.left, sb.thumb.bottom - 1, sb.thumb.right - 1, sb.thumb.bottom - 1);
-    drw_lin(dev, sb.thumb.right - 1, sb.thumb.top, sb.thumb.right - 1, sb.thumb.bottom - 1);
+    UI_SB_PAL pal = ui_sb_pal_light();
+    ui_scrollbar_draw_h(dev, &sb.bar, ed->max_content_width, page_w, ed->scroll_x,
+                        s_hsb_dragging ? UI_SB_HIT_THUMB : UI_SB_HIT_NONE, &pal);
 
     /* Corner junction between vertical and horizontal scrollbars */
-    RECT corner = { dev->width - TE_SB_W, sy, dev->width, sy + TE_HSB_H };
-    fill_rec(dev, &corner, COLOR_LTGRAY);
-    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
-    drw_rec(dev, &corner);
+    RECT corner = { (H)(dev->width - TE_SB_W), sb.bar.top, dev->width, (H)(sb.bar.top + TE_HSB_H) };
+    fill_rec(dev, &corner, pal.arrow_bg);
+    set_col(dev, pal.border, pal.arrow_bg);
+    drw_lin(dev, corner.left, corner.top, (H)(corner.right - 1), corner.top);
+    drw_lin(dev, corner.left, corner.top, corner.left, (H)(corner.bottom - 1));
+    set_col(dev, COLOR_BLACK, COLOR_WHITE);
 }
 
 static void teditor_init_default(TEditor *ed) {
@@ -1612,14 +1541,14 @@ static void handle_t_editor_event(WND *wnd, const EVT *evt) {
 
         /* Status Bar Footer click -> Toggle JP / EN mode */
         H client_h = wnd->dev ? wnd->dev->height : (wnd->bounds.bottom - wnd->bounds.top - 26);
-        if (rel_y >= client_h - 22) {
+        if (rel_y >= client_h - 20) {
             tip_toggle_mode();
             inval_wnd(wnd);
             return;
         }
 
         /* Editor client canvas click -> Move cursor (y >= 24) */
-        int canvas_bot = sb_h - 22 - (ed->wrap_text ? 0 : TE_HSB_H);
+        int canvas_bot = sb_h - 20 - (ed->wrap_text ? 0 : TE_HSB_H);
         if (rel_y >= 24 && rel_y < canvas_bot && rel_x < sb_w - TE_SB_W) {
             int click_r = (rel_y - 24) / 18 + ed->scroll_row;
             if (click_r >= 0 && click_r < ed->total_lines) {
@@ -1980,7 +1909,7 @@ static void paint_t_editor(WND *wnd, GDEV *dev) {
 
         /* Line content (unwrapped mode) */
         RECT orig_clip = dev->clip;
-        int text_bot = dev->height - 22 - (ed->wrap_text ? 0 : TE_HSB_H);
+        int text_bot = dev->height - 20 - (ed->wrap_text ? 0 : TE_HSB_H);
         RECT text_clip = { text_x_start, 24, dev->width - TE_SB_W, text_bot };
         set_clip(dev, &text_clip);
 
@@ -2061,10 +1990,14 @@ static void paint_t_editor(WND *wnd, GDEV *dev) {
         drw_tc_string(dev, 42, dev->height - 38, vobj_str, COLOR_NAVY, COLOR_LTGRAY);
     }
 
-    /* Status Bar Footer with Mozc indicator */
+    /* Status Bar Footer with Mozc indicator (crisp bold seam flush with scrollbars) */
     RECT sb = { 0, dev->height - 20, dev->width, dev->height };
     fill_rec(dev, &sb, COLOR_LTGRAY);
-    drw_lin(dev, 0, dev->height - 20, dev->width, dev->height - 20);
+    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
+    drw_lin(dev, 0, dev->height - 20, (H)(dev->width - 1), dev->height - 20);
+    set_col(dev, COLOR_WHITE, COLOR_LTGRAY);
+    drw_lin(dev, 0, dev->height - 19, (H)(dev->width - 1), dev->height - 19);
+    set_col(dev, COLOR_BLACK, COLOR_LTGRAY);
 
     const char *mode_str = (tip_get_mode() == TIP_MODE_HIRAGANA) ? "あ" :
                            ((tip_get_mode() == TIP_MODE_KATAKANA) ? "ア" :
