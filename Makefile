@@ -843,7 +843,7 @@ src/apps/clu/clu.host.o: src/apps/clu/clu.c
 
 # ── mkbtronfs — host image builder ────────────────────────────────────
 mkbtronfs: tools/mkbtronfs.c $(FS_OBJS)
-	$(CC) $(CFLAGS) -Isrc $^ -o mkbtronfs
+	$(CC) $(CFLAGS) -Isrc $^ -o mkbtronfs -lpthread
 	@echo "[FS] mkbtronfs built."
 
 album_encode: tools/album_encode.c src/media/dsp/dsp_shims.c \

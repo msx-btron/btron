@@ -12,14 +12,7 @@
  * NASA/JPL Rule 3: 100% static memory model, zero heap allocations.
  */
 
-#include <btron/file_copy.h>
-#include <btron/core.h>
-#include <btron/btron.h>
-#include <btron/troncode.h>
-#include <btron/event.h>
 #include <btron/libc_shim.h>
-#include "../../apps/clu/vfs.h"
-
 #if BTRON_HOSTED
 #include <stdio.h>
 #include <dirent.h>
@@ -29,6 +22,13 @@
 #include <sys/time.h>
 #include <unistd.h>
 #endif
+
+#include <btron/file_copy.h>
+#include <btron/core.h>
+#include <btron/btron.h>
+#include <btron/troncode.h>
+#include <btron/event.h>
+#include "../../apps/clu/vfs.h"
 
 /* Weak kernel & volume fallbacks: overridden by strong definitions when
  * kernel/vol.c/file.c are linked, allowing headless hosted tests to link cleanly. */

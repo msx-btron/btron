@@ -182,9 +182,12 @@ typedef struct fd_set {
 } fd_set;
 #endif
 
-#if !defined(_SYS_TIME_H_) && !defined(_SYS_TIME_H) && !defined(_STRUCT_TIMEVAL) && !defined(_SYS__TIMEVAL_H_) && !defined(_SYS_TIMEVAL_H_)
+#if defined(__STDC_HOSTED__) && __STDC_HOSTED__ == 1 && (defined(__unix__) || defined(__APPLE__))
+#include <sys/time.h>
+#elif !defined(_SYS_TIME_H_) && !defined(_SYS_TIME_H) && !defined(_STRUCT_TIMEVAL) && !defined(_SYS__TIMEVAL_H_) && !defined(_SYS_TIMEVAL_H_) && !defined(__timeval_defined)
 #define _SYS__TIMEVAL_H_
 #define _SYS_TIMEVAL_H_
+#define __timeval_defined 1
 #define _STRUCT_TIMEVAL struct timeval
 struct timeval {
     long            tv_sec;

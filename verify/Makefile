@@ -32,6 +32,7 @@ VERIFY_SRCS = suite/btron_verify.c \
               suite/v_tcpip.c \
               suite/v_omgr.c \
               ../src/cores/core_posix.c \
+              ../src/drivers/virtio/virtio_blk.c \
               ../src/kernel/ipc_msg.c \
               ../src/kernel/proc_mgr.c \
               ../src/kernel/mem_mgr.c \
@@ -85,4 +86,4 @@ run: $(VERIFY_BIN)
 
 clean:
 	rm -f $(VERIFY_BIN) $(VERIFY_OBJS)
-	rm -f *.o suite/*.o ../src/desktop/font/*.o ../src/kernel/*.o ../src/apps/cabinet/*.o ../src/desktop/window/*.o ../src/desktop/graphics/*.o ../src/desktop/industrial/hmi/*.o ../src/fs/*.o ../src/cores/*.o
+	rm -f *.o suite/*.o ../src/desktop/font/*.o ../src/kernel/*.o ../src/apps/cabinet/*.o ../src/desktop/window/*.o ../src/desktop/graphics/*.o ../src/desktop/industrial/hmi/*.o ../src/fs/*.o ../src/cores/*.o ../src/drivers/virtio/*.o
